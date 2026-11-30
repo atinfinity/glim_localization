@@ -28,7 +28,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -79,6 +81,9 @@ using PointsMsg = sensor_msgs::msg::PointCloud2;
 using InitializeSrv = glim_localization_msgs::srv::Initialize;
 using TriggerSrv = std_srvs::srv::Trigger;
 using OdometryParams = glim_localization::OdometryEstimationLocalizationParams;
+
+/// Frames queued at which the node warns when max_queued_frames is off
+constexpr int kBacklogWarnFrames = 10;
 
 bool init_qos_profile(const std::string & name, rmw_qos_profile_t & profile)
 {
@@ -193,6 +198,8 @@ public:
       declare_parameter<std::string>("config_path", "config/r2");
       declare_parameter<std::string>("map_path", "");
       declare_parameter<double>("max_init_pose_delay", 0.2);
+      declare_parameter<double>("max_init_pose_lead", 10.0);
+      declare_parameter<int>("max_queued_frames", 0);
       if (declare_parameter<bool>("autostart", false)) {
         // One shot, from the executor: the transitions must not run inside the constructor
         autostart_timer_ = create_wall_timer(std::chrono::milliseconds(0), [this] {autostart();});
@@ -304,6 +311,17 @@ private:
       RCLCPP_ERROR(get_logger(), "max_init_pose_delay must be finite and not negative");
       return false;
     }
+    max_init_pose_lead_ = get_parameter("max_init_pose_lead").as_double();
+    if (!(max_init_pose_lead_ >= 0.0) || !std::isfinite(max_init_pose_lead_)) {
+      RCLCPP_ERROR(get_logger(), "max_init_pose_lead must be finite and not negative");
+      return false;
+    }
+    const int64_t max_queued_frames = get_parameter("max_queued_frames").as_int();
+    if (max_queued_frames < 0 || max_queued_frames > std::numeric_limits<int>::max()) {
+      RCLCPP_ERROR(get_logger(), "max_queued_frames must not be negative (0 = no bound)");
+      return false;
+    }
+    max_queued_frames_ = static_cast<int>(max_queued_frames);
 
     // GLIM reads its settings from the process-wide GlobalConfig; replace it so that a new
     // configure sees new files
@@ -432,6 +450,10 @@ private:
     num_wheel_odom_dropped_ = 0;
     wheel_odom_frame_logged_ = false;
     first_points_stamp_ = std::nan("");
+    newest_points_stamp_ = std::nan("");
+    pending_pose_stamp_ = 0.0;
+    num_points_dropped_backlog_ = 0;
+    last_backlog_warn_ns_ = std::numeric_limits<int64_t>::min();
 
     odometry_ = glim_localization::make_localization_odometry(*odometry_params_, map_);
     bridge_->attach(
@@ -512,9 +534,10 @@ private:
       RCLCPP_INFO(
         get_logger(),
         "stopping: received %zu IMU samples and %zu point clouds (first cloud stamp %.3f); "
-        "dropped frames: %zu without gyro, %zu unpaired, %zu stale; %zu TF lookup failures",
+        "dropped frames: %zu without gyro, %zu unpaired, %zu stale, %zu by the input backlog; "
+        "%zu TF lookup failures",
         num_imu_.load(), num_points_.load(), first_points_stamp_.load(), drops.frames_without_gyro,
-          drops.unpaired_frames, drops.stale_frames,
+          drops.unpaired_frames, drops.stale_frames, num_points_dropped_backlog_.load(),
         drops.tf_lookup_failures);
       if (!input_.wheel_odom_topic.empty()) {
         RCLCPP_INFO(get_logger(),
@@ -612,15 +635,55 @@ private:
       return;
     }
     raw_points->stamp += input_.points_time_offset;
+    newest_points_stamp_ = raw_points->stamp;
     if (num_points_++ == 0) {
       first_points_stamp_ = raw_points->stamp;
       RCLCPP_INFO(get_logger(), "first point cloud (stamp %.3f)", raw_points->stamp);
+      // A pose accepted before any cloud could not be compared with the sensor clock
+      const double pending = pending_pose_stamp_.exchange(0.0);
+      if (pending > 0.0 && pending - raw_points->stamp > max_init_pose_lead_ + 1e-6) {
+        RCLCPP_ERROR(
+          get_logger(),
+          "the pose accepted before the first point cloud is stamped %.3f s ahead of it "
+          "(max_init_pose_lead %.3f s): it will not apply; send it again",
+          pending - raw_points->stamp, max_init_pose_lead_);
+      }
     }
     if (!time_keeper_->process(raw_points)) {
       RCLCPP_WARN(get_logger(), "skip an invalid point cloud (stamp=%f)", raw_points->stamp);
       return;
     }
+    // workload() is the input queue plus the frames the odometry thread already took and has not
+    // finished (the one in progress, and any waiting for IMU data); results are not counted
+    const int queued = async_odometry_->workload();
+    if (max_queued_frames_ > 0 && queued >= max_queued_frames_) {
+      // The new frame is dropped, not the oldest: GLIM's queue cannot be popped from outside. IMU
+      // samples are never dropped, so this is not an IMU gap
+      const size_t dropped = ++num_points_dropped_backlog_;
+      if (backlog_warn_due()) {
+        RCLCPP_WARN(
+          get_logger(),
+          "input backlog: dropped %zu frames so far (%d queued, max_queued_frames %d)", dropped,
+          queued, max_queued_frames_);
+      }
+      return;
+    }
+    if (max_queued_frames_ == 0 && queued >= kBacklogWarnFrames && backlog_warn_due()) {
+      RCLCPP_WARN(
+        get_logger(), "input backlog: %d frames queued; set max_queued_frames to bound latency",
+        queued);
+    }
     async_odometry_->insert_frame(preprocessor_->preprocess(raw_points));
+  }
+
+  /// True at most once per 5 s
+  bool backlog_warn_due()
+  {
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t last = last_backlog_warn_ns_.load();
+    return (last == std::numeric_limits<int64_t>::min() || now - last >= 5'000'000'000LL) &&
+           last_backlog_warn_ns_.compare_exchange_strong(last, now);
   }
 
   /// Queue a reset to the given pose. @return an empty string if accepted, otherwise the reason
@@ -638,20 +701,39 @@ private:
     // Compared with the last frame the odometry thread took, estimated or dropped (not the last
     // estimated frame: none is estimated before the first pose or while LOST). The pose stamp is
     // frame time, like the frame stamps (points_time_offset already in), so it is not shifted.
+    const double newest = newest_points_stamp_.load();
     const InitPoseDelay delay = check_init_pose_delay(min_stamp,
-        odometry_->last_input_frame_stamp(), max_init_pose_delay_);
+        odometry_->last_input_frame_stamp(), max_init_pose_delay_,
+        std::isfinite(newest) ? std::optional<double>(newest) : std::nullopt,
+        max_init_pose_lead_);
+    if (delay.ahead_by) {
+      char buf[384];
+      std::snprintf(
+        buf, sizeof(buf),
+        "the pose stamp is %.3f s ahead of the newest point cloud (max_init_pose_lead %.3f s): "
+        "the pose and sensor clocks differ (use_sim_time, or a bag played without --clock?); "
+        "send stamp 0 for the next frame",
+        *delay.ahead_by, max_init_pose_lead_);
+      return buf;
+    }
     if (!delay.accept) {
-      char buf[192];
+      char buf[448];
       std::snprintf(
         buf, sizeof(buf),
         "too late: the pose is at least %.3f s older than the last frame taken by the odometry "
-        "(max_init_pose_delay %.3f s)",
-        *delay.late_by,
-        max_init_pose_delay_);
+        "(max_init_pose_delay %.3f s)%s",
+        *delay.late_by, max_init_pose_delay_,
+        delay.clock_hint ?
+        ": the pose and sensor clocks may differ (use_sim_time, or a bag played without "
+        "--clock?); send stamp 0 for the next frame" : "");
       return buf;
     }
+
     if (!odometry_->reset(T_map_imu, Eigen::Vector3d::Zero(), min_stamp)) {
       return "the odometry rejected the pose";
+    }
+    if (min_stamp > 0.0 && !std::isfinite(newest)) {
+      pending_pose_stamp_ = min_stamp;  // checked at the first point cloud
     }
     if (delay.late_by) {
       RCLCPP_WARN(get_logger(), "%s: the pose applies at least %.3f s after its stamp", source,
@@ -715,6 +797,8 @@ private:
 
   // Set by configure
   double max_init_pose_delay_ = 0.2;
+  double max_init_pose_lead_ = 10.0;
+  int max_queued_frames_ = 0;  ///< 0 = no bound
   InputSettings input_;
   std::optional<rclcpp::QoS> imu_qos_;
   std::optional<rclcpp::QoS> points_qos_;
@@ -733,6 +817,10 @@ private:
   std::atomic<size_t> num_imu_{0};
   std::atomic<size_t> num_points_{0};
   std::atomic<double> first_points_stamp_{0.0};
+  std::atomic<double> newest_points_stamp_{std::numeric_limits<double>::quiet_NaN()};
+  std::atomic<double> pending_pose_stamp_{0.0};  ///< Accepted before the first cloud; 0 = none
+  std::atomic<size_t> num_points_dropped_backlog_{0};
+  std::atomic<int64_t> last_backlog_warn_ns_{std::numeric_limits<int64_t>::min()};
   std::atomic<size_t> num_wheel_odom_{0};
   std::atomic<size_t> num_wheel_odom_rejected_{0};  ///< By the conversion (frame, stamp, value)
   std::atomic<size_t> num_wheel_odom_dropped_{0};   ///< By the odometry (not newer than the last)

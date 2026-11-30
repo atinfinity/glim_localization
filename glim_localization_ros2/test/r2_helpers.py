@@ -101,14 +101,14 @@ def make_config_dir(glim_ros_overrides=None):
     return os.path.join(root, 'r2')
 
 
-def node_process(config_dir, map_path):
+def node_process(config_dir, map_path, extra_args=()):
     exe = os.path.join(
         get_package_prefix('glim_localization_ros2'), 'lib', 'glim_localization_ros2',
         'glim_localization_node')
     return launch.actions.ExecuteProcess(
         cmd=[
             exe, '--ros-args', '-p', 'use_sim_time:=true', '-p', f'config_path:={config_dir}',
-            '-p', f'map_path:={map_path}'],
+            '-p', f'map_path:={map_path}'] + list(extra_args),
         output='screen',
     )
 
