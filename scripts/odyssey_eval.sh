@@ -3,7 +3,8 @@
 # it and compare with that run's ground truth. Run inside the container, never in CI (real data):
 #   scripts/odyssey_eval.sh <map run dataset> <query run dataset> <out dir> <run name>
 # Both datasets come from scripts/odyssey_to_replay.py. Nothing is deleted or overwritten: the map (<out>/map) is built
-# once and reused, and <out>/<run name> must not exist. Steps:
+# once and reused only while its inputs (dataset, mapping config with T_LIDAR_IMU, tools, libraries and GLIM modules, hashed
+# by smoke_map_cache.py) are unchanged; otherwise use another <out>. <out>/<run name> must not exist. Steps:
 #   1. glim_localization_mapper + map_compiler on the map run
 #   2. odyssey_align.py prepare: rigid fit of the GLIM map trajectory to the map run's GT, then the query GT goes into
 #      the map frame through both runs' ECEF georeference; the initial pose and velocity come from the query GT
@@ -39,9 +40,21 @@ py() { env -u PYTHONPATH "${GLIM_LOC_PYTHON}" "$@"; }
 t_lidar_imu="${T_LIDAR_IMU:-0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0}"
 init_offset="${INIT_OFFSET:-0}"
 read -r -a init_perturb <<<"${INIT_PERTURB:-0 0 0}"
-[ "${#init_perturb[@]}" -eq 3 ] || { echo "FAIL: INIT_PERTURB needs 3 numbers" >&2; exit 2; }
 replays="${REPLAYS:-1}"
 settle="${SETTLE:-3}"
+number='^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]{1,2})?$'
+[[ "${replays}" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "FAIL: REPLAYS must be a positive integer, not '${replays}'" >&2; exit 2; }
+[ "${#init_perturb[@]}" -eq 3 ] || { echo "FAIL: INIT_PERTURB needs 3 numbers" >&2; exit 2; }
+for value in "${init_perturb[@]}"; do
+  [[ "${value}" =~ ${number} ]] || { echo "FAIL: INIT_PERTURB: '${value}' is not a number" >&2; exit 2; }
+done
+[[ "${init_offset}" =~ ${number} && "${init_offset}" != -* ]] || { echo "FAIL: INIT_OFFSET must be a number >= 0, not '${init_offset}'" >&2; exit 2; }
+[[ "${settle}" =~ ${number} && "${settle}" != -* ]] || { echo "FAIL: SETTLE must be a number >= 0, not '${settle}'" >&2; exit 2; }
+IFS=', ' read -r -a extrinsic <<<"${t_lidar_imu}"
+[ "${#extrinsic[@]}" -eq 7 ] || { echo "FAIL: T_LIDAR_IMU needs 7 numbers" >&2; exit 2; }
+for value in "${extrinsic[@]}"; do
+  [[ "${value}" =~ ${number} ]] || { echo "FAIL: T_LIDAR_IMU: '${value}' is not a number" >&2; exit 2; }
+done
 
 mapper="${build_dir}/tools/glim_localization_mapper"
 compiler="${build_dir}/tools/map_compiler"
@@ -53,17 +66,44 @@ for data in "${map_data}" "${query_data}"; do
   for name in meta.json imu.csv traj_gt.txt geo.json; do
     test -f "${data}/${name}" || { echo "FAIL: ${data} has no ${name} (convert it with odyssey_to_replay.py)" >&2; exit 1; }
   done
+  # The ground truth of a dataset is T_world_imu for the extrinsic it was converted with
+  py - "${data}/meta.json" "${extrinsic[@]}" <<'PY' || exit 1
+import json, sys
+try:
+    want = [float(v) for v in json.load(open(sys.argv[1]))["conversion"]["T_lidar_imu"]]
+except (KeyError, TypeError, ValueError) as error:
+    sys.exit("FAIL: %s has no usable conversion.T_lidar_imu (%r)" % (sys.argv[1], error))
+got = [float(v) for v in sys.argv[2:]]
+if len(want) != 7 or any(abs(a - b) > 1e-9 for a, b in zip(want, got)):
+    sys.exit("FAIL: T_LIDAR_IMU is %s but %s was converted with %s" % (got, sys.argv[1], want))
+PY
 done
 case "${out}" in
   "${map_data}" | "${map_data}"/* | "${query_data}" | "${query_data}"/*)
     echo "FAIL: the output directory is inside a dataset: ${out}" >&2; exit 1 ;;
 esac
+[ ! -e "${run}" ] || { echo "FAIL: ${run} exists; use another run name" >&2; exit 1; }
+# The replay applies the pose at the first frame at or after --init-stamp; a stamp 1 us before the frame keeps the
+# rounding of the stamps (about 0.2 us in float64) from moving it to the next frame
+init_stamps="$(py - "${query_data}" "${init_offset}" <<'PY'
+import os, sys
+stamps = sorted(int(n[:-4]) for n in os.listdir(os.path.join(sys.argv[1], "points")) if n.endswith(".bin"))
+if not stamps or float(sys.argv[2]) * 1e9 > stamps[-1] - stamps[0]:
+    sys.exit("FAIL: INIT_OFFSET %s s is after the last query frame" % sys.argv[2])
+start = stamps[0] + int(round(float(sys.argv[2]) * 1e9))
+frame = min(s for s in stamps if s >= start)
+for stamp in (frame, frame - 1000):
+    print("%d.%09d" % divmod(stamp, 10**9))
+PY
+)"
+init_stamp="$(sed -n 1p <<<"${init_stamps}")"
+init_stamp_replay="$(sed -n 2p <<<"${init_stamps}")"
 mkdir -p "${out}"
 
 set_extrinsic() {  # <config_sensors.json>
-  py - "$1" "${t_lidar_imu}" <<'PY'
+  py - "$1" "${extrinsic[@]}" <<'PY'
 import re, sys
-path, value = sys.argv[1:3]
+path, value = sys.argv[1], ", ".join(repr(float(v)) for v in sys.argv[2:])
 text = open(path).read()
 new, n = re.subn(r'"T_lidar_imu"\s*:\s*\[[^\]]*\]', '"T_lidar_imu": [%s]' % value, text)
 assert n == 1, "T_lidar_imu not found"
@@ -73,16 +113,22 @@ PY
 
 elapsed() { awk -v a="$1" -v b="${EPOCHREALTIME}" 'BEGIN { printf "%.1f", b - a }'; }
 
-# 1. Map, built in map.incomplete and renamed when it passed
+# 1. Map, built in map.incomplete and renamed when it passed. The key names everything the map depends on.
 map="${out}/map"
-if [ -d "${map}" ]; then
-  [ "$(cat "${map}/source.txt")" = "${map_data}" ] || { echo "FAIL: ${map} was built from another dataset" >&2; exit 1; }
+cache_tool="${repo_root}/scripts/smoke_map_cache.py"
+work="$(mktemp -d)"
+cp -r "${repo_root}/glim_localization/config/mapping_cpu" "${work}/config_mapping"
+set_extrinsic "${work}/config_mapping/config_sensors.json"
+py "${cache_tool}" key --out "${work}/key.json" --input "data=${map_data}" --input "mapping_config=${work}/config_mapping" \
+  --value "T_LIDAR_IMU=${extrinsic[*]}" --binary "${mapper}" --binary "${compiler}" --modules "${work}/config_mapping" > /dev/null
+if [ -e "${map}" ]; then
+  reason="$(py "${cache_tool}" check --entry "${map}" --key "${work}/key.json")" || {
+    echo "FAIL: ${map} does not match the inputs: ${reason}; use another output directory" >&2; exit 1; }
   echo "== reusing the map in ${map}"
 else
   build="${out}/map.incomplete"
-  mkdir "${build}" || { echo "FAIL: ${build} is left from a failed build; remove it first" >&2; exit 1; }
-  cp -r "${repo_root}/glim_localization/config/mapping_cpu" "${build}/config_mapping"
-  set_extrinsic "${build}/config_mapping/config_sensors.json"
+  mkdir "${build}" || { echo "FAIL: ${build} is left from a failed build; use another output directory" >&2; exit 1; }
+  cp -r "${work}/config_mapping" "${build}/config_mapping"
   echo "== mapper on $(basename "${map_data}")"
   start="${EPOCHREALTIME}"
   status=0
@@ -95,26 +141,13 @@ else
   start="${EPOCHREALTIME}"
   "${compiler}" "${build}/dump" "${build}/compiled" 2>&1 | tail -3
   echo "time: map_compiler $(elapsed "${start}") s"
-  echo "${map_data}" > "${build}/source.txt"
+  py "${cache_tool}" seal --entry "${build}" --key "${work}/key.json" || { echo "FAIL: the new map failed validation" >&2; exit 1; }
   mv -T "${build}" "${map}"
 fi
 cat "${map}/mapper_summary.json"
 
 # 2. Alignment and initial state
 mkdir "${run}" || { echo "FAIL: ${run} exists; use another run name" >&2; exit 1; }
-# The replay applies the pose at the first frame at or after --init-stamp; a stamp 1 us before the frame keeps the
-# rounding of the stamps (about 0.2 us in float64) from moving it to the next frame
-init_stamps="$(py - "${query_data}" "${init_offset}" <<'PY'
-import os, sys
-stamps = sorted(int(n[:-4]) for n in os.listdir(os.path.join(sys.argv[1], "points")) if n.endswith(".bin"))
-start = stamps[0] + int(round(float(sys.argv[2]) * 1e9))
-frame = min(s for s in stamps if s >= start)
-for stamp in (frame, frame - 1000):
-    print("%d.%09d" % divmod(stamp, 10**9))
-PY
-)"
-init_stamp="$(sed -n 1p <<<"${init_stamps}")"
-init_stamp_replay="$(sed -n 2p <<<"${init_stamps}")"
 py "${repo_root}/scripts/odyssey_align.py" prepare --map-data "${map_data}" --map-traj "${map}/traj_glim.txt" \
   --query-data "${query_data}" --out "${run}/align" --init-stamp "${init_stamp}" --init-perturb "${init_perturb[@]}"
 read -r -a init_pose < "${run}/align/init_pose.txt"
