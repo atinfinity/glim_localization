@@ -13,7 +13,7 @@ Odyssey (https://odyssey.uni-goettingen.de/, CC BY 4.0, arXiv:2512.14428) stores
 
 Output (format in docs/DESIGN.md, section 6.5): meta.json, imu.csv, points/*.bin, traj_gt.txt (TUM, T_world_imu) and
 geo.json. The ground truth is built here, not taken from lidar_poses_ref.txt: the positions of that file are
-not metric. Measured on Marketplace2 and 3, its east axis is about 0.2 % too short and its north axis about 0.09 % too
+not metric. Measured on Marketplace2 and 3, its east axis is about 0.2 % too short and its north axis about 0.1 % too
 long (the pattern of a spherical Mercator projection); a rigid fit to the reference leaves 0.17 m rms, an affine fit a
 few millimetres. traj_gt.txt instead holds the LiDAR poses from
 refsys/navsatfix.txt (position, lever arm zero, as the paper states) and refsys/imu.txt (orientation), interpolated at

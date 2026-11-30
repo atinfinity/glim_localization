@@ -130,6 +130,27 @@ py scripts/evaluate.py --est /ws/out/run/traj_localization.txt --gt /ws/out/data
 
 The GPU module is selected with `--config glim_localization/config/gpu` in the CUDA image; see [CUDA variant](build.md#cuda-variant).
 
+## Independent traversals (Odyssey)
+
+Builds a GLIM map from one run of an [Odyssey](https://odyssey.uni-goettingen.de/) route (CC BY 4.0, [arXiv:2512.14428](https://arxiv.org/abs/2512.14428)) and localizes another run of the same route on it. Download two runs of one route (8 to 10 GB each as `.tar.gz`; the converted datasets are about the same size), check the archive listing for absolute paths, `..` and links, and extract each into its own empty directory. Results: [progress entry](progress/2026-11-30-odyssey-evaluation.md).
+
+```bash
+# 1. Convert both runs (needs the container's Python)
+env -u PYTHONPATH $GLIM_LOC_PYTHON -I scripts/odyssey_to_replay.py <run A dir> --out /ws/out/odyssey/<A>
+env -u PYTHONPATH $GLIM_LOC_PYTHON -I scripts/odyssey_to_replay.py <run B dir> --out /ws/out/odyssey/<B>
+
+# 2. Map from A (control: localize A on its own map), then B on A's map
+scripts/odyssey_eval.sh /ws/out/odyssey/<A> /ws/out/odyssey/<A> /ws/out/odyssey/eval self
+REPLAYS=3 scripts/odyssey_eval.sh /ws/out/odyssey/<A> /ws/out/odyssey/<B> /ws/out/odyssey/eval query
+INIT_PERTURB="0.5 0.5 2" scripts/odyssey_eval.sh /ws/out/odyssey/<A> /ws/out/odyssey/<B> /ws/out/odyssey/eval query_perturbed
+```
+
+- **Ground truth:** `odyssey_to_replay.py` builds it from the 200 Hz reference (`refsys/navsatfix.txt` positions, `refsys/imu.txt` orientation), in an ENU frame at the first fix. It does not use the published `lidar_poses_ref.txt`, whose east axis is about 0.2 % too short and north axis about 0.1 % too long; the file is only compared with the reference in `geo.json`.
+- **Alignment:** `odyssey_align.py prepare` fits the GLIM map trajectory to run A's ground truth (rigid) and puts run B's ground truth into the map frame through both georeferences. Run B's estimate is never used in a fit, except by `compare`, whose SE(3)-aligned figures are for reference only.
+- **Start:** the initial pose and velocity come from run B's ground truth, so an unperturbed start is an oracle.
+- `T_LIDAR_IMU` (default identity) is the extrinsic written into the mapping and localization configs; the M300 output is already in the LiDAR frame.
+- The script deletes and overwrites nothing: the map is built once and reused, and a run name must be new.
+
 ## Evaluation mapper
 
 `glim_localization_mapper` and `scripts/smoke_os1_128.sh` build a GLIM map and a reference trajectory from a replay dataset for a real-data consistency check. They are evaluation tools, not a supported mapper; build maps for real use with GLIM.
