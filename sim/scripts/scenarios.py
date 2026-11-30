@@ -370,6 +370,125 @@ def make_search_config(base, out, max_translation):
     return config
 
 
+THREAD_KEY = re.compile(r'("[^"\n]*num_threads"\s*:\s*)(-?\d+)')
+TIMING_COLUMNS = ("t_load_ms", "t_preprocess_ms", "t_odometry_ms")  # frames.csv columns that are wall-clock times
+TIMING_SUMMARY = ("map_load_seconds", "wall_seconds")  # summary.json keys that are wall-clock times (init_search.seconds too)
+
+
+def one_thread_config(base, dest):
+    """Copy the config directory `base` to `dest` with every key whose name ends in `num_threads` set to 1 (layout kept).
+    Returns the rewritten keys [{file, key, old}]. A run with 2 threads is not byte-deterministic (review of 6c), so the
+    scenarios that compare against an exact baseline use this. It is an error if no key was rewritten or if one remains
+    other than 1. Which thread setting causes the scatter is not isolated."""
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(base, dest)
+    rewritten = []
+    for name in sorted(os.listdir(dest)):
+        path = os.path.join(dest, name)
+        if not (name.endswith(".json") and os.path.isfile(path)):
+            continue
+        with open(path) as handle:
+            text = handle.read()
+
+        def sub(match, name=name):
+            rewritten.append({"file": name, "key": re.search(r'"([^"]*)"', match.group(1)).group(1), "old": int(match.group(2))})
+            return match.group(1) + "1"
+
+        new = THREAD_KEY.sub(sub, text)
+        if new != text:
+            with open(path, "w") as handle:
+                handle.write(new)
+    if not rewritten:
+        raise RuntimeError(f"no key ending in num_threads in {base}: the one-thread config would change nothing")
+    for name in sorted(os.listdir(dest)):
+        path = os.path.join(dest, name)
+        if name.endswith(".json") and os.path.isfile(path):
+            rest = [m.group(2) for m in THREAD_KEY.finditer(open(path).read()) if m.group(2) != "1"]
+            if rest:
+                raise RuntimeError(f"{name}: a num_threads value other than 1 remains")
+    return rewritten
+
+
+def _json_without(path, drop):
+    data = json.load(open(path))
+    for key in drop:
+        node = data
+        parts = key.split(".")
+        for part in parts[:-1]:
+            node = node.get(part, {}) if isinstance(node, dict) else {}
+        if isinstance(node, dict):
+            node.pop(parts[-1], None)
+    return data
+
+
+def compare_runs(a, b):
+    """Differences between two replay output directories: [] if equal. traj_localization.txt bytes equal; frames.csv same
+    header, rows and every column as text except TIMING_COLUMNS; summary.json equal except TIMING_SUMMARY and
+    init_search.seconds. A missing file is a difference."""
+    diffs = []
+    for name in ("traj_localization.txt", "frames.csv", "summary.json"):
+        for d in (a, b):
+            if not os.path.isfile(os.path.join(d, name)):
+                diffs.append(f"{name}: missing in {d}")
+    if diffs:
+        return diffs
+    if open(os.path.join(a, "traj_localization.txt"), "rb").read() != open(os.path.join(b, "traj_localization.txt"), "rb").read():
+        diffs.append("traj_localization.txt: bytes differ")
+    with open(os.path.join(a, "frames.csv"), newline="") as fa, open(os.path.join(b, "frames.csv"), newline="") as fb:
+        ra, rb = list(csv.reader(fa)), list(csv.reader(fb))
+    if not ra or not rb or ra[0] != rb[0]:
+        diffs.append("frames.csv: header differs")
+    elif len(ra) != len(rb):
+        diffs.append(f"frames.csv: {len(ra) - 1} rows against {len(rb) - 1}")
+    else:
+        skip = {i for i, c in enumerate(ra[0]) if c in TIMING_COLUMNS}
+        for column, name in enumerate(ra[0]):
+            if column in skip:
+                continue
+            n = sum(1 for x, y in zip(ra[1:], rb[1:]) if x[column] != y[column])
+            if n:
+                diffs.append(f"frames.csv: column {name} differs in {n} rows")
+    sa = _json_without(os.path.join(a, "summary.json"), TIMING_SUMMARY + ("init_search.seconds",))
+    sb = _json_without(os.path.join(b, "summary.json"), TIMING_SUMMARY + ("init_search.seconds",))
+    if sa != sb:
+        keys = sorted(k for k in set(sa) | set(sb) if sa.get(k) != sb.get(k))
+        diffs.append(f"summary.json: differs in {', '.join(keys)}")
+    return diffs
+
+
+def compare_trees(a, b):
+    """Relative paths of the files that differ (or exist on one side only) between two directories."""
+    def files(root):
+        return {os.path.relpath(os.path.join(d, f), root) for d, _, names in os.walk(root) for f in names}
+    fa, fb = files(a), files(b)
+    out = sorted(fa ^ fb)
+    for rel in sorted(fa & fb):
+        if file_sha256(os.path.join(a, rel)) != file_sha256(os.path.join(b, rel)):
+            out.append(rel)
+    return out
+
+
+class BaselineError(RuntimeError):
+    pass
+
+
+def double_baseline(ctx, map_dir):
+    """Replay the original dataset twice (cases base_a, base_b) with ctx["config"], ctx["replay"], the exact first pose and
+    `map_dir`; raises BaselineError if the two runs differ (compare_runs) or either has no result. Returns (record_a,
+    record_b); the run directories are ctx["out"]/runs/base_a and base_b."""
+    records = []
+    for name in ("base_a", "base_b"):
+        case = _case("baseline", name, None, None, end_s=None)
+        records.append(run_case(case, dict(ctx, map=map_dir)))
+    for r in records:
+        if r["outcome"] not in ("pass", "inaccurate") or no_result(r):
+            raise BaselineError(f"{r['name']}: {r['outcome']}")
+    diffs = compare_runs(os.path.join(ctx["out"], "runs", "base_a"), os.path.join(ctx["out"], "runs", "base_b"))
+    if diffs:
+        raise BaselineError("baseline not deterministic: " + "; ".join(diffs))
+    return records[0], records[1]
+
+
 def first_gt_pose(data):
     with open(os.path.join(data, "traj_gt.txt")) as handle:
         row = next(line for line in handle if line.strip() and not line.startswith("#")).split()
