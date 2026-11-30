@@ -283,9 +283,14 @@ class R2Client:
             player.kill()
             player.wait()
 
-    def play_to_end(self, bag, topics, rate=1.0):
-        """Play only `topics` of the bag at `rate`; spin until it exits and a bit longer."""
-        player = self._start_player(bag, topics, ['--rate', str(rate), '--topics'] + list(topics))
+    def play_to_end(self, bag, topics, rate=1.0, node_matched=None):
+        """
+        Play only `topics` of the bag at `rate`; spin until it exits and a bit longer.
+
+        `node_matched`: see _start_player.
+        """
+        player = self._start_player(
+            bag, topics, ['--rate', str(rate), '--topics'] + list(topics), node_matched)
         try:
             deadline = time.monotonic() + DEADLINE_S
             while player.poll() is None:
