@@ -11,16 +11,18 @@ Suites:
                  translation and yaw, with the yaw search off, then the yaw search on. Each case replays
                  the first 25 s (--end 25) and passes when the replay exits 0 and evaluate.py meets
                  --settle 3 --max-trans 0.1 --max-rot-deg 1.
-  boundary_full  the 6 cases around the boundary of x, y and yaw found by `offsets` (the last passing and
-                 the first failing offset of the positive direction), replayed over the whole recording,
+  boundary_full  the 12 cases around the boundary of x, y, yaw+, z+, z- and roll found by `offsets` (the last
+                 passing and the first failing offset of each), replayed over the whole recording,
                  to see whether the 25 s window hid a later wrong pose. Needs the results of `offsets`.
 
 Pass conditions of `offsets` (the suite exits 1 otherwise):
   - the exact pose passes with a maximum error below 0.05 m;
-  - on every axis (x, y, yaw, z, roll) the smallest offset passes and the largest does not, else the
-    grid does not reach the boundary;
-  - the negative control is "inaccurate": the exact pose result evaluated against a ground truth shifted
-    by 0.5 m. It runs every time.
+  - on every series (x, y, yaw+, yaw-, z+, z-, roll) the smallest offset passes and the largest does not, else the
+    grid does not reach the boundary. Only the outcomes pass, inaccurate and lost count; a crash (any other exit
+    code), low_tracking, a failed evaluation (no measured ATE) or a replay with fewer frames than the dataset has
+    up to --end is a failure of the suite and never satisfies a boundary;
+  - the negative control is "inaccurate" with a measured ATE max above 0.1 m: the exact pose result evaluated
+    against a ground truth shifted by 0.5 m. It runs every time.
 The report lists per series the largest offset below which all cases pass, every non-monotone case (a pass
 beyond a failure of a smaller offset) and every wrong convergence (replay exit 0 but outside the limits)
 by name. The cases with the yaw search on are reported only.
@@ -38,6 +40,7 @@ import os
 import platform
 import re
 import shutil
+import subprocess
 import sys
 import traceback
 
@@ -60,8 +63,9 @@ YAWS = (5.0, 10.0, 15.0, 20.0, 30.0)  # both signs
 YAWS_ONE_SIGN = (45.0, 60.0, 90.0, 180.0)
 CROSS_TRANSLATIONS = (0.5, 1.0, 2.0, 3.0)
 CROSS_YAWS = (10.0, 20.0, 30.0, 45.0)
-ZS = (0.2, 0.5, 1.0)
-ROLLS = (2.0, 5.0)
+ZS = (0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 10.0)  # upwards (z+); run 1 had 0.2, 0.5, 1.0 only
+ZS_DOWN = (-0.5, -1.0, -2.0, -4.0)  # z-: the recorded poses start at z 1.0, so -2 and -4 put the pose under the ground
+ROLLS = (2.0, 5.0, 10.0, 20.0, 30.0, 45.0, 60.0, 90.0, 180.0)  # run 1 had 2 and 5 only
 SEARCH_YAWS = (30.0, 90.0, 180.0)
 SEARCH_TRANSLATIONS = (0.0, 1.0, 2.0, 4.0)
 SEARCH_BOUND_TRANSLATION = 4.0
@@ -69,10 +73,51 @@ SEARCH_BOUND = 2.5  # init_yaw_search_max_translation
 SEARCH_RANGE_DEG = 180.0
 SEARCH_STEP_DEG = 15.0
 
-AXES = ("x", "y", "yaw", "z", "roll")
-# The series of the report and the checks: a signed direction of an axis (yaw has two)
-SERIES_AXIS = {"x": "x", "y": "y", "yaw+": "yaw", "yaw-": "yaw", "z": "z", "roll": "roll"}
-BAD_OUTCOMES = ("error", "timeout", "evaluate_error")  # no result of the localizer: never counted as an outcome
+# The series of the report and the checks: a signed direction of an axis (yaw and z have two)
+SERIES_AXIS = {"x": "x", "y": "y", "yaw+": "yaw", "yaw-": "yaw", "z+": "z", "z-": "z", "roll": "roll"}
+SERIES = tuple(SERIES_AXIS)
+# An outcome that says nothing about the localizer: a crash, a setup error, a timeout, a failed evaluation or a
+# truncated replay. It fails the suite and never counts as a pass or as a failure of a boundary or the control.
+NO_RESULT = ("error", "timeout", "evaluate_error", "low_tracking", "truncated")
+AXIS_OUTCOMES = ("pass", "inaccurate", "lost")  # the only outcomes an axis case may have to count
+
+
+def no_result(record):
+    """True when the record carries no result of the localizer (see NO_RESULT): any exit code that is not the
+    classified ones (exit2, exit-11, exit137, an unclassified exit1), a missing ATE behind pass or inaccurate."""
+    outcome = record["outcome"]
+    if outcome in NO_RESULT or outcome.startswith("exit"):
+        return True
+    return outcome in ("pass", "inaccurate") and record.get("ate_trans_max_m") is None
+
+
+def usable_axis(record):
+    return record["group"] == "axis" and not no_result(record) and record["outcome"] in AXIS_OUTCOMES
+
+
+def control_ok(record):
+    """The negative control: inaccurate, with a measured ATE above the case limit."""
+    return (record is not None and record["outcome"] == "inaccurate" and record.get("ate_trans_max_m") is not None
+            and record["ate_trans_max_m"] > MAX_TRANS_M)
+
+
+def refine_outcome(outcome, ate_max, frames, expected_frames):
+    """The outcome of rr.classify made safe for a replay that exited 0: fewer or more frames than the dataset has
+    up to --end is "truncated"; no measured ATE behind pass or inaccurate (evaluate.py crashed or wrote nothing) is
+    "evaluate_error". A LOST replay stops early on purpose and is not checked for the frame count."""
+    if outcome in ("pass", "inaccurate"):
+        if expected_frames is not None and frames != expected_frames:
+            return "truncated"
+        if ate_max is None:
+            return "evaluate_error"
+    return outcome
+
+
+def expected_frames(stamps_ns, end_s):
+    """The number of dataset frames a replay up to end_s (None: the whole dataset) has rows for."""
+    if end_s is None:
+        return len(stamps_ns)
+    return sum(1 for t in stamps_ns if t <= round(end_s * 1e9))
 
 
 def offset_pose(position, quat, dx=0.0, dy=0.0, dz=0.0, yaw_deg=0.0, roll_deg=0.0):
@@ -109,7 +154,9 @@ def offset_cases():
     for y in sorted([*YAWS, *(-v for v in YAWS)] + list(YAWS_ONE_SIGN), key=lambda v: (abs(v), v)):
         cases.append(_case("axis", f"yaw_{_tag(y)}", "yaw+" if y > 0 else "yaw-", y, yaw_deg=y))
     for z in ZS:
-        cases.append(_case("axis", f"z_{_tag(z)}", "z", z, dz=z))
+        cases.append(_case("axis", f"z_{_tag(z)}", "z+", z, dz=z))
+    for z in ZS_DOWN:
+        cases.append(_case("axis", f"z_{_tag(z)}", "z-", z, dz=z))
     for r in ROLLS:
         cases.append(_case("axis", f"roll_{_tag(r)}", "roll", r, roll_deg=r))
     for t in CROSS_TRANSLATIONS:
@@ -142,7 +189,7 @@ def series_limits(records):
     first_fail."""
     by_series = {}
     for r in records:
-        if r["group"] == "axis" and r["outcome"] not in BAD_OUTCOMES:
+        if usable_axis(r):
             by_series.setdefault(r["series"], []).append(r)
     result = {}
     for series, rows in by_series.items():
@@ -167,7 +214,7 @@ def analyze(records):
     failures = []
     by_name = {r["name"]: r for r in records}
     for r in records:
-        if r["outcome"] in BAD_OUTCOMES:
+        if no_result(r) or (r["group"] == "axis" and r["outcome"] not in AXIS_OUTCOMES):
             failures.append(f"{r['name']}: {r['outcome']}" + (f" ({r['error'].splitlines()[-1]})" if r.get("error") else ""))
 
     exact = by_name.get("exact")
@@ -177,28 +224,28 @@ def analyze(records):
         failures.append(f"exact pose: expected a pass with ATE max below {EXACT_MAX_TRANS_M} m, got {shown}")
 
     axes = {}
-    for axis in AXES:
-        rows = [r for r in records if r["group"] == "axis" and r["axis"] == axis and r["outcome"] not in BAD_OUTCOMES]
+    for series in SERIES:
+        rows = [r for r in records if usable_axis(r) and r["series"] == series]
         if not rows:
-            failures.append(f"axis {axis}: no result")
+            failures.append(f"series {series}: no result")
             continue
         sizes = sorted({abs(r["offset"]) for r in rows})
         smallest = [r for r in rows if abs(r["offset"]) == sizes[0]]
         largest = [r for r in rows if abs(r["offset"]) == sizes[-1]]
         smallest_ok = all(_passes(r) for r in smallest)
         largest_fails = not any(_passes(r) for r in largest)
-        axes[axis] = {"smallest": sizes[0], "largest": sizes[-1], "smallest_passes": smallest_ok,
-                      "largest_fails": largest_fails}
+        axes[series] = {"smallest": sizes[0], "largest": sizes[-1], "smallest_passes": smallest_ok,
+                        "largest_fails": largest_fails}
         if not smallest_ok:
-            failures.append(f"axis {axis}: grid does not reach the boundary (the smallest offset {sizes[0]:g} does not pass)")
+            failures.append(f"series {series}: grid does not reach the boundary (the smallest offset {sizes[0]:g} does not pass)")
         if not largest_fails:
-            failures.append(f"axis {axis}: grid does not reach the boundary (the largest offset {sizes[-1]:g} passes)")
+            failures.append(f"series {series}: grid does not reach the boundary (the largest offset {sizes[-1]:g} passes)")
 
     control = by_name.get("negative_control")
-    if control is None or control["outcome"] != "inaccurate":
-        shown = "missing" if control is None else control["outcome"]
+    if not control_ok(control):
+        shown = "missing" if control is None else f"{control['outcome']}, ATE max {control.get('ate_trans_max_m')} m"
         failures.append(f"negative control: the exact pose against a ground truth shifted by {CONTROL_SHIFT_M} m "
-                        f"must be inaccurate, got {shown}")
+                        f"must be inaccurate with a measured ATE max above {MAX_TRANS_M} m, got {shown}")
 
     series = series_limits(records)
     summary = {
@@ -211,11 +258,11 @@ def analyze(records):
 
 
 def boundary_cases(records, cases_by_name):
-    """The 6 cases of `boundary_full`: per axis x, y, yaw the last passing and the first failing offset of the
-    positive direction. Raises ValueError when a series has no failure or no pass."""
+    """The 12 cases of `boundary_full`: per series x, y, yaw+, z+, z- and roll the last passing and the first
+    failing offset. Raises ValueError when a series has no failure or no pass."""
     limits = series_limits(records)
     picked = []
-    for series in ("x", "y", "yaw+"):
+    for series in ("x", "y", "yaw+", "z+", "z-", "roll"):
         info = limits.get(series)
         if info is None or info["limit"] is None or info["first_fail"] is None:
             raise ValueError(f"series {series} has no boundary in the results of offsets: {info}")
@@ -229,6 +276,55 @@ def boundary_cases(records, cases_by_name):
 # ---------------------------------------------------------------------------------------------------------
 # Running
 # ---------------------------------------------------------------------------------------------------------
+
+def settled_at(stamps, errors, limit=MAX_TRANS_M):
+    """The first stamp from which the error stays below limit to the end of the run; None when the last error is
+    not below it (or there is no estimate)."""
+    first = None
+    for t, e in zip(stamps, errors):
+        if e < limit:
+            first = t if first is None else first
+        else:
+            first = None
+    return first
+
+
+def read_tum(path):
+    rows = [line.split() for line in open(path) if line.strip() and not line.startswith("#")]
+    values = np.array([[float(v) for v in row[:4]] for row in rows])
+    return values[:, 0], values[:, 1:4]
+
+
+def settle_and_final(traj, gt):
+    """(settled_at_s, final error xyz = estimate minus truth at the last estimate) of one run, from the TUM files.
+    Estimates pair with the nearest ground truth stamp within 10 ms; unpaired ones are skipped."""
+    est_t, est_p = read_tum(traj)
+    gt_t, gt_p = read_tum(gt)
+    idx = np.clip(np.searchsorted(gt_t, est_t), 1, len(gt_t) - 1)
+    idx = np.where(np.abs(gt_t[idx - 1] - est_t) < np.abs(gt_t[idx] - est_t), idx - 1, idx)
+    ok = np.abs(gt_t[idx] - est_t) < 0.01
+    if not ok.any():
+        return None, None
+    diff = est_p[ok] - gt_p[idx[ok]]
+    errors = np.linalg.norm(diff, axis=1)
+    return settled_at(est_t[ok], errors), [float(v) for v in diff[-1]]
+
+
+def file_sha256(path):
+    with open(path, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
+def code_commit():
+    """The commit of the repository this script is in (None when git is not usable here, as in a
+    container that mounts a git worktree; uncommitted changes are not recorded)."""
+    try:
+        out = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=10)
+        return out.stdout.strip() or None if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
 
 def tree_sha256(path):
     """One digest over the relative names and contents of every file under path."""
@@ -283,7 +379,8 @@ def run_case(case, ctx):
     record = {k: v for k, v in case.items()}
     record.update(replay_exit=None, eval_exit=None, timed_out=False, tracking_ratio=None, init_search=None,
                   init_search_rejected=None, mean_inlier_ratio=None, min_inlier_ratio=None, ate_trans_max_m=None,
-                  ate_trans_rmse_m=None, ate_rot_max_deg=None, states=None, passed=False, outcome="error", error=None)
+                  ate_trans_rmse_m=None, ate_rot_max_deg=None, states=None,
+                  settled_at_s=None, final_error_xyz=None, frames=None, expected_frames=None, passed=False, outcome="error", error=None)
     try:
         run_case_into(record, case, ctx)
     except Exception:  # noqa: BLE001 - one broken case must not lose the others
@@ -330,9 +427,11 @@ def run_case_into(record, case, ctx):
     frames_path = os.path.join(dest, "frames.csv")
     ratios = []
     runs = []
+    record["expected_frames"] = expected_frames(ctx["stamps_ns"], case["end_s"])
     if os.path.isfile(frames_path):
         with open(frames_path) as handle:
             rows = list(csv.DictReader(handle))
+        record["frames"] = len(rows)
         ratios = [float(r["inlier_ratio"]) for r in rows if r["result"] == "estimated"]
         for r in rows:
             if runs and runs[-1][0] == r["state"]:
@@ -353,8 +452,25 @@ def run_case_into(record, case, ctx):
             record["ate_trans_max_m"] = errors["ate_trans_m"]["max"]
             record["ate_trans_rmse_m"] = errors["ate_trans_m"]["rmse"]
             record["ate_rot_max_deg"] = errors["ate_rot_deg"]["max"]
-    record["outcome"] = rr.classify(record, log_lines)
+        record["settled_at_s"], record["final_error_xyz"] = settle_and_final(traj, os.path.join(ctx["data"], "traj_gt.txt"))
+    record["outcome"] = refine_outcome(rr.classify(record, log_lines), record["ate_trans_max_m"], record["frames"],
+                                       record["expected_frames"])
     record["passed"] = record["outcome"] == "pass"
+
+
+def compare_full(records, before):
+    """The `boundary_full` records against the 25 s records of `offsets`: (rows, names whose outcome changed,
+    failures for the full runs that carry no result)."""
+    old_by_name = {r["name"]: r for r in before}
+    rows, failures = [], []
+    for r in records:
+        old = old_by_name[r["source"]]
+        rows.append({"source": r["source"], "outcome_25s": old["outcome"], "outcome_full": r["outcome"],
+                     "ate_trans_max_m_25s": old["ate_trans_max_m"], "ate_trans_max_m_full": r["ate_trans_max_m"],
+                     "settled_at_s_25s": old.get("settled_at_s"), "settled_at_s_full": r.get("settled_at_s")})
+        if no_result(r):
+            failures.append(f"{r['name']}: {r['outcome']}")
+    return rows, [c["source"] for c in rows if c["outcome_25s"] != c["outcome_full"]], failures
 
 
 def negative_control(exact, ctx):
@@ -398,10 +514,12 @@ def render_markdown(suite, report):
         lines.append(f"FAIL: {check}")
     if report["failures"]:
         lines.append("")
-    lines += ["| Case | Outcome | ATE max [m] | ATE rot max [deg] | Min inlier | States |", "|---|---|---|---|---|---|"]
+    lines += ["| Case | Outcome | ATE max [m] | ATE rot max [deg] | Min inlier | Settled at [s] | Final error xyz [m] | States |", "|---|---|---|---|---|---|---|---|"]
     for r in report["results"]:
         lines.append(f"| {r['name']} | {r['outcome']} | {fmt(r['ate_trans_max_m'], 4)} | {fmt(r.get('ate_rot_max_deg'), 3)} "
-                     f"| {fmt(r.get('min_inlier_ratio'))} | {r.get('states') or '-'} |")
+                     f"| {fmt(r.get('min_inlier_ratio'))} | {fmt(r.get('settled_at_s'), 1)} "
+                     f"| {', '.join(f'{v:.2f}' for v in r['final_error_xyz']) if r.get('final_error_xyz') else '-'} "
+                     f"| {r.get('states') or '-'} |")
     summary = report.get("summary")
     if summary:
         lines += ["", "## Largest offset below which all pass", "", "| Series | Limit | First failure | Pass beyond a failure |", "|---|---|---|---|"]
@@ -413,9 +531,12 @@ def render_markdown(suite, report):
                   + (", ".join(summary["wrong_convergence"]) or "none")]
     comparison = report.get("full_length")
     if comparison:
-        lines += ["", "## Full length against 25 s", "", "| Case | 25 s | Full |", "|---|---|---|"]
+        lines += ["", "## Full length against 25 s", "",
+                  "| Case | 25 s | Full | ATE max 25 s [m] | ATE max full [m] | Settled at 25 s [s] | Settled at full [s] |",
+                  "|---|---|---|---|---|---|---|"]
         for c in comparison:
-            lines.append(f"| {c['source']} | {c['outcome_25s']} | {c['outcome_full']} |")
+            lines.append(f"| {c['source']} | {c['outcome_25s']} | {c['outcome_full']} | {fmt(c['ate_trans_max_m_25s'], 4)} "
+                         f"| {fmt(c['ate_trans_max_m_full'], 4)} | {fmt(c['settled_at_s_25s'], 1)} | {fmt(c['settled_at_s_full'], 1)} |")
     return "\n".join(lines) + "\n"
 
 
@@ -425,7 +546,7 @@ def render_markdown(suite, report):
 
 def prepare(args):
     rec = args.recording
-    for path in (".sim_eval_out", "dataset/meta.json", "dataset/traj_gt.txt", "map", "config"):
+    for path in (".sim_eval_out", "dataset/meta.json", "dataset/traj_gt.txt", "dataset/points", "map", "config"):
         if not os.path.exists(os.path.join(rec, path)):
             raise RuntimeError(f"{rec}/{path} is missing (a finished scripts/sim_eval.sh output is needed)")
     replay = os.path.join(args.build_dir, "tools", "glim_localization_replay")
@@ -435,7 +556,10 @@ def prepare(args):
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     config = os.path.join(rec, "config")
-    ctx = {"out": out, "replay": replay, "data": os.path.join(rec, "dataset"), "map": os.path.join(rec, "map"),
+    stamps = sorted(int(f[:-4]) for f in os.listdir(os.path.join(rec, "dataset", "points")) if f.endswith(".bin"))
+    if not stamps:
+        raise RuntimeError(f"{rec}/dataset/points has no .bin frames")
+    ctx = {"stamps_ns": stamps, "out": out, "replay": replay, "data": os.path.join(rec, "dataset"), "map": os.path.join(rec, "map"),
            "config": config, "config_search": {}, "timeout": args.timeout}
     return ctx
 
@@ -487,7 +611,7 @@ def main(argv=None):
         "config_sha256": tree_sha256(ctx["config"]),
         "criteria": {"end_s": END_S if args.suite == "offsets" else None, "settle_s": SETTLE_S, "max_trans_m": MAX_TRANS_M,
                      "max_rot_deg": MAX_ROT_DEG, "replay_exit": 0, "exact_max_trans_m": EXACT_MAX_TRANS_M},
-        "timeout_s": args.timeout,
+        "timeout_s": args.timeout, "replay_sha256": file_sha256(ctx["replay"]), "code_commit": code_commit(),
     }
     failures = []
     if args.suite == "offsets":
@@ -498,15 +622,8 @@ def main(argv=None):
         for field in ("dataset_sha256", "map_sha256", "config_sha256"):
             if previous[field] != report[field]:
                 failures.append(f"{field} differs from the offsets run: the recording changed")
-        before = {r["name"]: r for r in previous["results"]}
-        report["full_length"] = []
-        for r in records:
-            old = before[r["source"]]
-            report["full_length"].append({"source": r["source"], "outcome_25s": old["outcome"], "outcome_full": r["outcome"],
-                                          "ate_trans_max_m_25s": old["ate_trans_max_m"], "ate_trans_max_m_full": r["ate_trans_max_m"]})
-            if r["outcome"] in BAD_OUTCOMES:
-                failures.append(f"{r['name']}: {r['outcome']}")
-        report["changed"] = [c["source"] for c in report["full_length"] if c["outcome_25s"] != c["outcome_full"]]
+        report["full_length"], report["changed"], more = compare_full(records, previous["results"])
+        failures += more
     report["results"] = records
     report["failures"] = failures
 

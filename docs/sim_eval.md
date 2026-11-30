@@ -121,3 +121,38 @@ Docker on a Mac has no GPU, so `gpu_lidar` renders with Mesa llvmpipe through EG
 ## Determinism
 
 The trajectory is a function of simulation time only. With sensor noise set to 0, two recordings give bit-identical messages on all three topics. With the noise of the rig, the stamps, counts and ground truth are identical, but the noise samples differ between runs (the gz-sensors noise is not reproducible from `--seed`), so the errors change in the fourth decimal.
+
+## Scenarios
+
+[#9](https://github.com/atinfinity/glim_localization/issues/9) Step 2. Suites run on one finished recording of `sim_eval.sh`: nothing is re-recorded, so the cases of a suite compare with each other. The sensor noise differs between recordings (see Determinism), so cases from two recordings are not compared. Every result stores the sha256 of the dataset, the map and the config. Like the rest of this page, it does not run in CI.
+
+```bash
+scripts/sim_eval.sh my_run                    # once
+scripts/sim_scenarios.sh my_run offsets       # out/my_run/scenarios/offsets/results.json, results.md, runs/
+scripts/sim_scenarios.sh my_run boundary_full # the 6 boundary cases over the whole recording
+```
+
+`SIM_SCENARIOS_JOBS` (default 2) sets the replays in parallel. The suites run in the development image and build the core there when it is not built. The script refuses a directory without the `.sim_eval_out` marker and never changes the recording. Each suite directory is replaced on the next run.
+
+### Offsets (`offsets`)
+
+Same dataset, same map, another `--init-pose`. Each case replays the first 25 s (`--end 25`) and is evaluated with `--settle 3 --max-trans 0.1 --max-rot-deg 1`. Translations are along world +x or +y, yaw is about the world z axis, roll about the world x axis.
+
+| Group | Cases (yaw search off) |
+| --- | --- |
+| x, y | 0.25, 0.5, 1, 1.5, 2, 3, 4, 6 m each |
+| yaw | +/-5, +/-10, +/-15, +/-20, +/-30 deg, then 45, 60, 90, 180 deg |
+| z, roll | 0.2, 0.5, 1.0 m; 2 and 5 deg |
+| cross | 0.5, 1, 2, 3 m along +x with 10, 20, 30, 45 deg |
+| exact | the ground truth pose |
+
+With the yaw search on (range 180 deg, step 15 deg): yaw 30, 90, 180 deg with 0, 1, 2, 4 m along +x, and 4 m with `init_yaw_search_max_translation` 2.5. These are reported, not pinned.
+
+The suite exits 1 when:
+- the exact pose does not pass with a maximum error below 0.05 m;
+- on an axis (x, y, yaw, z, roll) the smallest offset does not pass or the largest does: the grid does not reach the boundary;
+- the negative control is not "inaccurate". It runs every time: the exact pose result is evaluated against a ground truth shifted by 0.5 m.
+
+The report gives, per series, the largest offset below which every case passes and the first failure, every non-monotone case (a pass beyond a failure), and every wrong convergence (replay exit 0 but outside the limits) by name.
+
+`boundary_full` replays the last passing and the first failing offset of x, y and yaw (positive direction) over the whole 60 s, and lists the cases whose outcome differs from the 25 s one.
