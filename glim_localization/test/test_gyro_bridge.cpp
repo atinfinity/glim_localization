@@ -36,9 +36,9 @@ Eigen::Isometry3d start_pose() {
 
 const Eigen::Vector3d kBodyVel(1.5, 0.2, -0.1);
 
-std::optional<GyroBridgeState> bridge(const std::vector<GyroSample>& samples, double t0, double t1, const Eigen::Vector3d& bias = Eigen::Vector3d::Zero()) {
+std::optional<GyroBridgeState> bridge(const std::vector<GyroSample>& samples, double t0, double t1, const Eigen::Vector3d& bias = Eigen::Vector3d::Zero(), double max_leading_hole = 0.0) {
   const Eigen::Isometry3d T = start_pose();
-  return bridge_with_gyro(samples.size(), [&](size_t k) { return samples[k]; }, bias, t0, t1, T, T.linear() * kBodyVel);
+  return bridge_with_gyro(samples.size(), [&](size_t k) { return samples[k]; }, bias, t0, t1, T, T.linear() * kBodyVel, max_leading_hole);
 }
 
 /// The pose, orientation and velocity of a body that turns by angle about axis (body frame) at a constant rate
@@ -105,7 +105,27 @@ TEST(GyroBridge, NotValid) {
   EXPECT_FALSE(bridge(broken, 0.5, 1.5));
   EXPECT_TRUE(bridge(broken, 0.5, 0.9));  // Not used
   const Eigen::Isometry3d T = start_pose();
-  EXPECT_FALSE(bridge_with_gyro(samples.size(), [&](size_t k) { return samples[k]; }, Eigen::Vector3d::Zero(), 0.5, 1.5, T, Eigen::Vector3d(nan, 0.0, 0.0)));
+  EXPECT_FALSE(bridge_with_gyro(samples.size(), [&](size_t k) { return samples[k]; }, Eigen::Vector3d::Zero(), 0.5, 1.5, T, Eigen::Vector3d(nan, 0.0, 0.0), 0.0));
+}
+
+// The first sample after t0 holds its rate back to t0 up to the limit, and not above it
+TEST(GyroBridge, LeadingHole) {
+  const Eigen::Vector3d axis = Eigen::Vector3d::UnitZ();
+  const Eigen::Vector3d bias(0.05, -0.03, 0.1);
+  const double limit = 0.0625;  // Exact in binary, as the stamps below
+  for (const double hole : {0.03125, limit}) {
+    auto samples = make_samples([&](double) { return Eigen::Vector3d(0.6 * axis + bias); }, 0.5, 1.5);
+    expect_turn(bridge(samples, 0.5 - hole, 1.5, bias, limit), axis, 0.6 * (1.0 + hole), 1.0 + hole);
+    samples[0].angular_vel.x() = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(bridge(samples, 0.5 - hole, 1.5, bias, limit));
+  }
+  const auto samples = make_samples([&](double t) { return Eigen::Vector3d(0.0, 0.0, t < 0.503 ? 0.8 : 0.6); }, 0.5, 1.5);
+  EXPECT_FALSE(bridge(samples, 0.5 - limit - 1.0 / 1024, 1.5, Eigen::Vector3d::Zero(), limit));
+  EXPECT_FALSE(bridge(samples, 0.5 - 1.0 / 1024, 1.5, Eigen::Vector3d::Zero(), 0.0));
+  EXPECT_FALSE(bridge(samples, 0.5, 1.51, Eigen::Vector3d::Zero(), limit));  // A trailing hole is not bridged
+  // The rate of the first sample, and no longer than to t1
+  expect_turn(bridge(samples, 0.46875, 0.5, Eigen::Vector3d::Zero(), limit), axis, 0.8 / 32.0, 1.0 / 32.0);
+  expect_turn(bridge(samples, 0.46875, 0.484375, Eigen::Vector3d::Zero(), limit), axis, 0.8 / 64.0, 1.0 / 64.0);
 }
 
 TEST(GyroBridge, IdentityWithoutTime) {

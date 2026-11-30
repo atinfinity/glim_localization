@@ -833,6 +833,15 @@ Eigen::Isometry3d constant_body_velocity_reset(const glim::EstimationFrame& last
 
 }  // namespace
 
+/// How run_gap() feeds the IMU
+struct ImuFeed {
+  int stale = 0;                           ///< Samples at 100 s and later that come first: the IMU clock then restarts
+  double lead = 0.0;                       ///< The IMU is fed this much ahead of the frames [s]
+  double bad_gyro_stamp = -1.0;            ///< The gyro of the sample at this stamp is not finite
+  std::function<bool(double)> no_imu;      ///< Samples that are also missing
+  std::function<bool(double)> no_delivery; ///< Frames before which no sample arrives; a later frame gets them all
+};
+
 class WheelGapResetTest : public WheelOdometryTest {
 protected:
   struct GapRun {
@@ -861,29 +870,25 @@ protected:
     return params;
   }
 
+  static bool in_long_gap(double stamp) { return stamp >= kLongGapBegin - 1e-9 && stamp < kLongGapEnd - 1e-9; }
+
   /// Feed the frames in [kGapStartTime, kGapEndTime] with the trajectory's IMU (none in [kGapBegin, kGapEnd) unless
-  /// drop_imu is false) and the given wheel samples, as feed() does. The IMU has the bias params.imu_bias. stale_imu
-  /// samples at 100 s and later come first: the IMU clock then restarts before the first pose. The IMU is fed imu_lead
-  /// seconds ahead of the frames.
-  /// The gyro of the sample at bad_gyro_stamp is not finite. With long_gap there is also no IMU in [kLongGapBegin, kLongGapEnd).
+  /// drop_imu is false) and the given wheel samples, as feed() does. The IMU has the bias params.imu_bias.
   static GapRun run_gap(
     const OdometryEstimationLocalizationCPU::Params& params,
     const Trajectory& T_world_imu,
     const WheelSamples* wheel,
     bool drop_imu = true,
     const std::function<void(OdometryEstimationLocalizationCPU&, double)>& before_frame = nullptr,
-    int stale_imu = 0,
-    double imu_lead = 0.0,
-    double bad_gyro_stamp = -1.0,
-    bool long_gap = false) {
-    auto imu = make_trajectory_imu(T_world_imu, kGapStartTime - 0.2, kGapEndTime + 0.05 + imu_lead);
+    const ImuFeed& feed = ImuFeed()) {
+    auto imu = make_trajectory_imu(T_world_imu, kGapStartTime - 0.2, kGapEndTime + 0.05 + feed.lead);
     for (auto& sample : imu) {
-      if (std::abs(sample.stamp - bad_gyro_stamp) < 1e-6) {
+      if (std::abs(sample.stamp - feed.bad_gyro_stamp) < 1e-6) {
         sample.angular_vel.setConstant(std::nan(""));
       }
     }
     OdometryEstimationLocalizationCPU odometry(params, *far_map_);
-    for (int i = 0; i < stale_imu; i++) {
+    for (int i = 0; i < feed.stale; i++) {
       odometry.insert_imu(100.0 + 0.01 * i, Eigen::Vector3d(0.0, 0.0, 9.81), Eigen::Vector3d::Zero());
     }
     GapRun run;
@@ -901,10 +906,11 @@ protected:
       if (frame->stamp < kGapStartTime - 1e-6 || frame->stamp > kGapEndTime + 1e-6) {
         continue;
       }
-      for (; imu_cursor < imu.size() && imu[imu_cursor].stamp <= frame->stamp + 0.02 + imu_lead; imu_cursor++) {
+      const bool delivers = !feed.no_delivery || !feed.no_delivery(frame->stamp);
+      for (; delivers && imu_cursor < imu.size() && imu[imu_cursor].stamp <= frame->stamp + 0.02 + feed.lead; imu_cursor++) {
         const auto& sample = imu[imu_cursor];
-        const bool in_long_gap = long_gap && sample.stamp >= kLongGapBegin - 1e-9 && sample.stamp < kLongGapEnd - 1e-9;
-        if (!in_long_gap && (!drop_imu || sample.stamp < kGapBegin - 1e-9 || sample.stamp >= kGapEnd - 1e-9)) {
+        const bool missing = feed.no_imu && feed.no_imu(sample.stamp);
+        if (!missing && (!drop_imu || sample.stamp < kGapBegin - 1e-9 || sample.stamp >= kGapEnd - 1e-9)) {
           odometry.insert_imu(sample.stamp, sample.linear_acc + params.imu_bias.head<3>(), sample.angular_vel + params.imu_bias.tail<3>());
         }
       }
@@ -973,6 +979,23 @@ protected:
     EXPECT_LT((run.after->T_world_imu.translation() - expected.translation()).norm(), 1e-3 + step_error);
     EXPECT_LT(Eigen::AngleAxisd(expected.linear().transpose() * run.after->T_world_imu.linear()).angle(), 2e-3);
     EXPECT_LT((run.after->v_world_imu - expected.linear() * run.before->T_world_imu.linear().transpose() * run.before->v_world_imu).norm(), 2e-2);
+  }
+
+  /// The last pose before the gap is at before, and the next one is the self-reset at reset_stamp, within the limits [deg], [m]
+  static void expect_self_reset(const GapRun& run, const Trajectory& T_world_imu, double before, double reset_stamp, double yaw_limit, double translation_limit) {
+    EXPECT_EQ(run.status.last_reset_reason, ResetReason::IMU_GAP);
+    EXPECT_NE(run.status.state, LocalizationState::LOST);
+    const auto after = std::find_if(run.estimates.begin(), run.estimates.end(), [&](const auto& e) { return e->stamp > before + 1e-6; });
+    ASSERT_NE(after, run.estimates.begin());
+    ASSERT_NE(after, run.estimates.end());
+    EXPECT_NEAR((*std::prev(after))->stamp, before, 1e-6);
+    EXPECT_NEAR((*after)->stamp, reset_stamp, 1e-6);
+    const Eigen::Isometry3d error = T_world_imu((*after)->stamp).inverse() * (*after)->T_world_imu;
+    const double yaw_error = std::abs(yaw_of(error.linear())) * 180.0 / M_PI;
+    std::cout << "self-reset at " << reset_stamp << " s: yaw " << yaw_error << " deg, " << error.translation().norm() << " m" << std::endl;
+    EXPECT_LT(yaw_error, yaw_limit);
+    EXPECT_LT(error.translation().norm(), translation_limit);
+    EXPECT_NEAR(run.estimates.back()->stamp, kGapEndTime, 1e-6);
   }
 
   /// With the key on the reset frame is far closer to the truth, and so are the frames after it
@@ -1279,8 +1302,10 @@ TEST_F(WheelGapResetTest, GyroBridgesATurnAfterAnImuClockRestart) {
   const Trajectory trajectory = slow_turn_T_world_imu;
   auto params = gap_params(trajectory, false);
   params.wheel_odom.enabled = false;
+  ImuFeed feed;
+  feed.stale = 20;
   GapRun run;
-  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, nullptr, 20); }), 0);
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, nullptr, feed); }), 0);
   print("slow turn, IMU clock restart", run);
   expect_one_gap_reset(run);
   EXPECT_LT(run.yaw_error, 1.0);
@@ -1327,8 +1352,9 @@ TEST_F(WheelGapResetTest, LosesWhenTheGyroDoesNotBridge) {
     }
   };
   GapRun run;
-  const double bad_gyro_stamp = kGapEnd + 0.1;
-  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, reset_later, 0, 0.0, bad_gyro_stamp); }), 1);
+  ImuFeed feed;
+  feed.bad_gyro_stamp = kGapEnd + 0.1;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, reset_later, feed); }), 1);
   LocalizationCallbacks::on_status.remove(callback_id);
   print("slow turn, gyro not finite", run);
   ASSERT_TRUE(run.before && run.after);
@@ -1390,22 +1416,15 @@ TEST_F(WheelGapResetTest, GyroBridgesATurnAfterALongGapAndAnExternalReset) {
       ASSERT_TRUE(odometry.reset(trajectory(stamp), trajectory_velocity(trajectory, stamp)));
     }
   };
+  ImuFeed feed;
+  feed.lead = 3.0;
+  feed.no_imu = in_long_gap;
   GapRun run;
-  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, reset_before_gap, 0, 3.0, -1.0, true); }), 0);
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, reset_before_gap, feed); }), 0);
   ASSERT_TRUE(run.after);
   EXPECT_NEAR(run.after->stamp, first_pose, 1e-6);  // The external reset; the self-reset is the next estimate
   EXPECT_EQ(run.status.reset_count, 2);
-  EXPECT_EQ(run.status.last_reset_reason, ResetReason::IMU_GAP);
-  EXPECT_NE(run.status.state, LocalizationState::LOST);
-  const auto bridged = std::find_if(run.estimates.begin(), run.estimates.end(), [&](const auto& e) { return e->stamp > first_pose + 1e-6; });
-  ASSERT_NE(bridged, run.estimates.end());
-  EXPECT_NEAR((*bridged)->stamp, kResetStamp - 0.1, 1e-6);
-  const Eigen::Isometry3d error = trajectory((*bridged)->stamp).inverse() * (*bridged)->T_world_imu;
-  const double yaw_error = std::abs(yaw_of(error.linear())) * 180.0 / M_PI;
-  std::cout << "slow turn, long gap and external reset: yaw " << yaw_error << " deg, " << error.translation().norm() << " m" << std::endl;
-  EXPECT_LT(yaw_error, 1.0);
-  EXPECT_LT(error.translation().norm(), 0.03);
-  EXPECT_NEAR(run.estimates.back()->stamp, kGapEndTime, 1e-6);
+  expect_self_reset(run, trajectory, first_pose, kResetStamp - 0.1, 1.0, 0.03);
 }
 
 // Frames that lag behind the IMU by more than imu_gap_reset_max + 2 s (a frame backlog)
@@ -1413,12 +1432,75 @@ TEST_F(WheelGapResetTest, GyroBridgesATurnWithABacklogOfFrames) {
   const Trajectory trajectory = slow_turn_T_world_imu;
   auto params = gap_params(trajectory, false);
   params.wheel_odom.enabled = false;
+  ImuFeed feed;
+  feed.lead = 3.0;
   GapRun run;
-  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, nullptr, 0, 3.0); }), 0);
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, nullptr, feed); }), 0);
   print("slow turn, IMU 3 s ahead", run);
   expect_one_gap_reset(run, kResetStamp - 0.1, 3);  // One frame earlier: the IMU data already reaches its scan end
   EXPECT_LT(run.yaw_error, 1.0);
   EXPECT_LT(run.translation_error, 0.03);
+}
+
+// Frames below the stamp of an external reset are dropped with the IMU 3 s ahead: the trim stays behind the frames, so
+// the gap right after the first pose is bridged
+TEST_F(WheelGapResetTest, GyroBridgesATurnAfterWaitingForTheResetStamp) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  const double first_pose = kResetStamp - 0.5;
+  const auto reset_at_start = [&](OdometryEstimationLocalizationCPU& odometry, double stamp) {
+    if (std::abs(stamp - kGapStartTime) < 1e-6) {
+      ASSERT_TRUE(odometry.reset(trajectory(first_pose), trajectory_velocity(trajectory, first_pose), first_pose - 0.05));
+    }
+  };
+  ImuFeed feed;
+  feed.lead = 3.0;
+  GapRun run;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, reset_at_start, feed); }), 0);
+  EXPECT_EQ(run.status.reset_count, 2);
+  expect_self_reset(run, trajectory, first_pose, kResetStamp - 0.1, 1.0, 0.03);
+}
+
+// A gap episode that lasts longer than the 2 s kept before a dropped frame, because the IMU data arrives late: the
+// history back to the last pose stays
+TEST_F(WheelGapResetTest, GyroBridgesATurnAfterALongEpisode) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  ImuFeed feed;
+  feed.lead = 0.4;  // The IMU data behind the hole is there before the frames in the hole, so the episode begins
+  feed.no_imu = [](double stamp) { return stamp > 4.235 && stamp < 4.505; };
+  feed.no_delivery = [](double stamp) { return stamp > 4.15 && stamp < 6.75; };
+  GapRun run;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, false, nullptr, feed); }), 0);
+  EXPECT_EQ(run.status.reset_count, 1);
+  expect_self_reset(run, trajectory, 4.2, 6.8, 1.0, 0.03);
+}
+
+// The first pose is 0.04 s before the first IMU sample (less than max_imu_gap, so it is not dropped), and a gap follows:
+// the first rate is held back to the pose. The limits are half of the motion in the 0.04 s, and less than what holding
+// the orientation over the 0.3 s gives (10.3 deg, 0.027 m).
+TEST_F(WheelGapResetTest, GyroBridgesALeadingHole) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  const double yaw_limit = 0.5 * 0.6 * 0.04 * 180.0 / M_PI;
+  const double translation_limit = 0.5 * 1.0 * 0.04;
+  ImuFeed feed;
+  feed.lead = 0.2;  // The IMU data behind the hole is there before the frames in the hole, so both of them are dropped
+  feed.no_imu = [](double stamp) { return stamp < 4.035 || (stamp > 4.055 && stamp < 4.255); };
+  GapRun run;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, false, nullptr, feed); }), 0);
+  EXPECT_EQ(run.status.reset_count, 1);
+  expect_self_reset(run, trajectory, 4.0, 4.3, yaw_limit, translation_limit);
+
+  // The same after an IMU clock restart: it drops four samples and restarts at the fifth, at 4.04 s
+  feed.no_imu = [](double stamp) { return stamp < 3.995 || (stamp > 4.055 && stamp < 4.255); };
+  feed.stale = 20;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, false, nullptr, feed); }), 0);
+  EXPECT_EQ(run.status.reset_count, 1);
+  expect_self_reset(run, trajectory, 4.0, 4.3, yaw_limit, translation_limit);
 }
 
 // The gyro history is bounded: by its span without frames, and by the frames while they are dropped without a pose
@@ -1460,7 +1542,9 @@ TEST_F(WheelGapResetTest, GyroHistoryIsBoundedWhileLost) {
       EXPECT_LT(history.back().stamp - history.front().stamp, 2.0 + 0.2 + hole) << "stamp=" << stamp;
     }
   };
-  const GapRun run = run_gap(params, trajectory, nullptr, false, check_span, 0, 0.0, -1.0, true);
+  ImuFeed feed;
+  feed.no_imu = in_long_gap;
+  const GapRun run = run_gap(params, trajectory, nullptr, false, check_span, feed);
   EXPECT_EQ(run.status.state, LocalizationState::LOST);
   EXPECT_FALSE(run.estimates.empty());
   EXPECT_GT(lost_frames, 20);

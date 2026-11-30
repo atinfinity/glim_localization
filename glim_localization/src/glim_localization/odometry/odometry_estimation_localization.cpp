@@ -586,7 +586,7 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handl
   const bool from_wheel = extrapolation == ResetExtrapolation::WHEEL;
   if (!from_wheel) {
     const auto bridged = bridge_with_gyro(
-      gyro_history_.size(), [&](size_t k) { return gyro_history_[k]; }, frames.back()->imu_bias.tail<3>(), frames.back()->stamp, frame->stamp, T, v);
+      gyro_history_.size(), [&](size_t k) { return gyro_history_[k]; }, frames.back()->imu_bias.tail<3>(), frames.back()->stamp, frame->stamp, T, v, p.max_imu_gap);
     if (!bridged) {
       spdlog::error(
         "the gyro does not bridge [{:.3f}, {:.3f}] s after an IMU gap of {:.3f} s: the localization is lost until it is initialized again",
@@ -686,7 +686,7 @@ ResetExtrapolation OdometryEstimationLocalization::extrapolate_with_wheel(
   const auto motion = wheel_.motion(last.stamp, stamp);
   if (!motion) {
     spdlog::warn(
-      "the wheel odometry does not cover [{:.3f}, {:.3f}] s within {:.3f} s: resetting with the last velocity instead",
+      "the wheel odometry does not cover [{:.3f}, {:.3f}] s within {:.3f} s: not using the wheels for the reset",
       last.stamp,
       stamp,
       params.max_gap);
@@ -696,7 +696,7 @@ ResetExtrapolation OdometryEstimationLocalization::extrapolate_with_wheel(
   T.linear() = Eigen::Quaterniond(T.linear()).normalized().toRotationMatrix();
   const Eigen::Vector3d v = T.linear() * wheel_velocity_in_imu(params, motion->twist1);
   if (!is_valid_reset(T, v, stamp)) {
-    spdlog::warn("the wheel odometry gives an invalid reset state (speed {:.3f} m/s): resetting with the last velocity instead", v.norm());
+    spdlog::warn("the wheel odometry gives an invalid reset state (speed {:.3f} m/s): not using the wheels for the reset", v.norm());
     return ResetExtrapolation::INVALID;
   }
 
@@ -706,7 +706,7 @@ ResetExtrapolation OdometryEstimationLocalization::extrapolate_with_wheel(
   // 2. At the last estimate, the wheel angular velocity must agree with the bias-corrected gyro around it.
   // 3. Over the gap, the wheel displacement must agree with the trapezoid of the estimated velocity at the start and the
   //    wheel velocity at the end (a wheel that locks, or slips and recovers, inside the gap). A smooth brake or turn is
-  //    close to linear over the gap; a step in the speed is not, and then the constant velocity reset is used.
+  //    close to linear over the gap; a step in the speed is not, and then the wheels are not used.
   // Not caught: a scale slip that starts in the gap and lasts through the reset frame. The end velocity is then wrong
   // too, and there is no other speed reference after the gap; the map factors have to correct it.
   const auto velocity_gate = [&params](double speed) { return std::max(params.gate_velocity, params.gate_velocity_ratio * speed); };
@@ -715,7 +715,7 @@ ResetExtrapolation OdometryEstimationLocalization::extrapolate_with_wheel(
   const double start_gate = velocity_gate(std::max(v_wheel_last.norm(), last.v_world_imu.norm()));
   if (start_gate > 0.0 && start_diff > start_gate) {
     spdlog::warn(
-      "the wheel velocity disagrees with the estimate at {:.3f} s by {:.3f} m/s (gate {:.3f}): resetting with the last velocity instead",
+      "the wheel velocity disagrees with the estimate at {:.3f} s by {:.3f} m/s (gate {:.3f}): not using the wheels for the reset",
       last.stamp,
       start_diff,
       start_gate);
@@ -739,7 +739,7 @@ ResetExtrapolation OdometryEstimationLocalization::extrapolate_with_wheel(
       const double angular_diff = (w_wheel - gyro).norm();
       if (angular_diff > params.gate_angular_velocity) {
         spdlog::warn(
-          "the wheel angular velocity disagrees with the gyro at {:.3f} s by {:.3f} rad/s (gate {:.3f}): resetting with the last velocity instead",
+          "the wheel angular velocity disagrees with the gyro at {:.3f} s by {:.3f} rad/s (gate {:.3f}): not using the wheels for the reset",
           last.stamp,
           angular_diff,
           params.gate_angular_velocity);
@@ -755,7 +755,7 @@ ResetExtrapolation OdometryEstimationLocalization::extrapolate_with_wheel(
   if (gap_gate > 0.0 && gap_diff > gap_gate) {
     spdlog::warn(
       "the wheel displacement over the gap [{:.3f}, {:.3f}] s disagrees with the velocities at its ends by {:.3f} m/s (gate {:.3f}): "
-      "resetting with the last velocity instead",
+      "not using the wheels for the reset",
       last.stamp,
       stamp,
       gap_diff,
