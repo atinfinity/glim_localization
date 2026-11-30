@@ -14,6 +14,8 @@ Suites:
   boundary_full  the 12 cases around the boundary of x, y, yaw+, z+, z- and roll found by `offsets` (the last
                  passing and the first failing offset of each), replayed over the whole recording,
                  to see whether the 25 s window hid a later wrong pose. Needs the results of `offsets`.
+  mapchange      the same recording against changed maps (sim/scripts/mapchange.py, which has its pass conditions;
+                 the variant maps come from sim/scripts/world_variant.py build).
 
 Pass conditions of `offsets` (the suite exits 1 otherwise):
   - the exact pose passes with a maximum error below 0.05 m;
@@ -567,7 +569,7 @@ def prepare(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("recording", help="the out directory of a finished sim_eval.sh run")
-    parser.add_argument("suite", choices=("offsets", "boundary_full"))
+    parser.add_argument("suite", choices=("offsets", "boundary_full", "mapchange"))
     parser.add_argument("--build-dir", default="/ws/build/core")
     parser.add_argument("--jobs", type=int, default=2, help="replays in parallel (default 2)")
     parser.add_argument("--timeout", type=float, default=rr.CASE_TIMEOUT_S * 2.5,
@@ -575,6 +577,9 @@ def main(argv=None):
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.jobs < 1 or not args.timeout > 0:
         parser.error("--jobs must be at least 1 and --timeout positive")
+    if args.suite == "mapchange":  # its own module (sim/scripts/mapchange.py)
+        import mapchange
+        return mapchange.run(args)
 
     previous = None
     if args.suite == "boundary_full":
