@@ -1,26 +1,32 @@
 #!/bin/bash
 # One benchmark run of one method on the Gazebo bag (scripts/sim_benchmark.sh, docs/benchmark.md):
-#   sim/scripts/bench_run.sh <out dir> <glim|lidarloc|lidarloc_noimu> <run>
+#   sim/scripts/bench_run.sh <out dir> <glim|lidarloc|lidarloc_noimu> <run> [variant]
 # glim runs in the development image (glim_localization:dev, after scripts/build_core.sh and
 # scripts/build_colcon.sh), lidarloc and lidarloc_noimu in the baseline image
 # (glim_localization:baseline-lidarloc). Needs the sim_eval.sh output in <out> (config, map, map_export.pcd,
 # traj_gt.txt) and the restamped bag in <out>/bench/bag. Writes <out>/bench/<method>/run<run>: the config or
 # the parameters, the logs, and the files of sim/scripts/bench_recorder.py.
+# With a variant (scripts/sim_benchmark.sh <name> <runs> <maps>) the map and its PCD are those of
+# <out>/bench/maps/<variant> (sim/scripts/bench_maps.py prepare), the run goes to
+# <out>/bench/maps/<variant>/<method>/run<run>, and map_ref.json records the hashes of the files it used.
 # Steps: start the node from the ground truth at the first frame, wait until it is active, start the
 # recorder, play the bag at 1x with --clock (the two sensor topics only), stop.
 set -eo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-usage="usage: bench_run.sh <out dir> <glim|lidarloc|lidarloc_noimu> <run>"
+usage="usage: bench_run.sh <out dir> <glim|lidarloc|lidarloc_noimu> <run> [variant]"
 out="${1:?${usage}}"
 method="${2:?${usage}}"
 run="${3:?${usage}}"
+variant="${4:-}"
 bag="${out}/bench/bag"
-dir="${out}/bench/${method}/run${run}"
+# The recording's own map or that of the variant, one function (bench_maps.py paths): map, PCD, run directory.
+paths_out="$(python3 "${repo_root}/sim/scripts/bench_maps.py" paths "${out}" "${method}" "${run}" ${variant:+"${variant}"})"
+{ IFS= read -r map_dir; IFS= read -r map_pcd; IFS= read -r dir; } <<< "${paths_out}"
 cloud_topic=/sim_eval/lidar/points
 imu_topic=/sim_eval/imu
-for f in config map map_export.pcd traj_gt.txt bench/bag; do
-  test -e "${out}/${f}" || { echo "FAIL: ${out}/${f} is missing (run scripts/sim_benchmark.sh)" >&2; exit 1; }
+for f in "${out}/config" "${map_dir}" "${map_pcd}" "${out}/traj_gt.txt" "${out}/bench/bag"; do
+  test -e "${f}" || { echo "FAIL: ${f} is missing (run scripts/sim_benchmark.sh)" >&2; exit 1; }
 done
 rm -rf "${dir}"
 mkdir -p "${dir}"
@@ -28,23 +34,27 @@ mkdir -p "${dir}"
 case "${method}" in
   glim)
     : "${GLIM_LOC_PYTHON:?GLIM_LOC_PYTHON is not set (glim runs in the dev container)}"
-    test -f /ws/build/colcon/install/setup.bash || { echo "FAIL: the ROS packages are not built" >&2; exit 1; }
-    source /ws/build/colcon/install/setup.bash
+    colcon_setup="${BENCH_COLCON_SETUP:-/ws/build/colcon/install/setup.bash}"  # the variable is for tests
+    test -f "${colcon_setup}" || { echo "FAIL: the ROS packages are not built" >&2; exit 1; }
+    # shellcheck disable=SC1090
+    source "${colcon_setup}"
     env -u PYTHONPATH "${GLIM_LOC_PYTHON}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${dir}/config"
     launch=(ros2 launch glim_localization_ros2 localization.launch.py use_sim_time:=true
-            config_path:="${dir}/config" map_path:="${out}/map")
+            config_path:="${dir}/config" map_path:="${map_dir}")
     exe=lib/glim_localization_ros2/glim_localization_node
     pose_topic=/glim_localization/pose
     ready() { grep -q "active: waiting for" "${dir}/node.log"; }
     ;;
   lidarloc | lidarloc_noimu)
-    test -f /opt/baseline_ws/install/setup.bash || { echo "FAIL: not in the baseline image" >&2; exit 1; }
-    source /opt/baseline_ws/install/setup.bash
+    baseline_setup="${BENCH_BASELINE_SETUP:-/opt/baseline_ws/install/setup.bash}"  # the variable is for tests
+    test -f "${baseline_setup}" || { echo "FAIL: not in the baseline image" >&2; exit 1; }
+    # shellcheck disable=SC1090
+    source "${baseline_setup}"
     share="$(ros2 pkg prefix --share lidar_localization_ros2)"
     no_imu=()
     [[ "${method}" == lidarloc_noimu ]] && no_imu=(--no-imu)
     frame="$(python3 "${repo_root}/sim/scripts/bench_params.py" "${share}/param/localization.yaml" "${out}" \
-      "${bag}" "${dir}/params" ${no_imu[@]+"${no_imu[@]}"})"
+      "${bag}" "${dir}/params" --map "${map_pcd}" ${no_imu[@]+"${no_imu[@]}"})"
     # The LiDAR in the IMU frame (the base frame), same axes: T_IMU_LIDAR of sim/scripts/localize.sh.
     launch=(ros2 launch lidar_localization_ros2 lidar_localization.launch.py
             localization_param_dir:="${dir}/params/localization.yaml"
@@ -61,15 +71,24 @@ case "${method}" in
 esac
 printf '%q ' "${launch[@]}" > "${dir}/launch.txt"
 echo >> "${dir}/launch.txt"
+# The map the node is launched with, read back from launch.txt or overrides.json (not from the variables above):
+# scripts/compare_methods.py checks it against bench/maps/<variant>/map.json.
+[[ -z "${variant}" ]] || python3 "${repo_root}/sim/scripts/bench_maps.py" ref "${variant}" "${dir}"
 
 # Background jobs of a script ignore SIGINT, so they are stopped with SIGTERM.
 "${launch[@]}" > "${dir}/node.log" 2>&1 &
 launch_pid=$!
 recorder=
+finished=0
 cleanup() {
-  if [[ -n "${recorder}" ]]; then kill -TERM "${recorder}" 2> /dev/null || true; fi
+  if [[ -n "${recorder}" ]]; then
+    kill -TERM "${recorder}" 2> /dev/null || true
+    wait "${recorder}" 2> /dev/null || true  # it writes its files when stopped, also half-way
+  fi
   kill -TERM "${launch_pid}" 2> /dev/null || true
   wait "${launch_pid}" 2> /dev/null || true
+  # A run exists (resources.json) only when it finished and every cloud of the bag arrived.
+  [[ "${finished}" -eq 1 ]] || rm -f "${dir}/resources.json"
 }
 trap cleanup EXIT
 # bash is PID 1 in the container, which ignores signals without a handler: exit so that the trap runs.
@@ -97,8 +116,15 @@ ros2 bag play "${bag}" --clock 100 --rate 1.0 --delay 2 \
   --qos-profile-overrides-path "${repo_root}/sim/config/bench_play_qos.yaml" \
   --topics "${cloud_topic}" "${imu_topic}" > "${dir}/play.log" 2>&1
 sleep 3  # the last scans
-kill -0 "${node_pid}" 2> /dev/null || echo "bench_run: WARNING: the node exited during the run" >&2
+node_exited=0
+kill -0 "${node_pid}" 2> /dev/null || { node_exited=1; echo "bench_run: WARNING: the node exited during the run" >&2; }
 kill -TERM "${recorder}"
 wait "${recorder}" || { cat "${dir}/recorder.log" >&2; echo "FAIL: the recorder" >&2; exit 1; }
 recorder=
 tail -n 1 "${dir}/recorder.log"
+# No resources.json (no run) unless the recorder got every cloud of the bag; a node that died is recorded in it.
+expected="$(python3 "${repo_root}/sim/scripts/bench_maps.py" count "${bag}" "${cloud_topic}")" \
+  || { echo "FAIL: counting the clouds of the bag" >&2; exit 1; }
+python3 "${repo_root}/sim/scripts/bench_maps.py" finish "${dir}" "${expected}" "${node_exited}" \
+  || { echo "FAIL: the run is not complete (clouds of the bag: ${expected})" >&2; exit 1; }
+finished=1

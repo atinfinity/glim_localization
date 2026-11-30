@@ -31,6 +31,8 @@ In short, on this bag:
 scripts/sim_eval.sh            # once: bag, map, map_export.pcd and config in out/sim_eval
 scripts/sim_benchmark.sh       # out/sim_eval/bench/benchmark.md, benchmark.json, benchmark.svg
 scripts/sim_benchmark.sh my_run 5   # another sim_eval.sh output, 5 runs per method
+scripts/sim_scenarios.sh my_run mapchange                         # once: the changed maps of this recording
+scripts/sim_benchmark.sh my_run 3 added6,no_objects_added6        # the same methods on changed maps
 ```
 
 | Step | Image | What |
@@ -42,6 +44,17 @@ scripts/sim_benchmark.sh my_run 5   # another sim_eval.sh output, 5 runs per met
 | 5. compare | dev | `scripts/compare_methods.py` writes the table, `benchmark.json` (every run) and the chart. |
 
 `bench/host.json` records the CPU, `nproc`, the image IDs, the ROS and Fast DDS package versions of each image, the commit and whether the tree had uncommitted changes (`dirty`). One benchmark with 3 runs per method takes about 15 minutes once the images exist. The baseline image takes about 20 minutes to build the first time.
+
+### Changed maps
+
+The third argument is a comma list of the variants of [`sim/scripts/world_variant.py`](https://github.com/atinfinity/glim_localization/blob/main/sim/scripts/world_variant.py) (see [Map changes](sim_eval.md#map-changes-mapchange)). It needs `scripts/sim_scenarios.sh <name> mapchange` on the same recording, and without it the script behaves as above. `same`, the map of the recording itself, is added as the control.
+- **Before anything is built,** `sim/scripts/bench_maps.py check` exits 2 when a name is unknown, a variant PCD does not match its sha256 in `variants.json`, or the `same` PCD is not byte-identical to `out/<name>/map.pcd`.
+- **Step 3** then compiles each variant once with `map_compiler --grid-size 50 --voxel-size 0.1 --num-threads 1 --export-pcd` into `bench/maps/<variant>/`: `map/` for glim_localization and `map_export.pcd` for the baselines, so every method gets the points of one compile. `map.json` records the variant, what it removed and added, and the sha256 of the source PCD, the export, the compiled map (`map_tree_sha256`), `map_compiler` and its arguments. A failed prepare removes `bench/maps`.
+- **Step 4** runs, for run k, for each variant, for each method, so a session cut short loses whole rounds and not single variants. The output is `bench/maps/<variant>/<method>/run<k>`, with `map_ref.json` (variant, export sha256, tree sha256, read back from `launch.txt` or `params/overrides.json`, i.e. from the map the node was launched with) next to the recorder files. `bench/host.json` gets the load averages (1, 5, 15 min) before and after each run (`loads`; a run that failed has no entry).
+- **Failures:** a failing run (the node not active, a lost cloud, a crash) is reported and the session goes on; the compare runs at the end and the script exits 1. A failed `prepare` stops the script and prints the tail of the `map_compiler` log.
+- **Step 5** passes `--maps` to `compare_methods.py`, which then reads `bench/maps` and writes only `benchmark_maps.json` and `benchmark_maps.md`. Its exit code 3 (invalid session) is printed as such and returned.
+
+The rule below holds for every run, with or without maps, and is a change of the plain benchmark: a run exists (`resources.json`) only when the recorder got as many clouds as the bag has and the run finished; `"node_exited": true` is added when the node died during the playback. A run that fails or is stopped half-way leaves no `resources.json`. `bench/host.json` also lists `methods` and, with maps, `variants`.
 
 ### One run
 
