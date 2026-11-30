@@ -1,19 +1,21 @@
 #!/bin/bash
 # Full verification, shared by local runs and GitHub Actions (inside the container).
-# Usage: ci.sh [--skip-deps] [--part all|core-K/N|rest]
+# Usage: ci.sh [--skip-deps] [--part all|core-K/N|rest|tools]
 #   all       (default) every check, in one run
 #   core-K/N  the core build with the K-th of N shards of its ctest (GLIM_LOC_CTEST_SHARD); core-1/N
 #             also runs the dependency check
-#   rest      everything else: the core build without its ctest (the colcon checks need its install
-#             and the synthetic dataset tool), colcon build and tests, interfaces, Python, replay e2e
-# core-1/N .. core-N/N plus rest run the same checks as all; GitHub Actions runs them as parallel jobs
-# (.github/workflows/ci.yml, tested in scripts/tests/test_ci_parts.py).
+#   rest      the core build without its ctest (the colcon checks need its install and the synthetic
+#             dataset tool), the slot check, colcon build and tests, interfaces
+#   tools     the core build without its ctest (the Python tests need map_compiler, the replay the
+#             replay and dataset tools), Python tests, replay e2e
+# core-1/N .. core-N/N plus rest and tools run the same checks as all; GitHub Actions runs them as
+# parallel jobs (.github/workflows/ci.yml, tested in scripts/tests/test_ci_parts.py).
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  echo "usage: ci.sh [--skip-deps] [--part all|core-K/N|rest]" >&2
+  echo "usage: ci.sh [--skip-deps] [--part all|core-K/N|rest|tools]" >&2
   exit 2
 }
 
@@ -36,7 +38,7 @@ unset GLIM_LOC_CTEST_SHARD GLIM_LOC_CORE_TESTS
 
 shard=""
 case "${part}" in
-  all | rest) ;;
+  all | rest | tools) ;;
   core-*)
     shard="${part#core-}"
     if [[ ! "${shard}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
@@ -48,7 +50,7 @@ case "${part}" in
     ;;
   *) echo "ci.sh: bad part ${part}" >&2; usage ;;
 esac
-[[ "${part}" == rest ]] && skip_deps=part
+[[ "${part}" == rest || "${part}" == tools ]] && skip_deps=part
 echo "ci: part ${part}"
 
 # CUDA mode in the CUDA image (docker/Dockerfile.cuda sets GLIM_LOC_BUILD_WITH_CUDA=ON): the core is
@@ -88,7 +90,7 @@ case "${part}" in
   core-*)
     GLIM_LOC_CTEST_SHARD="${shard}" "${script_dir}/build_core.sh"
     ;;
-  rest)
+  rest | tools)
     GLIM_LOC_CORE_TESTS=skip "${script_dir}/build_core.sh"
     ;;
 esac
@@ -97,6 +99,8 @@ if [[ "${part}" == all || "${part}" == rest ]]; then
   "${script_dir}/build_colcon.sh"
   "${script_dir}/test_colcon.sh"
   "${script_dir}/test_interfaces.sh"
+fi
+if [[ "${part}" == all || "${part}" == tools ]]; then
   "${script_dir}/test_python.sh"
   "${script_dir}/test_replay_e2e.sh"
 fi

@@ -65,6 +65,11 @@ def matrix_parts(job):
     return load_jobs()[job]["strategy"]["matrix"]["part"]
 
 
+def is_subsequence(names, order):
+    remaining = iter(order)
+    return all(name in remaining for name in names)
+
+
 def full_run():
     return [f"{name} shard= tests=run" for name in STEPS]
 
@@ -97,11 +102,31 @@ def test_core_parts_run_one_shard_and_only_the_first_checks_deps(stub_ci):
     assert result.stdout.rstrip().endswith("PASS: part core-3/3")
 
 
-def test_rest_skips_the_core_tests_and_runs_everything_else(stub_ci):
+def test_rest_skips_the_core_tests_and_runs_the_colcon_checks(stub_ci):
     result, calls = stub_ci("--part", "rest")
     assert result.returncode == 0, result.stderr
-    assert calls == ["build_core.sh shard= tests=skip", *full_run()[2:]]
+    assert calls == [
+        "build_core.sh shard= tests=skip",
+        "check_forbidden_slots.sh shard= tests=run",
+        "build_colcon.sh shard= tests=run",
+        "test_colcon.sh shard= tests=run",
+        "test_interfaces.sh shard= tests=run",
+    ]
     assert result.stdout.rstrip().endswith("PASS: part rest")
+    assert "SKIPPED: dependency check (run by part core-1/N)" in result.stdout
+    assert "PASS: all checks" not in result.stdout
+
+
+def test_tools_runs_the_python_and_replay_checks(stub_ci):
+    result, calls = stub_ci("--part", "tools")
+    assert result.returncode == 0, result.stderr
+    assert calls == [
+        "build_core.sh shard= tests=skip",
+        "test_python.sh shard= tests=run",
+        "test_replay_e2e.sh shard= tests=run",
+    ]
+    assert result.stdout.rstrip().endswith("PASS: part tools")
+    assert "SKIPPED: dependency check (run by part core-1/N)" in result.stdout
     assert "PASS: all checks" not in result.stdout
 
 
@@ -120,6 +145,9 @@ def test_rest_skips_the_core_tests_and_runs_everything_else(stub_ci):
         ["--part", "core-1/2/3"],
         ["--part", "Rest"],
         ["--part", "deps"],
+        ["--part", "tool"],
+        ["--part", "Tools"],
+        ["--part", "tools-1/2"],
         ["--unknown"],
         ["rest"],
     ],
@@ -134,8 +162,9 @@ def test_bad_arguments_exit_2_before_running_anything(stub_ci, args):
 @pytest.mark.parametrize("job", CHECK_JOBS)
 def test_matrix_runs_every_shard_and_the_rest(job):
     parts = matrix_parts(job)
-    shards = [part for part in parts if part != "rest"]
+    shards = [part for part in parts if part not in ("rest", "tools")]
     assert parts.count("rest") == 1
+    assert parts.count("tools") == 1
     assert shards, "no core shard"
     n = len(shards)
     assert shards == [f"core-{k}/{n}" for k in range(1, n + 1)]
@@ -151,6 +180,7 @@ def test_the_matrix_parts_together_run_what_all_runs(stub_ci, job):
     for part in matrix_parts(job):
         result, part_calls = stub_ci("--part", part)
         assert result.returncode == 0, result.stderr
+        assert is_subsequence([call.split()[0] for call in part_calls], STEPS), part_calls
         calls += part_calls
     names = [call.split()[0] for call in calls]
     # Every check once, except the core build, which each part repeats.
@@ -169,6 +199,39 @@ def test_check_job_runs_its_matrix_part(job):
     assert spec["env"]["PART"] == "${{ matrix.part }}"
     runs = [step.get("run", "") for step in spec["steps"]]
     assert any(re.search(r'scripts/ci\.sh --part "\$\{PART\}"', run) for run in runs)
+
+
+SAVE_CCACHE_IF = (
+    "!cancelled() && matrix.part == 'rest' && github.event_name == 'push' "
+    "&& github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-hit != 'true'"
+)
+CACHE_TO = "${{ matrix.part == 'rest' && format('type=gha,scope={0},mode=max', env.BUILDX_CACHE_SCOPE) || '' }}"
+
+
+@pytest.mark.parametrize("job", CHECK_JOBS)
+def test_the_saving_conditions_are_exactly_these(job):
+    steps = {step.get("name"): step for step in load_jobs()[job]["steps"]}
+    assert " ".join(steps["Save ccache"]["if"].split()) == SAVE_CCACHE_IF
+    assert steps["Build image"]["with"]["cache-to"] == CACHE_TO
+
+
+def test_the_part_that_saves_the_caches_compiles_everything(stub_ci):
+    result, calls = stub_ci("--part", "rest")
+    assert result.returncode == 0, result.stderr
+    names = [call.split()[0] for call in calls]
+    assert "build_core.sh" in names
+    assert "build_colcon.sh" in names
+
+
+@pytest.mark.parametrize("job", CHECK_JOBS)
+def test_no_part_can_be_dropped_by_the_workflow(job):
+    spec = load_jobs()[job]
+    assert list(spec["strategy"]["matrix"]) == ["part"]
+    assert "continue-on-error" not in spec
+    runs = [step for step in spec["steps"] if step.get("name") == "Run checks"]
+    assert len(runs) == 1
+    assert "if" not in runs[0]
+    assert "continue-on-error" not in runs[0]
 
 
 @pytest.mark.parametrize(

@@ -68,11 +68,12 @@ jobs:
           echo "hash: ${hash}"
 
   # amd64 checks, split into parallel parts of scripts/ci.sh (--part): the two halves of the core
-  # ctest (core-1/2 also runs the dependency check) and everything else (rest). Together they run
-  # what `scripts/ci.sh` runs alone; scripts/tests/test_ci_parts.py checks that the matrix lists
-  # every shard. Each part builds the core itself (from the shared ccache), so no build output moves
-  # between jobs. checks-arm64 runs the same steps (YAML anchor check-steps) on an arm64 runner; the
-  # per-architecture values come from the job environment:
+  # ctest (core-1/2 also runs the dependency check), the colcon build and tests (rest), and the
+  # Python tests and the replay (tools). Together they run what `scripts/ci.sh` runs alone;
+  # scripts/tests/test_ci_parts.py checks that the matrix lists every part. Each part builds the
+  # core itself (from the shared ccache), so no build output moves between jobs. checks-arm64 runs
+  # the same steps (YAML anchor check-steps) on an arm64 runner; the per-architecture values come
+  # from the job environment:
   #   IMAGE_TAG_SUFFIX    appended to the GHCR tag (the amd64 tag has none)
   #   BUILDX_CACHE_SCOPE  scope of the buildx layer cache in the GitHub Actions cache
   # The ccache keys start with runner.arch. The architectures are two jobs, not one matrix, so each
@@ -85,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false  # A failing part does not cancel the others, so one run shows every failure.
       matrix:
-        part: [core-1/2, core-2/2, rest]
+        part: [core-1/2, core-2/2, rest, tools]
     permissions:
       contents: read
       packages: read  # pull the prebuilt image while the package is private
@@ -139,7 +140,7 @@ jobs:
           echo "pulled=${pulled}" >> "${GITHUB_OUTPUT}"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
         if: steps.pull.outputs.pulled != 'true'
-      # Without a prebuilt image every part builds it, in parallel from the same layer cache. Only
+      # Without a prebuilt image all four parts build it, in parallel from the same layer cache. Only
       # rest exports the layer cache, so the parts do not all write the same scope.
       - name: Build image
         if: steps.pull.outputs.pulled != 'true'
@@ -153,8 +154,8 @@ jobs:
           cache-from: type=gha,scope=${{ env.BUILDX_CACHE_SCOPE }}
           cache-to: ${{ matrix.part == 'rest' && format('type=gha,scope={0},mode=max', env.BUILDX_CACHE_SCOPE) || '' }}
       # Only pushes to main save the compiler cache; PRs restore main's (same image, nearest sources).
-      # Every part restores it, and only rest saves it: rest compiles everything the core parts do
-      # (the core with its tests) and the colcon packages.
+      # Every part restores it, and only rest saves it: rest compiles everything the core parts and
+      # tools do (the core with its tests) and the colcon packages.
       - name: Restore ccache
         id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -194,7 +195,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [core-1/2, core-2/2, rest]
+        part: [core-1/2, core-2/2, rest, tools]
     permissions:
       contents: read
       packages: read
