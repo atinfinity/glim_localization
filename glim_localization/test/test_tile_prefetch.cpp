@@ -76,9 +76,21 @@ TEST_F(TilePrefetchTest, StandingStillPrefetchesTheCurrentTiles) {
   EXPECT_EQ(ids(tiles), (std::vector<int>{2, 3}));
 }
 
+// Tile k spans about x in [10 k - 14.8, 10 k + 14.8], with about 0.2 m of noise on the edges (see test_map_manager.cpp). At x = 21 the boxes of tiles 1, 2 and 3
+// contain the pose, so a radius of 0.5 m takes them, although the nearest origin is 1 m away.
+TEST_F(TilePrefetchTest, TakesTheTilesThatContainThePoseEvenIfTheirOriginsAreFar) {
+  // The origins are 1, 9 and 11 m from x = 21; the radius 0.5 reaches no origin
+  const auto tiles = select_prefetch_tiles(*manager_, pose_at(21.0), Eigen::Vector3d::Zero(), params(0.5, 3, 1.0, 10));
+  EXPECT_EQ(ids(tiles), ids(manager_->query(pose_at(21.0), 0.5, 3)));
+  // Ordered by the distance of the origin to the path (a point here): 1, 9, 11 m
+  EXPECT_EQ(ids(tiles), (std::vector<int>{2, 3, 1}));
+}
+
 TEST_F(TilePrefetchTest, FollowsThePredictedPath) {
   // 10 m/s for 3 s: the path from x = 21 to x = 51, sampled at least every 7.5 m
   const auto tiles = select_prefetch_tiles(*manager_, pose_at(21.0), Eigen::Vector3d(10.0, 0.0, 0.0), params(15.0, 2, 3.0, 10));
+  // Samples at x = 21, 28.5, 36, 43.5 and 51. The two tiles with the nearest origin among those whose box contains the
+  // sample: {2, 3}, {3, 2}, {4, 3}, {4, 5} and {5, 6}, so the union is the tiles 2 to 6.
   // Every tile the map factors would take along the path: those on it first (nearest to the current position
   // first), then those beside its ends. Tiles farther behind or ahead are not taken.
   EXPECT_EQ(ids(tiles), (std::vector<int>{3, 4, 5, 2, 6}));
@@ -90,6 +102,8 @@ TEST_F(TilePrefetchTest, KeepsTheMostUrgentWhenLimited) {
 }
 
 TEST_F(TilePrefetchTest, MovingBackwardPrefetchesBehind) {
+  // Samples at x = 21, 14.33, 7.67 and 1: {2, 3}, {1, 2}, {1, 0} and {0, 1}; the union is the tiles 0 to 3, ordered by the
+  // distance of the origin to the path (tiles 2 and 1 on it, nearest to the start first, then 0 at 1 m, then 3 at 9 m).
   const auto tiles = select_prefetch_tiles(*manager_, pose_at(21.0), Eigen::Vector3d(-10.0, 0.0, 0.0), params(15.0, 2, 2.0, 10));
   EXPECT_EQ(ids(tiles), (std::vector<int>{2, 1, 0, 3}));
 }

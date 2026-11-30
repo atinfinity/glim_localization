@@ -38,8 +38,9 @@ public:
   /// @return Every tile of the current map, sorted by id (empty before the first load)
   std::vector<MapTile::ConstPtr> tiles() const;
 
-  /// Find up to k tiles whose origins are within radius of the pose.
-  /// @return Tiles sorted by distance, then by id
+  /// Find up to k tiles whose world bounding boxes are within radius of the pose position (3D distance to the box,
+  /// 0 inside it).
+  /// @return Tiles sorted by box distance, then origin distance, then id
   std::vector<MapTile::ConstPtr> query(const Eigen::Isometry3d& T_world_imu, double radius, int k) const;
 
 private:

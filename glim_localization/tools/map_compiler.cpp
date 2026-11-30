@@ -44,7 +44,7 @@ void print_usage() {
             << "  --occupancy-z-max <m>           upper bound of the obstacle band (required with --occupancy-grid)\n"
             << "  A cell is occupied if it holds a point with z-min <= z < z-max, free if it holds only points below z-min,\n"
             << "  and unknown otherwise. Points at or above z-max are ignored.\n"
-            << "MapManager uses up to map_max_submaps (default 5) tiles nearest to the robot by centroid, so 20 m tiles\n"
+            << "MapManager uses up to map_max_submaps (default 5) tiles whose bounding box is nearest to the robot, so 20 m tiles\n"
             << "cover only about 40 x 40 m. For long-range LiDAR, raise --grid-size (for example 50 to 100) or map_max_submaps."
             << std::endl;
 }

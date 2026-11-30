@@ -20,8 +20,8 @@ struct TilePrefetchParams {
 ///
 /// The predicted path is the segment from the current position to the position `lookahead` seconds ahead at the
 /// current velocity (a non-finite velocity counts as zero). It is sampled at its start, its end and every half search
-/// radius in between; at each sample, the `max_submaps` tiles nearest within `search_radius` are candidates, as the
-/// map factors select them. Candidates are ordered by the distance of their origin to the segment, then to the current
+/// radius in between; at each sample, the `max_submaps` tiles that `MapManager::query` returns (bounding box within `search_radius`, nearest box
+/// first) are candidates, as the map factors select them. Candidates are ordered by the distance of their origin to the segment, then to the current
 /// position, then by id, and the first `max_tiles` are returned. CPU only.
 std::vector<MapTile::ConstPtr> select_prefetch_tiles(
   const MapManager& map,

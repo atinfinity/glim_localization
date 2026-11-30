@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -18,10 +19,12 @@
 #include <unistd.h>
 
 #include <gtsam_points/features/covariance_estimation.hpp>
+#include <gtsam_points/types/point_cloud_cpu.hpp>
 
 #include <glim_localization/map/map_io.hpp>
 #include <glim_localization/map/map_manager.hpp>
 #include <glim_localization/map/pcd_map.hpp>
+#include <glim_localization/odometry/map_factor_builder.hpp>
 
 #include "synthetic/synthetic_map.hpp"
 
@@ -344,6 +347,53 @@ TEST_F(MapCompilerTest, CompilesPcdIntoGridTiles) {
   MapManager manager;
   ASSERT_TRUE(manager.load(output_.string()));
   EXPECT_EQ(manager.size(), submaps.size());
+}
+
+// DESIGN 5.1 advises --grid-size 50 to 100. At the inner corner of 100 m tiles every origin is about 70 m away, so a
+// query by origin distance found nothing there although the robot stands on the map.
+TEST_F(MapCompilerTest, TilesAreFoundAtTheCornerOfLargeTiles) {
+  SyntheticPoints ground;
+  for (double x = -110.0; x < 110.0; x += 1.0) {
+    for (double y = -110.0; y < 110.0; y += 1.0) {
+      ground.emplace_back(x, y, 0.0, 1.0);
+    }
+  }
+  const fs::path pcd = dir_ / "ground.pcd";
+  write_synthetic_pcd(pcd.string(), ground, PcdEncoding::Binary, true);
+  ASSERT_EQ(compile(pcd, output_, "--grid-size 100 --k-neighbors 10"), 0);
+
+  MapManager manager;
+  ASSERT_TRUE(manager.load(output_.string()));
+  ASSERT_GE(manager.size(), 4u);
+
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = Eigen::Vector3d(0.0, 0.0, 1.0);
+
+  // The precondition: no origin is within the search radius, so the old rule gives nothing
+  const MapFactorParams params;
+  for (const auto& tile : manager.tiles()) {
+    EXPECT_GT((tile->T_world_origin.translation() - pose.translation()).norm(), params.search_radius) << "tile " << tile->id;
+  }
+
+  // The four tiles that meet at the corner (the 10 m wide edge tiles are 100 m away)
+  const auto found = manager.query(pose, params.search_radius, params.max_submaps);
+  ASSERT_EQ(found.size(), 4u);
+  for (const auto& tile : found) {
+    EXPECT_LE(std::abs(tile->T_world_origin.translation().x()), 60.0);
+    EXPECT_NEAR(std::abs(tile->T_world_origin.translation().x()), 50.0, 1.0);
+    EXPECT_NEAR(std::abs(tile->T_world_origin.translation().y()), 50.0, 1.0);
+  }
+
+  // A scan of that ground keeps at least one tile, so there is a map factor
+  std::vector<Eigen::Vector4d> scan_points;
+  for (double x = -15.0; x <= 15.0; x += 1.0) {
+    for (double y = -15.0; y <= 15.0; y += 1.0) {
+      scan_points.emplace_back(x, y, -1.0, 1.0);  // In the IMU frame, 1 m above the ground
+    }
+  }
+  auto scan = std::make_shared<gtsam_points::PointCloudCPU>(scan_points);
+  scan->add_covs(gtsam_points::estimate_covariances(scan->points, scan->size()));
+  EXPECT_GE(select_map_tiles(manager, scan, pose, params).size(), 1u);
 }
 
 TEST_F(MapCompilerTest, CompilesAsciiPcdWithDownsampling) {
