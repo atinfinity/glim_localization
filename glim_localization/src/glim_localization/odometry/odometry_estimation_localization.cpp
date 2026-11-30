@@ -326,7 +326,7 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalization::insert_frame(
     std::lock_guard<std::mutex> lock(reset_mutex_);
     last_input_frame_stamp_ = frame->stamp;
   }
-  apply_pending_reset(frame->stamp);
+  apply_pending_reset(frame);
   if (localization_params().on_imu_gap == "reset") {
     // Within one IMU epoch the frame stamps only increase, and upstream has consumed the IMU data up to the newest one.
     // A frame at or before it cannot be the first pose after a reset: the next pose would hold the first later sample
@@ -377,6 +377,10 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalization::insert_frame(
 
   const auto result = glim::OdometryEstimationIMU::insert_frame(frame, marginalized_frames);
   if (result) {
+    if (wait_drops_ > 0) {
+      spdlog::info("first pose at {:.3f} s after {} frames dropped for an IMU gap ({:.3f} s to {:.3f} s)", result->stamp, wait_drops_, *wait_first_drop_stamp_, *wait_last_drop_stamp_);
+      clear_first_pose_wait();
+    }
     update_status(result, std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
     trim_imu_stamps(result->stamp);
   } else if (frames.empty()) {
@@ -415,6 +419,7 @@ void OdometryEstimationLocalization::insert_imu(const double stamp, const Eigen:
     imu_stamps_.clear();
     imu_trimmed_stamp_.reset();  // The restart sample has no predecessor
     newest_frame_stamp_.reset();  // The IMU clock restarted: the frame clock may have too
+    clear_first_pose_wait();
     last_imu_stamp_.reset();
     if (!frames.empty() && !imu_lost_) {
       spdlog::error("the IMU stamps are not increasing ({} consecutive samples dropped): the localization is lost until it is initialized again", kImuFaultRejects);
@@ -440,8 +445,11 @@ void OdometryEstimationLocalization::trim_imu_stamps(const double keep_from) {
 
 OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handle_imu_gap(const glim::PreprocessedFrame::Ptr& frame) {
   const auto& p = localization_params();
-  if (p.on_imu_gap != "reset" || frames.empty()) {
+  if (p.on_imu_gap != "reset") {
     return GapVerdict::PROCEED;
+  }
+  if (frames.empty()) {
+    return first_frame_verdict(frame);
   }
 
   if (frame->stamp <= frames.back()->stamp) {
@@ -563,8 +571,69 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handl
     return GapVerdict::DROP;
   }
   // Applies the self-reset, or the external reset that arrived first and won (see queue_reset)
-  apply_pending_reset(frame->stamp);
+  apply_pending_reset(frame);
   return frame->stamp < min_stamp_ ? GapVerdict::DROP : GapVerdict::PROCEED;
+}
+
+OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::first_frame_verdict(const glim::PreprocessedFrame::Ptr& frame) {
+  const auto& p = localization_params();
+  // The gap check of the next frame, as if this frame were the last pose: the part of it that lies inside this frame's
+  // own scan. Upstream would hold one sample across a hole there, so the next frame could not be integrated; a pose
+  // here would only lead to a self-reset (or LOST) at that frame. Only a gap counts: a clean frame has too few
+  // samples in (stamp, stamp], and an INCOMPLETE one cannot be judged yet.
+  const auto check = own_scan_coverage(frame);
+  if (check.kind != ImuCoverage::GAP) {
+    if (check.kind != ImuCoverage::INCOMPLETE) {
+      // A frame with IMU cover ends the span of the warnings and the error; the drop counters stay for the info line
+      wait_span_start_.reset();
+      wait_last_warn_stamp_.reset();
+      wait_error_logged_ = false;
+    }
+    return GapVerdict::PROCEED;
+  }
+
+  first_pose_imu_drops_++;
+  wait_drops_++;
+  if (!wait_first_drop_stamp_) {
+    wait_first_drop_stamp_ = frame->stamp;
+  }
+  if (!wait_span_start_) {
+    wait_span_start_ = frame->stamp;
+  }
+  wait_last_drop_stamp_ = frame->stamp;
+  if (!wait_last_warn_stamp_ || frame->stamp - *wait_last_warn_stamp_ >= 1.0) {
+    spdlog::warn(
+      "dropping the frame at {:.3f} s: IMU gap of {:.3f} s ({:.3f} s to {:.3f} s) before the first pose; {} frames dropped so far while waiting for one with IMU data around it",
+      frame->stamp,
+      check.gap_seconds,
+      check.gap_begin,
+      check.gap_end,
+      wait_drops_);
+    wait_last_warn_stamp_ = frame->stamp;
+  }
+  if (!wait_error_logged_ && frame->stamp - *wait_span_start_ > p.imu_gap_reset_max) {
+    spdlog::error(
+      "no frame with IMU data since {:.3f} s ({:.3f} s of frames dropped, limit {:.3f} s); check that the LiDAR and IMU stamps share a clock. Frames are dropped until one has IMU data around it",
+      *wait_span_start_,
+      frame->stamp - *wait_span_start_,
+      p.imu_gap_reset_max);
+    wait_error_logged_ = true;
+  }
+  return GapVerdict::DROP;
+}
+
+ImuCoverageResult OdometryEstimationLocalization::own_scan_coverage(const glim::PreprocessedFrame::Ptr& frame) const {
+  return check_imu_coverage(
+    imu_stamps_.size(), [&](size_t k) { return imu_stamps_[k]; }, std::optional<double>(frame->stamp), frame->stamp, frame->scan_end_time, localization_params().max_imu_gap, 1e-6, imu_trimmed_stamp_);
+}
+
+void OdometryEstimationLocalization::clear_first_pose_wait() {
+  wait_span_start_.reset();
+  wait_drops_ = 0;
+  wait_first_drop_stamp_.reset();
+  wait_last_drop_stamp_.reset();
+  wait_last_warn_stamp_.reset();
+  wait_error_logged_ = false;
 }
 
 ResetExtrapolation OdometryEstimationLocalization::extrapolate_with_wheel(
@@ -822,7 +891,8 @@ bool OdometryEstimationLocalization::queue_reset(
   return true;
 }
 
-void OdometryEstimationLocalization::apply_pending_reset(double frame_stamp) {
+void OdometryEstimationLocalization::apply_pending_reset(const glim::PreprocessedFrame::Ptr& frame) {
+  const double frame_stamp = frame->stamp;
   std::unique_ptr<PendingReset> pending;
   {
     std::lock_guard<std::mutex> lock(reset_mutex_);
@@ -831,6 +901,7 @@ void OdometryEstimationLocalization::apply_pending_reset(double frame_stamp) {
   if (!pending) {
     return;
   }
+  clear_first_pose_wait();
   if (pending->from_current) {
     // relocalize(): restart from the newest estimate, moved to this frame by its velocity, and turned at the rate
     // between the last two estimates (the first frame after a reset is pinned to it, so a turn would show)
@@ -844,6 +915,14 @@ void OdometryEstimationLocalization::apply_pending_reset(double frame_stamp) {
     const LocalizationState state = status().state;
     if (imu_lost_ || (state != LocalizationState::TRACKING && state != LocalizationState::DEGRADED)) {
       spdlog::warn("ignoring a relocalization: the state is {} at the frame at {:.3f} s", imu_lost_ ? "LOST" : to_string(state), frame_stamp);
+      relocalizations_ignored_++;
+      return;
+    }
+    // A frame whose own scan has an IMU gap is dropped (or self-reset) by the gap policy. Restarting here would clear
+    // the estimates, move the pose to this frame and then drop the frame, so the pose would be used unmoved at a
+    // later frame. Leave the gap to the policy (tracking continues as without the request); the request is not retried.
+    if (localization_params().on_imu_gap == "reset" && own_scan_coverage(frame).kind == ImuCoverage::GAP) {
+      spdlog::warn("ignoring a relocalization: the frame at {:.3f} s has an IMU gap in its own scan; the IMU gap policy handles it and the request is not retried", frame_stamp);
       relocalizations_ignored_++;
       return;
     }

@@ -15,6 +15,7 @@
 #include <glim/util/callback_slot.hpp>
 
 #include <glim_localization/map/map_manager.hpp>
+#include <glim_localization/odometry/imu_gap.hpp>
 #include <glim_localization/odometry/map_factor_builder.hpp>
 #include <glim_localization/odometry/quality_monitor.hpp>
 #include <glim_localization/odometry/wheel_odometry.hpp>
@@ -236,8 +237,8 @@ public:
   /// at the rate between the last two estimates, with reason EXTERNAL. Thread-safe. Refused, keeping the current state, when the state
   /// is not TRACKING or DEGRADED, when a reset is pending (it would silently replace it), or when the newest estimate
   /// is more than max_age older than the last input frame (frames were dropped since, for example in an IMU gap).
-  /// The state and age are checked again when the reset is applied: if the odometry is LOST by then, or the frame is
-  /// more than max_age after the newest estimate (a stall), the request is dropped with a warning and the frame is
+  /// The state and age are checked again when the reset is applied: if the odometry is LOST by then, the frame is
+  /// more than max_age after the newest estimate (a stall), or its own scan has an IMU gap, the request is dropped with a warning and the frame is
   /// handled as without it (the IMU gap policy and LOST stay in force).
   /// @return an empty string if queued, otherwise why it was refused
   std::string relocalize(double max_age);
@@ -263,6 +264,9 @@ public:
   /// Frames dropped without a pose because the IMU data ended before them and upstream would hold the last sample
   /// for more than max_imu_gap (an INCOMPLETE frame outside a gap episode; for tests and logs, not thread-safe)
   size_t incomplete_drops() const { return incomplete_drops_; }
+  /// Frames dropped before the first pose because the IMU data around them has a gap (a leading hole, or two samples
+  /// more than max_imu_gap apart within the scan), cumulative over resets (for tests and logs, not thread-safe)
+  size_t first_pose_imu_drops() const { return first_pose_imu_drops_; }
   /// Frames dropped without a pose because their stamp or scan end time is not finite (for tests and logs, not thread-safe)
   size_t nonfinite_frame_drops() const { return nonfinite_frame_drops_; }
   /// true if the last applied reset was an IMU gap self-reset extrapolated with wheel odometry
@@ -329,8 +333,8 @@ private:
   /// @return WHEEL, or why the wheels cannot be used (with a warning; T and v are then unchanged): the samples do not
   ///         cover [last.stamp, stamp] within max_gap, the result is not a valid reset, or a slip check fails
   ResetExtrapolation extrapolate_with_wheel(const glim::EstimationFrame& last, double stamp, Eigen::Isometry3d& T_world_imu, Eigen::Vector3d& v_world_imu) const;
-  /// @param frame_stamp  the frame the reset applies at
-  void apply_pending_reset(double frame_stamp);
+  /// @param frame  the frame the reset applies at
+  void apply_pending_reset(const glim::PreprocessedFrame::Ptr& frame);
   /// What insert_frame does with a frame after the IMU gap policy
   enum class GapVerdict {
     PROCEED,     ///< Integrate the frame
@@ -338,6 +342,13 @@ private:
     DROP_KEEP,   ///< Drop the frame and keep the IMU data since the last pose: the next frame integrates from that pose
   };
   GapVerdict handle_imu_gap(const glim::PreprocessedFrame::Ptr& frame);
+  /// The IMU gap policy for a frame that would be the first pose: DROP if the part of the gap check that lies inside
+  /// the frame's own scan finds a gap (the next frame could not integrate across it), else PROCEED
+  GapVerdict first_frame_verdict(const glim::PreprocessedFrame::Ptr& frame);
+  // The gap check of the next frame as if this frame were the last pose: the part of it inside this frame's own scan
+  ImuCoverageResult own_scan_coverage(const glim::PreprocessedFrame::Ptr& frame) const;
+  /// Forget the frames dropped while waiting for the first pose (a reset starts a new wait; the counter stays)
+  void clear_first_pose_wait();
   void trim_imu_stamps(double keep_from);
   void publish_lost();
   void trim_imu_queue(double stamp);
@@ -364,6 +375,14 @@ private:
   double gap_longest_ = 0.0;  ///< Longest gap seen in this episode [s]
   size_t hold_check_trips_ = 0;  ///< Frames dropped as LOST by the hold check
   size_t incomplete_drops_ = 0;  ///< See incomplete_drops()
+  size_t first_pose_imu_drops_ = 0;  ///< See first_pose_imu_drops()
+  // The wait for a first frame with IMU data around it (see first_frame_verdict); cleared by a reset and at the first pose
+  size_t wait_drops_ = 0;                          ///< Frames dropped in this wait
+  std::optional<double> wait_span_start_;          ///< Stamp of the first drop since the last frame with IMU cover (warning and error span)
+  std::optional<double> wait_first_drop_stamp_;    ///< Stamp of the first frame dropped in this wait
+  std::optional<double> wait_last_drop_stamp_;     ///< Stamp of the last frame dropped in this wait
+  std::optional<double> wait_last_warn_stamp_;     ///< Frame stamp of the last warning of this span
+  bool wait_error_logged_ = false;                 ///< The span outlasted imu_gap_reset_max and was reported
   size_t nonfinite_frame_drops_ = 0;  ///< See nonfinite_frame_drops()
   bool imu_lost_ = false;     ///< The gap was too long to recover; frames are dropped until reset()
   ResetExtrapolation last_reset_extrapolation_ = ResetExtrapolation::NONE;  ///< See last_reset_extrapolation()
