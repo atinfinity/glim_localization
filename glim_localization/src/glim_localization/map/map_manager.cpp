@@ -10,7 +10,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include <gtsam_points/ann/kdtree.hpp>
 #include <gtsam_points/types/gaussian_voxelmap_cpu.hpp>
 
 #include <glim_localization/map/map_io.hpp>
@@ -20,8 +19,6 @@ namespace glim_localization {
 struct MapManager::State {
   std::vector<MapTile::ConstPtr> tiles;
   std::unordered_map<int, MapTile::ConstPtr> tiles_by_id;
-  std::vector<Eigen::Vector4d, Eigen::aligned_allocator<Eigen::Vector4d>> origins;  // Referenced by kdtree
-  std::unique_ptr<gtsam_points::KdTree> kdtree;
 };
 
 namespace {
@@ -81,14 +78,11 @@ bool MapManager::load(const std::string& path) {
   const auto start = std::chrono::steady_clock::now();
   auto state = std::make_shared<State>();
   state->tiles.reserve(submaps.size());
-  state->origins.reserve(submaps.size());
   for (const auto& submap : submaps) {
     auto tile = make_tile(submap, resolutions);
     state->tiles_by_id.emplace(tile->id, tile);
-    state->origins.emplace_back(submap.T_world_origin.translation().homogeneous());
     state->tiles.push_back(std::move(tile));
   }
-  state->kdtree = std::make_unique<gtsam_points::KdTree>(state->origins.data(), static_cast<int>(state->origins.size()));
 
   const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
   spdlog::info("loaded {} map tiles from {} (voxelization {:.3f} s)", state->tiles.size(), path, elapsed.count());
@@ -129,30 +123,37 @@ std::vector<MapTile::ConstPtr> MapManager::query(const Eigen::Isometry3d& T_worl
     return {};
   }
 
-  // Search the whole radius before truncating, so ties at the k-th tile resolve by id.
-  const Eigen::Vector4d pt = center.homogeneous();
-  std::vector<size_t> indices;
-  std::vector<double> sq_dists;
-  const size_t found = state->kdtree->radius_search(pt.data(), radius, indices, sq_dists);
-
+  // Every tile is a candidate whose bounding box is within the radius (a tile that contains the pose has distance 0).
+  // Rank by box distance, then origin distance, then id, and cut to k only after sorting, so ties resolve by id.
+  struct Candidate {
+    double box_sq_dist;
+    double origin_sq_dist;
+    const MapTile::ConstPtr* tile;
+  };
   const double sq_radius = radius * radius;
-  std::vector<std::pair<double, const MapTile::ConstPtr*>> candidates;
-  candidates.reserve(found);
-  for (size_t i = 0; i < found; i++) {
-    const double sq_dist = (state->origins[indices[i]].head<3>() - center).squaredNorm();
-    if (sq_dist <= sq_radius) {
-      candidates.emplace_back(sq_dist, &state->tiles[indices[i]]);
+  std::vector<Candidate> candidates;
+  for (const auto& tile : state->tiles) {
+    const Eigen::Vector3d outside = (tile->bbox_min - center).cwiseMax(center - tile->bbox_max).cwiseMax(0.0);
+    const double box_sq_dist = outside.squaredNorm();
+    if (box_sq_dist <= sq_radius) {
+      candidates.push_back({box_sq_dist, (tile->T_world_origin.translation() - center).squaredNorm(), &tile});
     }
   }
-  std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
-    return a.first != b.first ? a.first < b.first : (*a.second)->id < (*b.second)->id;
+  std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+    if (a.box_sq_dist != b.box_sq_dist) {
+      return a.box_sq_dist < b.box_sq_dist;
+    }
+    if (a.origin_sq_dist != b.origin_sq_dist) {
+      return a.origin_sq_dist < b.origin_sq_dist;
+    }
+    return (*a.tile)->id < (*b.tile)->id;
   });
 
   std::vector<MapTile::ConstPtr> result;
   const size_t count = std::min(candidates.size(), static_cast<size_t>(k));
   result.reserve(count);
   for (size_t i = 0; i < count; i++) {
-    result.push_back(*candidates[i].second);
+    result.push_back(*candidates[i].tile);
   }
   return result;
 }

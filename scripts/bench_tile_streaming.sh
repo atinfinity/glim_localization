@@ -124,12 +124,22 @@ for path in sorted(glob.glob(f"{out}/map/*/data.txt")):
     origins.append(m[:3, 3])
 origins = np.array(origins)
 
+# World bounding boxes from the compiled map (map_index.json), in id order like the directories above.
+# MapManager::query selects by the distance to these boxes.
+index = json.load(open(f"{out}/map/map_index.json"))["submaps"]
+index.sort(key=lambda e: e["id"])
+bbox_min = np.array([e["bbox_min"] for e in index])
+bbox_max = np.array([e["bbox_max"] for e in index])
+assert len(index) == len(origins)
+
 gt = np.loadtxt(f"{out}/input/data/traj_gt.txt", ndmin=2)
 
 def nearest(p):
+    """The tiles MapManager::query returns: box distance within radius, then box distance, origin distance, id."""
+    box = np.linalg.norm(np.maximum(np.maximum(bbox_min - p, p - bbox_max), 0.0), axis=1)
     d = np.linalg.norm(origins - p, axis=1)
-    idx = [i for i in np.argsort(d, kind="stable") if d[i] <= radius][:k]
-    return frozenset(idx)
+    order = sorted((i for i in range(len(origins)) if box[i] <= radius), key=lambda i: (box[i], d[i], i))
+    return frozenset(order[:k])
 
 def frames(d):
     rows = [r for r in csv.DictReader(open(f"{d}/frames.csv")) if r["result"] == "estimated"]

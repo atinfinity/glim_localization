@@ -45,6 +45,7 @@ MAPS = {
     "export_g20_k10": ("export", []),
     "export_g10_k10": ("export", ["--grid-size", "10"]),
     "export_g50_k10": ("export", ["--grid-size", "50"]),
+    "export_g100_k10": ("export", ["--grid-size", "100"]),
     "export_g20_k5": ("export", ["--k-neighbors", "5"]),
     "export_g20_k20": ("export", ["--k-neighbors", "20"]),
     "export_g20_k10_v0.05": ("export", ["--voxel-size", "0.05"]),
