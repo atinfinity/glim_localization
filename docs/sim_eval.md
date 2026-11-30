@@ -124,6 +124,8 @@ The trajectory is a function of simulation time only. With sensor noise set to 0
 
 The compiled map of a recording is itself not reproducible ([#106](https://github.com/atinfinity/glim_localization/issues/106)): two compiles of the same PCD differ in point order, and in one case in the last bits of one point of 167937 (9.1e-13 m). So two `sim_eval.sh` runs differ by the compiled map as well as by the sensor noise. The size of that effect is not known beyond the figures in [Map changes](#map-changes-mapchange).
 
+The replay itself is not byte-deterministic with the shipped config (`num_threads` 2): the review of the scenarios measured 4 runs of the 601-frame recording (3 baselines and one nothing-drop) with 4 different trajectories, up to 2.2 mm apart, and different `residual` and `inlier_ratio` columns. With every key ending in `num_threads` set to 1, the same 4 runs were byte-identical. Which thread setting causes the scatter is not isolated. So a rerun of `offsets` can differ in the millimetres and a case at a boundary may flip (not observed, not tested); the `drops` suite runs with one thread for this reason.
+
 ## Scenarios
 
 [#9](https://github.com/atinfinity/glim_localization/issues/9) Step 2. Suites run on one finished recording of `sim_eval.sh`: nothing is re-recorded, so the cases of a suite compare with each other. The sensor noise differs between recordings (see Determinism), so cases from two recordings are not compared. Every result stores the sha256 of the dataset, the map and the config. Like the rest of this page, it does not run in CI.
@@ -132,6 +134,7 @@ The compiled map of a recording is itself not reproducible ([#106](https://githu
 scripts/sim_eval.sh my_run                    # once
 scripts/sim_scenarios.sh my_run offsets       # out/my_run/scenarios/offsets/results.json, results.md, runs/
 scripts/sim_scenarios.sh my_run boundary_full # the 12 boundary cases over the whole recording
+scripts/sim_scenarios.sh my_run drops         # IMU dropouts and frame drops, one-thread config
 ```
 
 `SIM_SCENARIOS_JOBS` (default 2) sets the replays in parallel. The suites run in the development image and build the core there when it is not built. The script refuses a directory without the `.sim_eval_out` marker and never changes the recording. Each suite directory is replaced on the next run.
@@ -290,3 +293,45 @@ In run 1 as well, `same` against the baseline differed in 1 row of the trajector
 9. **Review round (2026-12-01, after run 3).** Trigger: an independent review of the code and the pages. Code: the removed models and the added boxes are taken from the table of `world_variant.py` and `variants.json` must agree with it (exit 2); the world files are checked against their sha256; shares measured over fewer frames than the replay fail the suite; a missing trajectory of `same` is an error with the results written; a compiled map with no tile, or with other tile ids, is "different"; the cause line of NOT SHOWN names the compiler only when the map is not identical to `ref`; the `dirty` flag of the code label counts untracked files and no longer depends on the size of the `git status` output. Pass conditions added: the frame count, the agreement of `variants.json`, the world file hash and the trajectory of `same`. None of these changes a result of run 3 (see the entry for what was checked again without a replay).
 
 The wording of the first design and the FAIL lines of runs 1 and 2 are kept above so that the changes can be checked.
+
+### IMU dropouts and frame drops (`drops`)
+
+```bash
+scripts/sim_scenarios.sh my_run drops    # out/my_run/scenarios/drops/ (results.json, results.md, runs/ and the derived config and datasets)
+```
+
+Replays derived datasets of the finished recording over its whole length, from the exact first pose, with the recording's map. `scripts/replay_drop.py` derives them (hard links to the point files, a new `imu.csv` and `meta.json`).
+
+**Config.** Every case runs with a copy of the sim config in which every key whose name ends in `num_threads` is 1 (the list of rewritten keys, with file and old value, is in `results.json`; the shipped config is not touched). The suite replays the original dataset twice first (`base_a`, `base_b`). If they differ in the trajectory bytes, in any `frames.csv` column except `t_load_ms`, `t_preprocess_ms`, `t_odometry_ms`, or in `summary.json` except `map_load_seconds`, `wall_seconds`, `init_search.seconds`, the suite ends `error: baseline not deterministic` (exit 1) and prints no case. A baseline that is not below 0.05 m from 3 s on (a NaN counts as not below), with another exit code than 0, or with other stamps than the dataset's is `error: baseline`.
+
+**Places** are times since the first frame: segment time minus the offset between the first frame stamp and the start of the scripted motion (measured from the ground truth, the first pose 0.5 m from the start of the cosine speed ramp). The yaw rate peak must lie within 0.1 s of the centre of the first 90 deg turn. The place "20 s" of the design is a straight (19 to 25 s), not the slalom, so it is kept and named `t20`, and a real slalom place is added.
+
+| Place | Time since first frame | Window |
+| --- | --- | --- |
+| hold | 1.0 s | starts there |
+| slalom | 8.999 s (centre of the first sine segment) | centred |
+| turn | 16.499 s (centre of the first 90 deg bump) | centred |
+| t20 | 20.0 s | starts there |
+
+**Cases** (38 including the control): `imu_<place>_<dur>` for the four places and 0.02, 0.1, 0.3, 0.45, 0.6, 2.0 s (24, `--on-imu-gap reset`); `abort_t20_0p3` (`--on-imu-gap abort`); `frames_<slalom|turn>_<1|5|10|30>` (8); `keep_2`, `keep_3`; `random_p10`, `random_p30` (seed: the smallest integer >= 1 for which the tool's output keeps the first and the last frame, chosen before any replay; rejected seeds are listed); and `control_nothing`.
+
+**Counts, not read from the tool.** The removed IMU samples are counted from the source `imu.csv` in the half-open window `[start, start + dur)`, the removed frames are computed from the source stamps (random: from the tool's output, checked for the first and last frame). The derived `imu.csv` is compared with the source line by line (the source lines outside the window, in order), not only by row count. A completed run needs exactly the source stamps minus the removed ones in `frames.csv` and `sum(num_imu_fed)` equal to the baseline's minus the removed samples. An aborted run (exit 3) needs the baseline's header, a prefix of the baseline's stamps, the last stamp from START - 1.0 to START + DUR + 0.1 s, and the baseline's `num_imu_fed` up to START - 0.5 s. Anything else is `error`, which never satisfies a pin. Case definitions with an IMU window before 0.5 s or later than 1 s before the last frame are refused.
+
+**Pins.** 0.02 s: exit 0 and 0 resets. 0.1, 0.3, 0.45 s: `imu_gap_resets` exactly 1, and at hold, slalom and t20 the error is below 0.05 m from at most 3.0 s after the window end (turn: reset count only, the settle time is recorded). 0.6 s, 2.0 s and the abort case: exit 3. `frames_*_1` and `keep_2`: exit 0, `evaluate.py --settle 3 --max-trans 0.1 --max-rot-deg 1` passes, 0 resets. The other cases are recorded. A run that ends LOST (exit 1, last row LOST) is recorded `lost`, is `error` also in a case without pins (the suite exits 1), and fails every pin it carries, whatever its exit code or summary. An exit code that differs from the pinned one is `fail`; a run without usable files, a timeout or an unexpected exit is `error`.
+
+**Control.** `control_nothing` (the tool with no drop option) must equal `base_a` in: the trajectory bytes; the `frames.csv` header, row count and every column except the three timing ones; `summary.json` except the three timing keys; all dataset files byte-for-byte except `meta.json`; `meta.json` as JSON without `drop`; and `drop` recording 0 frames and 0 samples removed. The suite exits 1 when any of it differs.
+
+#### Result on the Gazebo recording (2026-11-30)
+
+One recording (dataset sha256 `f5419d41...`), 601 frames, aarch64, one-thread config, four runs of the whole suite (two on the same code and binary, one on the final code with the LOST rule and the later core, one after [#112](https://github.com/atinfinity/glim_localization/pull/112), plus two earlier runs on the previous revision with the same records). Exit 0 every time: baseline equal, control equal in all five items, 29 `pass` and 9 `recorded` in each run, and every record except `wall_s` is equal in all runs (all numbers below are the same in all). In the third run 16 of 40 trajectories differ from the first in 18 of 18622 rows by one unit of the last printed digit (1e-9); the cause was not checked. The fourth run is byte-identical to the third in all 40 trajectories. The progress entry has the details.
+
+| Case group | Result |
+| --- | --- |
+| 0.02 s at hold, slalom, turn, t20 | exit 0, 0 resets, ATE max 0.0077 m (whole run) |
+| 0.1, 0.3, 0.45 s at hold, slalom, t20 | exit 0, 1 reset, ATE max 0.0077 m (whole run, at 26.9 s since the first frame; 0.0019 to 0.0052 m from the window start to 3 s after its end, see below), below 0.05 m 0.1 to 0.18 s after the window end |
+| 0.1, 0.3, 0.45 s at turn | exit 0, 1 reset, inaccurate: ATE max 0.114, 1.124, 3.626 m, rotation max 9.2, 17.5, 24.3 deg, back below 0.05 m 0.35, 1.45, 7.38 s after the window end |
+| 0.6 s, 2.0 s at all places, `abort_t20_0p3` | exit 3, stopped at the frame before the gap |
+| `frames_*_1`, `keep_2` | pass, ATE max 0.0075 and 0.0070 m (whole run), 0 resets |
+| `frames_*_5/10/30`, `keep_3`, `random_p10/p30` | pass in the evaluation limits, 0 resets, ATE max 0.0067 to 0.0079 m (whole run) |
+
+After a reset the states are INITIALIZING x4 then TRACKING. Time origin of all times below: the bag time of the first frame of the dataset (stamp 0; the first estimate is at 0.1 s). The "ATE max" of a run is the maximum over the whole run. For every completed run without a reset inside the turn it is at 26.9 s, except `keep_3` (27.0 s) and `keep_2` and `random_p30` (27.2 s); it is 0.0077 m in the baseline, so it does not measure the drop. The window of a drop is from the window start to 3 s after the window end. The maximum of the translation error in that window, for the 0.1, 0.3 and 0.45 s cases, is 0.0035 m at hold (the same as the baseline, at 3.6 s), 0.0039 to 0.0052 m at slalom (0.0045 m for 0.1 s and 0.0052 m for 0.3 s, both at 9.3 s, and 0.0039 m for 0.45 s; the baseline has 0.0041 m at 9.3 s in the same window) and 0.0019 to 0.0028 m at t20 (the baseline has the same values in the same windows). The largest excess over the baseline at the same stamp inside these windows is 0.00042 m at hold, 0.00105 m at slalom (0.3 s) and 0.00006 m at t20; these excesses are those of the dropout plus the reset together. Why the turn differs is not tested. The 40 replays of a run (38 cases and the 2 baselines) add up to 630 s and 625 s of replay time in the two final runs and take about 6 minutes in all with 2 parallel jobs. A replay of the whole recording alone (the two baselines) took 15.95 to 16.44 s in the two final runs (16.2 to 17.8 s in the two earlier runs); the cases of 571 to 601 rows, two in parallel, took 19.2 to 27.4 s in the final runs (16.3 to 22.4 s in the earlier two; the machine was shared with other jobs).
