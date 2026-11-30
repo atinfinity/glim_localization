@@ -51,6 +51,10 @@ target_compile_definitions(test_localization_odometry PRIVATE
 target_link_libraries(test_localization_odometry PRIVATE glim_localization_synthetic GTest::gtest_main)
 gtest_discover_tests(test_localization_odometry PROPERTIES TIMEOUT 120)
 
+add_executable(test_gyro_bridge test_gyro_bridge.cpp)
+target_link_libraries(test_gyro_bridge PRIVATE glim_localization GTest::gtest_main)
+gtest_discover_tests(test_gyro_bridge)
+
 add_executable(test_bias_observability test_bias_observability.cpp)
 target_compile_definitions(test_bias_observability PRIVATE
   GLIM_LOCALIZATION_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config"
