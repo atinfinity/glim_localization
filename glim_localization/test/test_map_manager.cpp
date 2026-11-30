@@ -2,10 +2,10 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -96,12 +96,13 @@ TEST_F(MapManagerTest, TilesListsEveryTileById) {
 }
 
 // Tile k of the fixture has its origin at x = 10 k and holds the points within 15 m of it, so its box spans about
-// x in [10 k - 14.97, 10 k + 14.97] (the 0.05 m margins below absorb the noise), y in [-5, 5] and z in [0, 3].
+// x in [10 k - 14.8, 10 k + 14.8], y in [-5, 5] and z in [0, 3]. The extents depend on the noise by about 0.2 m
+// (for example -14.82 to 14.81 for tile 0), so the tests with hand-computed values use margins larger than that.
 TEST_F(MapManagerTest, QueryOrdersByBoxDistanceThenOriginDistanceThenId) {
   // At x = 30 the boxes of tiles 2, 3 and 4 contain the pose (distance 0), ordered by origin distance 0, 10, 10 and
-  // then by id. Tiles 1 and 5 are 5.03 m from the pose, tiles 0 and 6 about 15.03 m, tile 7 about 25.03 m (outside 25).
+  // then by id. Tiles 1 and 5 are about 5.0 and 5.2 m from the pose (more than 4, less than 12), tiles 0 and 6 about 15.2 m.
   EXPECT_EQ(ids(manager_->query(pose_at(30.0), 25.0, 5)), (std::vector<int>{3, 2, 4, 1, 5}));
-  // Radius 12 reaches the boxes of tiles 1 and 5 (5.03 m), which the origins (20 m away) did not
+  // Radius 12 reaches the boxes of tiles 1 and 5 (about 5.0 and 5.2 m), which the origins (20 m away) did not
   EXPECT_EQ(ids(manager_->query(pose_at(30.0), 12.0, 5)), (std::vector<int>{3, 2, 4, 1, 5}));
   EXPECT_EQ(ids(manager_->query(pose_at(30.0), 4.0, 5)), (std::vector<int>{3, 2, 4}));
   EXPECT_EQ(ids(manager_->query(pose_at(30.0), 25.0, 2)), (std::vector<int>{3, 2}));
@@ -146,35 +147,55 @@ TEST_F(MapManagerTest, FailedLoadKeepsCurrentMap) {
   EXPECT_EQ(manager.tile(3), held);
 }
 
-// Count the poses along the fixture path where the box rule and the old origin rule (origin within the radius, nearest
-// origin first) give a different tile set or order, at the defaults of the map factors (60 m, 5 tiles).
-TEST_F(MapManagerTest, QueryAgainstOriginRankingAlongThePath) {
-  const double radius = 60.0;
-  const int k = 5;
-  int differing = 0;
+// Along the fixture path, at several radii and tile limits, query equals a recomputation from the tile boxes and origins
+// (box distance within the radius, then origin distance, then id). It repeats the formula of query over the same boxes,
+// so it does not catch a dropped z term or a shifted box on its own; the hand-computed BlockMapTest cases are the
+// independent check. It does cover the ranking and the cut to k at many poses, including the tiles that contain the pose.
+TEST_F(MapManagerTest, QueryMatchesTheBoxRankingAlongThePath) {
+  const auto tiles = manager_->tiles();
+  ASSERT_EQ(tiles.size(), 8u);
   int poses = 0;
-  for (double x = 0.0; x <= 70.0; x += 1.0, poses++) {
-    const auto pose = pose_at(x);
-    std::vector<std::pair<double, int>> by_origin;
-    for (const auto& tile : manager_->tiles()) {
-      const double d = (tile->T_world_origin.translation() - pose.translation()).norm();
-      if (d <= radius) {
-        by_origin.emplace_back(d, tile->id);
+  int containing_checked = 0;
+  for (const double radius : {12.0, 25.0, 60.0}) {
+    for (const int k : {2, 5, 8}) {
+      for (const double y : {0.0, 7.0}) {
+        for (double x = 0.0; x <= 70.0; x += 1.0, poses++) {
+          Eigen::Isometry3d pose = pose_at(x);
+          pose.translation().y() = y;
+          const Eigen::Vector3d p = pose.translation();
+
+          struct Ranked {
+            double box, origin;
+            int id;
+            bool contains;
+          };
+          std::vector<Ranked> ranked;
+          for (const auto& tile : tiles) {
+            const Eigen::Vector3d outside = (tile->bbox_min - p).cwiseMax(p - tile->bbox_max).cwiseMax(0.0);
+            if (outside.norm() <= radius) {
+              const double origin = (tile->T_world_origin.translation() - p).norm();
+              ranked.push_back({outside.norm(), origin, tile->id, outside.norm() == 0.0});
+            }
+          }
+          std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
+            return std::tie(a.box, a.origin, a.id) < std::tie(b.box, b.origin, b.id);
+          });
+          std::vector<int> expected;
+          for (size_t i = 0; i < ranked.size() && i < static_cast<size_t>(k); i++) {
+            expected.push_back(ranked[i].id);
+            if (ranked[i].contains) {
+              containing_checked++;
+            }
+          }
+          const auto result = ids(manager_->query(pose, radius, k));
+          EXPECT_EQ(result, expected) << "radius " << radius << " k " << k << " at (" << x << ", " << y << ")";
+        }
       }
     }
-    std::sort(by_origin.begin(), by_origin.end());
-    std::vector<int> old_ids;
-    for (size_t i = 0; i < by_origin.size() && i < static_cast<size_t>(k); i++) {
-      old_ids.push_back(by_origin[i].second);
-    }
-    if (ids(manager_->query(pose, radius, k)) != old_ids) {
-      differing++;
-    }
   }
-  std::cout << "poses where the box ranking differs from the origin ranking: " << differing << " of " << poses << std::endl;
-  EXPECT_EQ(poses, 71);
-  // Seen on the first run; the box rule ranks the tiles that contain the pose first, which the origin ranking does not
-  EXPECT_EQ(differing, 6);
+  EXPECT_EQ(poses, 3 * 3 * 2 * 71);
+  // The containing tiles are in the expected results, so the comparison above covers them (not an empty check)
+  EXPECT_GT(containing_checked, 500);
 }
 
 TEST(MapManagerEmpty, QueriesReturnNothing) {
@@ -244,7 +265,8 @@ struct Block {
 class BlockMapTest : public testing::Test {
 protected:
   void SetUp() override {
-    dir_ = fs::temp_directory_path() / ("glim_loc_block_map_" + std::to_string(::getpid()) + "_" + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    const std::string test_name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    dir_ = fs::temp_directory_path() / ("glim_loc_block_map_" + std::to_string(::getpid()) + "_" + test_name);
     fs::remove_all(dir_);
     fs::create_directories(dir_);
   }
@@ -301,8 +323,10 @@ TEST_F(BlockMapTest, ATileContainingThePoseIsFirst) {
   const auto t1 = manager.tile(1);
   ASSERT_TRUE(t0 && t1);
   // The preconditions: tile 1 has the nearer origin, tile 0 contains the pose, tile 1 does not
-  EXPECT_LT((t1->T_world_origin.translation() - pose.translation()).norm(), (t0->T_world_origin.translation() - pose.translation()).norm());
-  EXPECT_TRUE((t0->bbox_min.array() <= pose.translation().array()).all() && (t0->bbox_max.array() >= pose.translation().array()).all());
+  const auto origin_distance = [&](const MapTile::ConstPtr& t) { return (t->T_world_origin.translation() - pose.translation()).norm(); };
+  EXPECT_LT(origin_distance(t1), origin_distance(t0));
+  EXPECT_TRUE((t0->bbox_min.array() <= pose.translation().array()).all() &&
+              (t0->bbox_max.array() >= pose.translation().array()).all());
   EXPECT_GT(t1->bbox_min.x(), pose.translation().x());
 
   EXPECT_EQ(ids(manager.query(pose, 10.0, 2)), (std::vector<int>{0, 1}));
@@ -314,7 +338,8 @@ TEST_F(BlockMapTest, ATileContainingThePoseIsFirst) {
 // A tile enters exactly when the distance to its box crosses the radius, on each axis and in 3D
 TEST_F(BlockMapTest, TheBoxDistanceDecidesPerAxisAndInThreeDimensions) {
   const std::vector<double> s = range(0.0, 1.0, 6);
-  const auto expect_enters_at = [&](const std::vector<Block>& blocks, double radius, const Eigen::Vector3d& near_pose, const Eigen::Vector3d& far_pose) {
+  const auto expect_enters_at = [&](const std::vector<Block>& blocks, double radius, const Eigen::Vector3d& near_pose,
+                                    const Eigen::Vector3d& far_pose) {
     MapManager manager;
     load(blocks, manager);
     ASSERT_EQ(manager.size(), 1u);
@@ -333,7 +358,8 @@ TEST_F(BlockMapTest, TheBoxDistanceDecidesPerAxisAndInThreeDimensions) {
   expect_enters_at({{range(30.0, 1.0, 6), s, s}}, 10.0, Eigen::Vector3d(20.1, 2.5, 2.5), Eigen::Vector3d(19.9, 2.5, 2.5));
   // All three at once: the offsets 6, 6, 6 give 10.39, within 10.5 and outside 10. A box distance by axis (the
   // largest offset) would accept it at 10.
-  expect_enters_at({{range(30.0, 1.0, 6), range(30.0, 1.0, 6), range(30.0, 1.0, 6)}}, 10.5, Eigen::Vector3d(24.0, 24.0, 24.0), Eigen::Vector3d(23.9, 23.9, 23.9));
+  expect_enters_at({{range(30.0, 1.0, 6), range(30.0, 1.0, 6), range(30.0, 1.0, 6)}}, 10.5, Eigen::Vector3d(24.0, 24.0, 24.0),
+                   Eigen::Vector3d(23.9, 23.9, 23.9));
   MapManager corner;
   load({{range(30.0, 1.0, 6), range(30.0, 1.0, 6), range(30.0, 1.0, 6)}}, corner);
   EXPECT_TRUE(corner.query(at(24.0, 24.0, 24.0), 10.0, 5).empty());
@@ -360,13 +386,15 @@ TEST_F(BlockMapTest, TiesGoByOriginDistanceThenId) {
   const std::vector<double> xs1 = range(20.0, 0.5, 4);   // 20 to 21.5, centroid 20.75
   const std::vector<double> zs = {0.0, 0.5};
   {
-    // Mirrored tiles (the tie-break direction is checked here; a missing tie-break is not, because std::sort of so few
-    // elements keeps the load order, which is the id order). The pose at x = 10.75 is 9.25 m from both boxes and 10 m from both origins.
+    // Mirrored tiles (the tie-break direction is checked here; a missing tie-break is not, because libstdc++'s
+    // libstdc++'s std::sort of so few elements keeps the load order, which is the id order).
+    // The pose at x = 10.75 is 9.25 m from both boxes and 10 m from both origins.
     MapManager manager;
     load({{xs, range(5.0, 0.5, 4), zs}, {xs1, range(5.0, 0.5, 4), zs}}, manager);
     const auto pose = at(10.75, 5.75, 0.25);
     ASSERT_TRUE(manager.tile(0) && manager.tile(1));
-    EXPECT_EQ((manager.tile(0)->T_world_origin.translation() - pose.translation()).norm(), (manager.tile(1)->T_world_origin.translation() - pose.translation()).norm());
+    const auto origin_distance = [&](int id) { return (manager.tile(id)->T_world_origin.translation() - pose.translation()).norm(); };
+    EXPECT_EQ(origin_distance(0), origin_distance(1));
     EXPECT_EQ(pose.translation().x() - manager.tile(0)->bbox_max.x(), manager.tile(1)->bbox_min.x() - pose.translation().x());
     EXPECT_EQ(ids(manager.query(pose, 20.0, 2)), (std::vector<int>{0, 1}));
     EXPECT_EQ(ids(manager.query(pose, 20.0, 1)), (std::vector<int>{0}));
@@ -378,8 +406,45 @@ TEST_F(BlockMapTest, TiesGoByOriginDistanceThenId) {
     load({{xs, {5.0, 5.5, 6.0, 9.5}, zs}, {xs1, range(5.0, 0.5, 4), zs}}, manager);
     const auto pose = at(10.75, 5.75, 0.25);
     EXPECT_EQ(pose.translation().x() - manager.tile(0)->bbox_max.x(), manager.tile(1)->bbox_min.x() - pose.translation().x());
-    EXPECT_GT((manager.tile(0)->T_world_origin.translation() - pose.translation()).norm(), (manager.tile(1)->T_world_origin.translation() - pose.translation()).norm());
+    const auto origin_distance = [&](int id) { return (manager.tile(id)->T_world_origin.translation() - pose.translation()).norm(); };
+    EXPECT_GT(origin_distance(0), origin_distance(1));
     EXPECT_EQ(ids(manager.query(pose, 20.0, 2)), (std::vector<int>{1, 0}));
     EXPECT_EQ(ids(manager.query(pose, 20.0, 1)), (std::vector<int>{1}));
   }
+}
+
+// Many tiles with the same box and the same origin: only the id decides. libstdc++'s std::sort keeps the order of 16 elements or
+// fewer whatever the comparator says (insertion sort), so a missing id tie-break shows only with more tiles than that.
+TEST_F(BlockMapTest, ManyTilesAtTheSameDistanceComeBackById) {
+  PcdPoints points;
+  for (const double x : range(0.0, 0.5, 4)) {
+    for (const double y : range(5.0, 0.5, 4)) {
+      for (const double z : {0.0, 0.5}) {
+        points.emplace_back(x, y, z, 1.0);
+      }
+    }
+  }
+  LoadedSubmaps one;
+  ASSERT_TRUE(build_pcd_submaps(points, PcdMapParams(), one));
+  ASSERT_EQ(one.size(), 1u);
+
+  const int num_tiles = 40;
+  LoadedSubmaps submaps;
+  for (int i = 0; i < num_tiles; i++) {
+    submaps.push_back(one.front());
+    submaps.back().id = i;
+  }
+  const fs::path map = dir_ / "copies";
+  ASSERT_TRUE(save_compiled_map(map.string(), submaps, "pcd"));
+  MapManager manager;
+  ASSERT_TRUE(manager.load(map.string()));
+  ASSERT_EQ(manager.size(), static_cast<size_t>(num_tiles));
+  ASSERT_GT(num_tiles, 16);
+
+  std::vector<int> all(num_tiles);
+  for (int i = 0; i < num_tiles; i++) {
+    all[i] = i;
+  }
+  EXPECT_EQ(ids(manager.query(at(10.0, 5.75, 0.25), 20.0, num_tiles)), all);
+  EXPECT_EQ(ids(manager.query(at(10.0, 5.75, 0.25), 20.0, 5)), (std::vector<int>{0, 1, 2, 3, 4}));
 }
