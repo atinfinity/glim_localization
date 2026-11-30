@@ -30,13 +30,13 @@ for f in .sim_eval_out dataset/meta.json dataset/traj_gt.txt map config; do
     || { echo "FAIL: ${host_out}/${f} is missing (a finished scripts/sim_eval.sh ${name} is needed)" >&2; exit 1; }
 done
 
-# What the results record about the code: the commit (with a dirty flag), the base on main, the hash of the core
+# What the results record about the code: the commit (with a dirty flag), the base on origin/main ("unknown" when it is missing, never a local branch), the hash of the core
 # tree and the development image. The container has no usable git (the worktree's .git points outside the mount),
 # so they are passed in as arguments and exported there for mapchange.py.
 commit_env=(
   "SIM_SCENARIOS_COMMIT=$(git -C "${repo_root}" rev-parse HEAD 2>/dev/null || true)"
   "SIM_SCENARIOS_DIRTY=$(git -C "${repo_root}" status --porcelain 2>/dev/null | grep -qv '^??' && echo yes || echo no)"
-  "SIM_SCENARIOS_BASE=$(git -C "${repo_root}" merge-base HEAD main 2>/dev/null || true)"
+  "SIM_SCENARIOS_BASE=$(git -C "${repo_root}" merge-base HEAD origin/main 2>/dev/null || echo unknown)"
   "SIM_SCENARIOS_CORE_TREE=$(git -C "${repo_root}" rev-parse HEAD:glim_localization 2>/dev/null || true)"
   "SIM_SCENARIOS_IMAGE=$(docker image inspect --format '{{.Id}}' "${GLIM_LOC_IMAGE:-glim_localization:dev}" 2>/dev/null || true)"
 )
