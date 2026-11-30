@@ -691,7 +691,7 @@ def prepare(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("recording", help="the out directory of a finished sim_eval.sh run")
-    parser.add_argument("suite", choices=("offsets", "boundary_full", "mapchange"))
+    parser.add_argument("suite", choices=("offsets", "boundary_full", "mapchange", "drops"))
     parser.add_argument("--build-dir", default="/ws/build/core")
     parser.add_argument("--jobs", type=int, default=2, help="replays in parallel (default 2)")
     parser.add_argument("--timeout", type=float, default=rr.CASE_TIMEOUT_S * 2.5,
@@ -702,6 +702,9 @@ def main(argv=None):
     if args.suite == "mapchange":  # its own module (sim/scripts/mapchange.py)
         import mapchange
         return mapchange.run(args)
+    if args.suite == "drops":  # its own module (sim/scripts/drops.py)
+        import drops
+        return drops.run(args)
 
     previous = None
     if args.suite == "boundary_full":

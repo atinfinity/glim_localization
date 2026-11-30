@@ -5,6 +5,7 @@
 #   suites: offsets        initial pose offset sweep (translation, yaw, z, roll; yaw search off and on)
 #           boundary_full  the 12 boundary cases of `offsets` over the whole recording (run `offsets` first)
 #           mapchange      the whole recording against 7 changed maps (worlds with models removed or boxes added)
+#           drops          IMU dropouts and frame drops on derived datasets (scripts/replay_drop.py), one-thread config
 # Uses out/<out name> of sim_eval.sh (needs its .sim_eval_out marker, dataset, map and config) and writes
 # out/<out name>/scenarios/<suite>/ (results.json, results.md, runs/), which is replaced. Nothing is
 # re-recorded and the recording itself is not changed. The replays run in the development image (the
@@ -15,9 +16,9 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 name="${1:-}"
 suite="${2:-}"
-usage="usage: sim_scenarios.sh <out name> <suite: offsets|boundary_full|mapchange> (name: letters, digits, _ . -)"
+usage="usage: sim_scenarios.sh <out name> <suite: offsets|boundary_full|mapchange|drops> (name: letters, digits, _ . -)"
 [[ "${name}" =~ ^[A-Za-z0-9_.-]+$ && "${name}" != . && "${name}" != .. ]] || { echo "${usage}" >&2; exit 2; }
-[[ "${suite}" == offsets || "${suite}" == boundary_full || "${suite}" == mapchange ]] || { echo "${usage}" >&2; exit 2; }
+[[ "${suite}" == offsets || "${suite}" == boundary_full || "${suite}" == mapchange || "${suite}" == drops ]] || { echo "${usage}" >&2; exit 2; }
 jobs="${SIM_SCENARIOS_JOBS:-2}"
 [[ "${jobs}" =~ ^[1-9][0-9]*$ ]] || { echo "sim_scenarios: SIM_SCENARIOS_JOBS must be a positive integer" >&2; exit 2; }
 host_out="${repo_root}/out/${name}"
