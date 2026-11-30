@@ -91,7 +91,11 @@ def make_config_dir(dst, map_path):
     ros_path = os.path.join(dst, 'config_ros.json')
     edit_config(
         ros_path, 'localization_ros',
-        {'wheel_odom_topic': WHEEL_TOPIC, 'wheel_odom_child_frame_id': 'base_link'})
+        {'wheel_odom_topic': WHEEL_TOPIC, 'wheel_odom_child_frame_id': 'base_link',
+         # Far below the default, so that a reference that lags the data (the odometry with a
+         # backlog) would clamp the 5 s pose of the bag. glim_rosbag hands the extension the IMU
+         # sample when it reads it, so the reference of the extension does not lag here
+         'max_init_pose_lead': 0.5})
     # glim_rosbag hands bag messages to the extension as it reads them, but queues the frames for
     # the odometry. Faster than the odometry, it reads ahead: the reset of the 5 s /initialpose
     # then drops the queued frames before it and clears wheel samples of frames after it, and a
@@ -296,6 +300,9 @@ class TestR1Extension(unittest.TestCase):
         self.assertTrue(self.statuses, 'no status')
         final = self.statuses[-1]
         self.assertEqual(final.reset_count, EXPECTED_RESETS)
+        # Both poses are stamped like the data, so none is clamped, whatever the backlog of the
+        # odometry: the check uses the IMU data as they are received (S1 of the review)
+        self.assertNotIn('ahead of the newest received IMU sample', output)
         self.assertEqual(final.last_reset_reason, LocalizationStatus.RESET_EXTERNAL)
         self.assertEqual(final.state, LocalizationStatus.TRACKING)
 

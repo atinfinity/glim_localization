@@ -408,16 +408,20 @@ class R2Client:
             if t > max_trans or r > max_rot]
         return f'{len(bad)} poses over the bounds: ' + ', '.join(bad[:20])
 
-    def coverage_report(self):
+    def coverage_report(self, time_offset=0.0):
         """
         Tell which ground truth frames have no pose, and what ~/status said, for a failure message.
 
         The missing frames are given as runs of seconds from the first frame, so a lost start (no
         pose until the bag's next /initialpose) reads differently from frames dropped one by one.
+        `time_offset`: the node's points_time_offset, by which the stamps are ahead of the bag's.
         """
-        t0 = self.gt_stamps[0]
+        # `time_offset` (the node's points_time_offset): pose and status stamps are frame time
+        t0 = self.gt_stamps[0] + time_offset
         posed = {round(stamp_s(p.header.stamp) - t0, 2) for p in self.poses}
-        missing = [round(s - t0, 2) for s in self.gt_stamps if round(s - t0, 2) not in posed]
+        missing = [
+            round(s - self.gt_stamps[0], 2) for s in self.gt_stamps
+            if round(s - self.gt_stamps[0], 2) not in posed]
         runs = []
         for s in missing:
             if runs and s - runs[-1][1] < 0.15:

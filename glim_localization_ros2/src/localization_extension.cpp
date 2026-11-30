@@ -28,6 +28,7 @@
 
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "nav_msgs/msg/odometry.hpp"
+#include "sensor_msgs/msg/imu.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "spdlog/spdlog.h"
 
@@ -36,12 +37,52 @@
 
 #include "glim_localization/odometry/odometry_estimation_localization.hpp"
 #include "glim_localization_ros2/estimate_bridge.hpp"
+#include "glim_localization_ros2/init_pose_lead.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
 #include "glim_localization_ros2/map_publisher.hpp"
 #include "glim_localization_ros2/wheel_odom_input.hpp"
 
 namespace glim_localization_ros2
 {
+
+namespace
+{
+
+int64_t steady_now_ns()
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+/// Depth of the IMU subscription of the initial pose check. Only the newest stamp is used, and a
+/// deep queue makes the extension serve old samples while a newer /initialpose is already waiting:
+/// the reference then lags the pose (measured under glim_rosnode on one CPU at 40x playback: about
+/// 10 s of data at depth 1000, at most 0.09 s at depth 10; see the progress entry
+/// 2026-11-30-r1-initialpose-lead).
+constexpr size_t kImuQosDepth = 10;
+
+/// GLIM's TopicSubscription subscribes with a reliable QoS of depth 100, which does not match a
+/// best-effort IMU publisher (the usual sensor QoS). The IMU reference of the initial pose check
+/// subscribes best effort with a small depth instead, which matches both kinds of publisher. The
+/// subscription is also created under glim_rosbag (GlimROS creates the extension subscriptions
+/// there too), where no publisher feeds it: the bag messages come through
+/// insert_message_instance, which this class inherits.
+class ImuSubscription : public glim::TopicSubscription<sensor_msgs::msg::Imu>
+{
+public:
+  using Msg = sensor_msgs::msg::Imu;
+  template<typename Callback>
+  ImuSubscription(const std::string & topic, const Callback & callback)
+  : glim::TopicSubscription<Msg>(topic, "sensor_msgs/msg/Imu", callback) {}
+
+  void create_subscriber(rclcpp::Node & node) override
+  {
+    sub = node.create_subscription<Msg>(topic, rclcpp::SensorDataQoS().keep_last(kImuQosDepth),
+        [this](const std::shared_ptr<Msg> msg) {callback(msg);});
+  }
+};
+
+}  // namespace
 
 class LocalizationExtension : public glim::ExtensionModuleROS2 {
 public:
@@ -120,12 +161,36 @@ public:
     }
 
     const auto bridge = bridge_;
+    const double configured_lead = config.param<double>("localization_ros", "max_init_pose_lead",
+        kDefaultMaxInitPoseLead);
+    const double max_init_pose_lead = sanitize_max_init_pose_lead(configured_lead);
+    if (max_init_pose_lead != configured_lead) {
+      spdlog::warn(
+        "[glim_localization] localization_ros.max_init_pose_lead must be finite and not negative "
+        "(got {}): using {}", configured_lead, max_init_pose_lead);
+    }
+    const auto guard = std::make_shared<InitPoseLeadGuard>(max_init_pose_lead);
     std::vector<glim::GenericTopicSubscription::Ptr> subscriptions = {
       std::make_shared<glim::TopicSubscription<PoseMsg>>(
         "/initialpose", "geometry_msgs/msg/PoseWithCovarianceStamped",
-        [bridge](const std::shared_ptr<const PoseMsg> & msg) {
-          handle_initial_pose(*bridge, *msg);
+        [bridge, guard](const std::shared_ptr<const PoseMsg> & msg) {
+          handle_initial_pose(*bridge, *guard, *msg);
         })};
+
+    // The reference of the /initialpose check: the IMU samples as they are received, with the
+    // stamp the odometry gets (header + glim_ros.imu_time_offset). A second subscription next to
+    // the one of GlimROS: each gets its own copy of every message.
+    const auto imu_topic = config.param<std::string>("glim_ros", "imu_topic", "/imu");
+    double imu_time_offset = config.param<double>("glim_ros", "imu_time_offset", 0.0);
+    if (!std::isfinite(imu_time_offset)) {
+      imu_time_offset = 0.0;
+    }
+    if (!imu_topic.empty()) {
+      subscriptions.push_back(std::make_shared<ImuSubscription>(imu_topic,
+        [guard, imu_time_offset](const std::shared_ptr<const sensor_msgs::msg::Imu> & msg) {
+          handle_imu(*guard, *msg, imu_time_offset);
+        }));
+    }
 
     // Wheel odometry. GLIM subscribes with its own QoS (reliable, depth 100), so wheel_odom_qos of
     // R2 does not apply here.
@@ -207,7 +272,28 @@ private:
     }
   }
 
-  static void handle_initial_pose(const EstimateBridge & bridge, const PoseMsg & msg)
+  static void handle_imu(
+    InitPoseLeadGuard & guard, const sensor_msgs::msg::Imu & msg, double imu_time_offset)
+  {
+    const double stamp = msg.header.stamp.sec + msg.header.stamp.nanosec / 1e9 + imu_time_offset;
+    if (const auto reissue = guard.on_imu(stamp, steady_now_ns())) {
+      // The pose that arrived before any IMU sample is far ahead of the data: replace it
+      warn_clamped(reissue->ahead_by, "applying the pose at the next frame instead");
+      glim_localization::LocalizationCallbacks::request_reset(reissue->T_map_imu,
+          Eigen::Vector3d::Zero(), 0.0);
+    }
+  }
+
+  static void warn_clamped(double ahead_by, const char * action)
+  {
+    spdlog::warn(
+      "[glim_localization] /initialpose stamp is {:.3f} s ahead of the newest received IMU sample "
+      "(max_init_pose_lead): the clocks differ (bag played without --clock?); {}", ahead_by,
+      action);
+  }
+
+  static void handle_initial_pose(
+    const EstimateBridge & bridge, InitPoseLeadGuard & guard, const PoseMsg & msg)
   {
     Eigen::Isometry3d T_map_imu;
     double min_stamp = 0.0;
@@ -216,11 +302,16 @@ private:
       spdlog::warn("[glim_localization] ignoring /initialpose: {}", error);
       return;
     }
+    const auto decision = guard.on_pose(min_stamp, T_map_imu, steady_now_ns());
+    if (decision.ahead_by) {
+      warn_clamped(*decision.ahead_by, "applying the pose at the next frame");
+    }
     // The stamp is frame time, like the GlimROS frames (cloud header + points_time_offset), so it
     // is passed as is
-    spdlog::info("[glim_localization] /initialpose received (min_stamp={:.3f})", min_stamp);
+    spdlog::info("[glim_localization] /initialpose received (min_stamp={:.3f}{})", decision.stamp,
+        decision.deferred ? ", not checked against the IMU data yet" : "");
     glim_localization::LocalizationCallbacks::request_reset(T_map_imu, Eigen::Vector3d::Zero(),
-        min_stamp);
+        decision.stamp);
   }
 
   std::shared_ptr<EstimateBridge> bridge_;
