@@ -1,6 +1,7 @@
 // Derived from koide3/glim include/glim/odometry/odometry_estimation_cpu.hpp at commit 1a197c999e4865f5cab7c9cd25474128413ebbca (MIT License, Copyright (c) 2024 koide3)
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -241,6 +242,10 @@ public:
   /// @return an empty string if queued, otherwise why it was refused
   std::string relocalize(double max_age);
 
+  /// Number of accepted relocalize() requests that were dropped when they were to be applied (see above), for the life
+  /// of this instance. Thread-safe.
+  size_t relocalizations_ignored() const { return relocalizations_ignored_.load(); }
+
   /// Largest speed of a reset [m/s]: reset(), the configured init_v_world_imu, and the estimate that relocalize() and
   /// the IMU gap self-reset start from (beyond it, the self-reset goes LOST). A finite but huge velocity makes the
   /// smoother throw IndeterminantLinearSystemException and abort the process.
@@ -373,6 +378,8 @@ private:
   bool init_search_sparse_warned_ = false;  ///< A sparse frame was already reported for the pending search
   Eigen::Isometry3d init_hint_T_world_imu_ = Eigen::Isometry3d::Identity();
   Eigen::Vector3d init_hint_v_world_imu_ = Eigen::Vector3d::Zero();
+
+  std::atomic<size_t> relocalizations_ignored_{0};
 
   mutable std::mutex reset_mutex_;
   std::unique_ptr<PendingReset> pending_reset_;

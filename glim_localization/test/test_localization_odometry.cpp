@@ -296,6 +296,7 @@ TEST_F(LocalizationOdometryTest, RelocalizesFromTheNewestEstimate) {
   }
   EXPECT_EQ(odometry.status().reset_count, 1);
   EXPECT_EQ(odometry.status().last_reset_reason, ResetReason::EXTERNAL);
+  EXPECT_EQ(odometry.relocalizations_ignored(), 0u) << "an applied request is not counted";
   // An estimate older than max_age before the last input frame is refused
   EXPECT_NE(odometry.relocalize(-1.0), "");
 }
@@ -333,6 +334,7 @@ TEST_F(LocalizationOdometryTest, RelocalizeIsDroppedAfterAStall) {
     }
   }
   EXPECT_EQ(odometry.status().reset_count, 0);
+  EXPECT_EQ(odometry.relocalizations_ignored(), 1u) << "the stalled request is counted once";
 }
 
 TEST_F(LocalizationOdometryTest, RelocalizeIsDroppedWhenLostBeforeItApplies) {
@@ -367,8 +369,87 @@ TEST_F(LocalizationOdometryTest, RelocalizeIsDroppedWhenLostBeforeItApplies) {
   }
   EXPECT_EQ(odometry.status().state, LocalizationState::LOST);
   EXPECT_EQ(odometry.status().reset_count, 0);
+  EXPECT_EQ(odometry.relocalizations_ignored(), 1u) << "the request dropped while LOST is counted once";
   // R2-F4: refused while LOST
   EXPECT_EQ(odometry.relocalize(0.2), "the state is LOST, not TRACKING or DEGRADED");
+}
+
+TEST_F(LocalizationOdometryTest, RelocalizeIsDroppedForAFrameBeforeTheNewestEstimate) {
+  auto params = reset_test_params();
+  params.estimate_init_state = false;
+  params.init_T_world_imu = synthetic_T_world_imu(0.0);
+  params.init_v_world_imu.setZero();
+  OdometryEstimationLocalizationCPU odometry(params, *map_);
+  size_t imu_cursor = 0;
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  constexpr size_t kFrames = 40;
+  for (size_t i = 0; i < kFrames; i++) {
+    feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+    odometry.insert_frame((*frames_)[i], marginalized);
+  }
+  ASSERT_EQ(odometry.status().state, LocalizationState::TRACKING);
+  ASSERT_EQ(odometry.relocalize(0.2), "");
+  odometry.insert_frame((*frames_)[kFrames - 2], marginalized);  // older than the newest estimate
+  EXPECT_FALSE(odometry.reset_pending());
+  EXPECT_EQ(odometry.relocalizations_ignored(), 1u) << "no estimate before the frame: counted once";
+  EXPECT_EQ(odometry.status().reset_count, 0);
+}
+
+TEST_F(LocalizationOdometryTest, RelocalizeIsDroppedWhenTheNewestEstimateIsNotValid) {
+  auto params = reset_test_params();
+  params.estimate_init_state = false;
+  params.init_T_world_imu = synthetic_T_world_imu(0.0);
+  params.init_v_world_imu.setZero();
+  OdometryEstimationLocalizationCPU odometry(params, *map_);
+  size_t imu_cursor = 0;
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  constexpr size_t kFrames = 40;
+  for (size_t i = 0; i < kFrames; i++) {
+    feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+    odometry.insert_frame((*frames_)[i], marginalized);
+  }
+  ASSERT_EQ(odometry.status().state, LocalizationState::TRACKING);
+  // An acceleration spike after the last frame: the next estimate has an absurd velocity (above kMaxResetSpeed)
+  // but the state is still TRACKING, so relocalize() accepts, and the reset of that estimate is not valid
+  auto imu = *imu_;
+  for (auto& sample : imu) {
+    if (sample.stamp > (*frames_)[kFrames - 1]->stamp) {
+      sample.linear_acc.x() += 5000.0;
+    }
+  }
+  feed_imu(odometry, imu, imu_cursor, (*frames_)[kFrames]->stamp);
+  const auto spiked = odometry.insert_frame((*frames_)[kFrames], marginalized);
+  ASSERT_TRUE(spiked);
+  ASSERT_EQ(odometry.status().state, LocalizationState::TRACKING);
+  ASSERT_GT(spiked->v_world_imu.norm(), 100.0);
+  ASSERT_EQ(odometry.relocalize(0.2), "");
+  feed_imu(odometry, imu, imu_cursor, (*frames_)[kFrames + 1]->stamp);
+  odometry.insert_frame((*frames_)[kFrames + 1], marginalized);
+  EXPECT_FALSE(odometry.reset_pending());
+  EXPECT_EQ(odometry.relocalizations_ignored(), 1u) << "an invalid estimate: counted once";
+  EXPECT_EQ(odometry.status().reset_count, 0);
+}
+
+TEST_F(LocalizationOdometryTest, ARelocalizeReplacedByAResetIsNotCountedAsIgnored) {
+  auto params = reset_test_params();
+  params.estimate_init_state = false;
+  params.init_T_world_imu = synthetic_T_world_imu(0.0);
+  params.init_v_world_imu.setZero();
+  OdometryEstimationLocalizationCPU odometry(params, *map_);
+  size_t imu_cursor = 0;
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  constexpr size_t kFrames = 40;
+  for (size_t i = 0; i < kFrames; i++) {
+    feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+    odometry.insert_frame((*frames_)[i], marginalized);
+  }
+  ASSERT_EQ(odometry.relocalize(0.2), "");
+  EXPECT_EQ(odometry.relocalize(0.2), "a reset is pending");  // a second one is refused
+  ASSERT_TRUE(odometry.reset(synthetic_T_world_imu((*frames_)[kFrames]->stamp)));  // the caller's newer request
+  feed_imu(odometry, *imu_, imu_cursor, (*frames_)[kFrames]->stamp);
+  odometry.insert_frame((*frames_)[kFrames], marginalized);
+  EXPECT_EQ(odometry.relocalizations_ignored(), 0u);
+  EXPECT_EQ(odometry.status().reset_count, 1);
 }
 
 TEST_F(LocalizationOdometryTest, DropsFramesBeforeMinStamp) {

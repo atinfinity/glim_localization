@@ -836,6 +836,7 @@ void OdometryEstimationLocalization::apply_pending_reset(double frame_stamp) {
     // between the last two estimates (the first frame after a reset is pinned to it, so a turn would show)
     if (frames.empty() || !(frame_stamp >= frames.back()->stamp)) {
       spdlog::warn("ignoring a relocalization: no estimate before the frame at {:.3f} s", frame_stamp);
+      relocalizations_ignored_++;
       return;
     }
     // The checks of relocalize() again: the odometry may have gone LOST (an IMU fault) or the input may have stalled
@@ -843,12 +844,14 @@ void OdometryEstimationLocalization::apply_pending_reset(double frame_stamp) {
     const LocalizationState state = status().state;
     if (imu_lost_ || (state != LocalizationState::TRACKING && state != LocalizationState::DEGRADED)) {
       spdlog::warn("ignoring a relocalization: the state is {} at the frame at {:.3f} s", imu_lost_ ? "LOST" : to_string(state), frame_stamp);
+      relocalizations_ignored_++;
       return;
     }
     const auto& last = frames.back();
     const double dt = frame_stamp - last->stamp;
     if (dt > pending->max_age + 1e-6) {
       spdlog::warn("ignoring a relocalization: the frame at {:.3f} s is {:.3f} s after the newest estimate (max {:.3f} s)", frame_stamp, dt, pending->max_age);
+      relocalizations_ignored_++;
       return;
     }
     pending->T_world_imu = last->T_world_imu;
@@ -865,6 +868,7 @@ void OdometryEstimationLocalization::apply_pending_reset(double frame_stamp) {
     }
     if (!is_valid_reset(pending->T_world_imu, pending->v_world_imu, pending->min_stamp)) {
       spdlog::warn("ignoring a relocalization: the newest estimate is not valid");
+      relocalizations_ignored_++;
       return;
     }
   }
