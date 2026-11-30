@@ -3,7 +3,7 @@
 
   bench_gpu.py sample <file>                      until SIGTERM
   bench_gpu.py finish <run dir>
-  bench_gpu.py host   <out> <image> <image id>
+  bench_gpu.py host   <out> <image> <image id> <allowed names> <allowed seen>
 
 Runs in the CUDA image (service loc-cuda). Standard library and nvidia-smi only; no UUID or host name is stored.
 - sample writes one JSON line per sample of the device (memory and utilization, the sum over the GPUs): `before` at
@@ -11,8 +11,9 @@ Runs in the CUDA image (service loc-cuda). Standard library and nvidia-smi only;
   sends it when the node is gone).
 - finish adds "gpu" to resources.json (device memory before, peak, after, peak minus before; utilization_before).
   It requires: node.log says `odometry backend: gpu`, the memory rose by MIN_RISE_MIB, at least MIN_SAMPLES samples,
-  and the memory after the run is within MAX_DRIFT_MIB of before. Otherwise it removes resources.json, so the run does not exist (exit 1).
-- host adds "gpu" to bench/host.json (the GPUs, CUDA, the image).
+  the memory after the run within MAX_DRIFT_MIB of before, and a utilization before of at most MAX_UTILIZATION.
+  Otherwise it removes resources.json, so the run does not exist (exit 1).
+- host adds "gpu" to bench/host.json (the GPUs, CUDA, the image, the processes of SIM_BENCH_GPU_ALLOW).
 """
 import argparse
 import csv
@@ -29,6 +30,7 @@ from bench_maps import write_json
 MIN_RISE_MIB = 64  # less than a CUDA context
 MAX_DRIFT_MIB = 64
 MIN_SAMPLES = 10
+MAX_UTILIZATION = 5  # percent, before the run
 
 
 def nvidia_smi(query):
@@ -87,10 +89,13 @@ def evidence(run_dir):
         problems.append(f"{len(runs)} GPU samples (at least {MIN_SAMPLES})")
     if abs(after - before) > MAX_DRIFT_MIB:
         problems.append(f"the GPU memory is {before} MiB before and {after} MiB after the run: another process uses it")
+    utilization = rows[0]["utilization"]
+    if utilization is None or utilization > MAX_UTILIZATION:
+        problems.append(f"the GPU utilization before the run is {utilization} % (at most {MAX_UTILIZATION})")
     if problems:
         raise RuntimeError("; ".join(problems))
     return {"backend": "gpu", "before_mib": before, "peak_mib": peak, "after_mib": after, "peak_delta_mib": peak - before,
-            "utilization_before": rows[0]["utilization"]}
+            "utilization_before": utilization}
 
 
 def finish(run_dir):
@@ -106,7 +111,17 @@ def finish(run_dir):
         raise
 
 
-def add_host(out, image, image_id):
+def allowed_processes(allow, seen):
+    """allow: name,name; seen: name=MiB,name=MiB (what the host's nvidia-smi listed; MiB may be "[N/A]")."""
+    memory = {name: [] for name in allow.split(",") if name}
+    for item in seen.split(",") if seen else []:
+        name, used = item.split("=")
+        memory[name].append(number(used))
+    return [{"name": name, "seen": bool(m), "used_memory_mib": sum(m) if m and None not in m else None}
+            for name, m in memory.items()]
+
+
+def add_host(out, image, image_id, allow, seen):
     path = os.path.join(out, "bench", "host.json")
     with open(path) as handle:
         host = json.load(handle)
@@ -118,14 +133,15 @@ def add_host(out, image, image_id):
     except OSError:
         nvcc = ""
     cuda = re.search(r"release ([\d.]+)", nvcc)
-    host["gpu"] = {"gpus": gpus, "cuda": cuda.group(1) if cuda else None, "image": image, "image_id": image_id}
+    host["gpu"] = {"gpus": gpus, "cuda": cuda.group(1) if cuda else None, "image": image, "image_id": image_id,
+                   "allowed_processes": allowed_processes(allow, seen)}
     write_json(path, host)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name, names in (("sample", ["file"]), ("finish", ["run_dir"]), ("host", ["out", "image", "image_id"])):
+    for name, names in (("sample", ["file"]), ("finish", ["run_dir"]), ("host", ["out", "image", "image_id", "allow", "seen"])):
         cmd = sub.add_parser(name)
         for arg in names:
             cmd.add_argument(arg)
@@ -136,7 +152,7 @@ def main(argv=None):
         elif args.command == "finish":
             finish(args.run_dir)
         else:
-            add_host(args.out, args.image, args.image_id)
+            add_host(args.out, args.image, args.image_id, args.allow, args.seen)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"bench_gpu: FAIL: {error}", file=sys.stderr)
         return 1

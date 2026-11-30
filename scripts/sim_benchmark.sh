@@ -29,7 +29,8 @@
 # SIM_BENCH_GPU=1 adds the method glim_gpu (the GPU odometry), last in every round, on an amd64 host with an NVIDIA
 # GPU. It needs the CUDA image, which this script does not build (docker compose -f docker/sim/compose.yaml build
 # loc-cuda), builds in its own volume in step 3 (bench/build_cuda.log) and runs in the service loc-cuda. A compute
-# process of anybody on the GPU stops the script at the start and fails a glim_gpu run before it begins.
+# process of anybody on the GPU stops the script at the start and fails a glim_gpu run before it begins, except the
+# process names in SIM_BENCH_GPU_ALLOW (a comma list of basenames, e.g. a desktop daemon; recorded in host.json).
 # COMPOSE_PROJECT_NAME selects the compose project (its volumes); the default is glim_localization_sim.
 set -euo pipefail
 
@@ -44,6 +45,9 @@ maps="${3:-}"
   || { echo "sim_benchmark: maps must be a comma list of variant names (lowercase, digits, _)" >&2; exit 2; }
 gpu="${SIM_BENCH_GPU:-0}"
 [[ "${gpu}" == 0 || "${gpu}" == 1 ]] || { echo "sim_benchmark: SIM_BENCH_GPU must be 0 or 1" >&2; exit 2; }
+gpu_allow="${SIM_BENCH_GPU_ALLOW:-}"
+[[ "${gpu}" == 0 || -z "${gpu_allow}" || "${gpu_allow}" =~ ^[A-Za-z0-9_.+-]+(,[A-Za-z0-9_.+-]+)*$ ]] \
+  || { echo "sim_benchmark: SIM_BENCH_GPU_ALLOW must be a comma list of process names (letters, digits, _ . + -)" >&2; exit 2; }
 host_out="${repo_root}/out/${name}"
 out="/ws/out/${name}"
 for f in .sim_eval_out config map map_export.pcd traj_gt.txt bag; do
@@ -65,11 +69,26 @@ run() {  # <service> <command...>
 }
 
 cuda_image="${GLIM_LOC_CUDA_IMAGE:-glim_localization:dev-cuda}"
-gpu_idle() {  # no compute process on the GPU, of this user or another
-  local pids
-  pids="$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)" \
+gpu_seen=  # the allowed processes of the last gpu_idle: name=MiB,...
+gpu_idle() {  # no compute process on the GPU, of this user or another, but the allowed ones
+  local apps line process base
+  # A name with a space, a comma or a bracket ("[N/A]") never passes: its basename could be a part of an argument.
+  local valid='^([A-Za-z0-9_.+/-]*/)?([A-Za-z0-9_.+-]+), *([0-9]+|\[[^],]*\])$'
+  apps="$(nvidia-smi --query-compute-apps=process_name,used_memory --format=csv,noheader,nounits)" \
     || { echo "FAIL: nvidia-smi does not work on this host" >&2; return 1; }
-  [[ -z "${pids}" ]] || { echo "FAIL: the GPU is in use" >&2; return 1; }
+  gpu_seen=
+  [[ -n "${apps}" ]] || return 0
+  while IFS= read -r line; do
+    if [[ "${line}" =~ ${valid} && ",${gpu_allow}," == *",${BASH_REMATCH[2]},"* ]]; then
+      gpu_seen+="${gpu_seen:+,}${BASH_REMATCH[2]}=${BASH_REMATCH[3]}"
+    else
+      process="${line%,*}"
+      base="${process##*/}"
+      [[ "${process}" != \[* ]] || base="${process}"
+      echo "FAIL: the GPU is in use by ${base:-a process without a name}" >&2
+      return 1
+    fi
+  done <<< "${apps}"
 }
 if [[ "${gpu}" == 1 ]]; then
   gpu_idle || exit 1
@@ -130,7 +149,7 @@ print(json.dumps(host, indent=2))
 PY
 if [[ "${gpu}" == 1 ]]; then
   run loc-cuda python3 sim/scripts/bench_gpu.py host "${out}" "${cuda_image}" "$(image_id "${cuda_image}")" \
-    || { echo "FAIL: the GPU record of host.json" >&2; exit 1; }
+    "${gpu_allow}" "${gpu_seen}" || { echo "FAIL: the GPU record of host.json" >&2; exit 1; }
 fi
 
 echo "sim_benchmark: 4/5 runs (${runs} per method, one at a time)"

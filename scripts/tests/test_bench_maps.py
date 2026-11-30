@@ -346,7 +346,8 @@ case "$1" in
   --query-compute-apps=*)
     [[ -z "$STUB_SMI_FAIL" ]] || exit 9
     echo x >> "$STUB_DIR/idle.log"  # busy from the STUB_BUSY-th check on
-    [[ -z "$STUB_BUSY" || "$(cat "$STUB_DIR/idle.log" | wc -l)" -lt "$STUB_BUSY" ]] || echo 4711 ;;
+    [[ -z "$STUB_BUSY" || "$(cat "$STUB_DIR/idle.log" | wc -l)" -lt "$STUB_BUSY" ]] || echo "/opt/x/someone, 10"
+    [[ -z "$STUB_APPS" ]] || printf "$STUB_APPS" ;;
   *) if kill -0 "$(cat "$STUB_DIR/node.pid" 2> /dev/null)" 2> /dev/null; then echo "900, 40"; else echo "500, 3"; fi ;;
 esac
 """
@@ -514,7 +515,8 @@ def session(tmp_path, rec):
     script(stubs / "pyrec", "#!/bin/bash\necho \"$@\" > \"$STUB_DIR/compare_args.txt\"\nexit ${STUB_COMPARE_EXIT:-0}\n")
     env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STUB_DIR=str(stubs), ROS_DOMAIN_ID="42",
                GLIM_LOC_IMAGE="dev", GLIM_LOC_BASELINE_IMAGE="base", GLIM_LOC_CUDA_IMAGE="cuda")
-    env.pop("SIM_BENCH_GPU", None)
+    for name in ("SIM_BENCH_GPU", "SIM_BENCH_GPU_ALLOW"):
+        env.pop(name, None)
 
     def go(*args, **extra):
         for name in ("docker.log", "idle.log"):
@@ -682,7 +684,7 @@ def short(log):
     return rest[:first] + sorted(piped, key=lambda line: ("host.json" in line, line)) + rest[first:]
 
 
-@pytest.mark.parametrize("extra", [{}, {"SIM_BENCH_GPU": "0"}])
+@pytest.mark.parametrize("extra", [{}, {"SIM_BENCH_GPU": "0"}, {"SIM_BENCH_GPU_ALLOW": "a b,"}])
 def test_without_the_variable_the_session_is_the_one_before(session, extra):
     done, log, stubs = session("t", "1", STUB_BUSY="1", STUB_NO_IMAGE="cuda", **extra)
     assert done.returncode == 0, done.stderr
@@ -703,7 +705,7 @@ def test_with_the_variable_only_the_cuda_calls_are_added(session, args):
     assert log[0] == "image inspect cuda"
     cuda = [line for line in short(log) if "loc-cuda" in line]
     assert cuda[0].startswith("-e GLIM_LOC_REQUIRE_GPU=1 loc-cuda bash -c { scripts/check_cuda_image_inputs.sh && scripts/build_core.sh")
-    assert cuda[1] == "loc-cuda python3 sim/scripts/bench_gpu.py host /ws/out/t cuda sha256:abc"
+    assert cuda[1] == "loc-cuda python3 sim/scripts/bench_gpu.py host /ws/out/t cuda sha256:abc  "
     tails = ["1 same", "1 walls"] if len(args) == 3 else ["1", "2"]
     assert cuda[2:] == [LOCAL + f"loc-cuda sim/scripts/bench_run.sh /ws/out/t glim_gpu {tail}" for tail in tails]
     order = [line.split("/ws/out/t ")[1].split()[0] for line in log if "bench_run.sh" in line]
@@ -712,13 +714,51 @@ def test_with_the_variable_only_the_cuda_calls_are_added(session, args):
 
 
 @pytest.mark.parametrize("extra, code, message", [
-    ({"SIM_BENCH_GPU": "yes"}, 2, "SIM_BENCH_GPU"), ({"SIM_BENCH_GPU": "1", "STUB_BUSY": "1"}, 1, "the GPU is in use"),
+    ({"SIM_BENCH_GPU": "yes"}, 2, "SIM_BENCH_GPU"), ({"SIM_BENCH_GPU": "1", "STUB_BUSY": "1"}, 1, "the GPU is in use by someone\n"),
     ({"SIM_BENCH_GPU": "1", "STUB_SMI_FAIL": "1"}, 1, "nvidia-smi does not work"),
     ({"SIM_BENCH_GPU": "1", "STUB_NO_IMAGE": "cuda"}, 1, "build loc-cuda")])
 def test_a_gpu_session_that_cannot_run_stops_before_step_1(session, extra, code, message):
     done, log, _ = session("t", "1", **extra)
     assert done.returncode == code and message in done.stderr
     assert not any("compose" in line for line in log)
+
+
+DAEMON = "/usr/libexec/gnome-remote-desktop-daemon"
+ALLOW = {"SIM_BENCH_GPU": "1", "SIM_BENCH_GPU_ALLOW": "other,gnome-remote-desktop-daemon"}
+
+
+@pytest.mark.parametrize("apps, seen", [("", ""), (f"{DAEMON}, 158\\n", "gnome-remote-desktop-daemon=158"),
+                                        (f"{DAEMON}, [N/A]\\nother, 2\\n", "gnome-remote-desktop-daemon=[N/A],other=2")])
+def test_an_allowed_process_passes_and_is_recorded_without_pid_or_path(session, apps, seen):
+    done, log, _ = session("t", "1", STUB_APPS=apps, **ALLOW)
+    assert done.returncode == 0, done.stderr
+    assert [line for line in log if "bench_gpu.py host" in line][0].endswith(
+        f" host /ws/out/t cuda sha256:abc other,gnome-remote-desktop-daemon {seen}")
+    assert [line for line in log if "bench_run.sh" in line][-1].endswith("glim_gpu 1")
+
+
+@pytest.mark.parametrize("line, shown", [
+    ("/usr/bin/python3, 10", "python3"), (f"{DAEMON}2, 10", "gnome-remote-desktop-daemon2"),
+    ("/usr/bin/gnome-remote, 10", "gnome-remote"), ("/usr/libexec/gnome-remote-desktop-daemon/x, 10", "x"),
+    ("[N/A], 10", "[N/A]"), ("[Not Found], [N/A]", "[Not Found]"), (", 10", "a process without a name"),
+    (f"/opt/x --run {DAEMON}, 10", "gnome-remote-desktop-daemon"), (f"/opt/x,{DAEMON}, 10", "gnome-remote-desktop-daemon"),
+    (f"{DAEMON},x, 10", "gnome-remote-desktop-daemon,x"), (DAEMON, "gnome-remote-desktop-daemon"),
+    (f"/opt/a dir{DAEMON}, 10", "gnome-remote-desktop-daemon"), (f"\\n{DAEMON}, 158", "a process without a name")])
+def test_any_other_process_stops_before_step_1(session, line, shown):
+    done, log, _ = session("t", "1", STUB_APPS=f"{DAEMON}, 158\\n{line}\\n", **ALLOW)
+    assert done.returncode == 1 and f"FAIL: the GPU is in use by {shown}\n" in done.stderr
+    assert log == []
+
+
+@pytest.mark.parametrize("bad", ["a,", ",a", "a b", "/usr/bin/a", "a,,b", "[N/A]", "*"])
+def test_a_bad_allow_list_exits_2_only_with_the_gpu(session, bad):
+    done, log, _ = session("t", "1", SIM_BENCH_GPU="1", SIM_BENCH_GPU_ALLOW=bad)
+    assert done.returncode == 2 and log == [] and "SIM_BENCH_GPU_ALLOW" in done.stderr
+
+
+def test_an_unlisted_process_stops_with_an_empty_list(session):
+    done, log, _ = session("t", "1", SIM_BENCH_GPU="1", STUB_APPS=f"/usr/bin/, 1\\n{DAEMON}, 158\\n")
+    assert done.returncode == 1 and log == []
 
 
 def test_a_failing_cuda_build_stops_the_session(session):
