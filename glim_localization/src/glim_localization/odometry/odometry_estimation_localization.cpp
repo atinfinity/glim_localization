@@ -96,8 +96,11 @@ InitSearchReason to_init_search_reason(CandidateSearchOutcome outcome) {
 // IMU history kept before the first estimated frame, for the scan that starts it.
 constexpr double kImuHistoryWhileWaiting = 1.0;
 
-/// The gyro history spans at most imu_gap_reset_max and this [s]
+/// Gyro history kept before a frame that is dropped while there is no pose [s]
 constexpr double kGyroHistoryMargin = 2.0;
+
+/// The gyro history spans at most this [s]: a memory bound for IMU data without frames, not an accuracy limit
+constexpr double kGyroHistoryMaxSpan = 60.0;
 
 // This many rejected IMU samples in a row (not finite, or not newer than the last accepted one) are a fault of the stream
 constexpr int kImuFaultRejects = 5;
@@ -336,15 +339,13 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalization::insert_frame(
     // across everything in between.
     if (frames.empty() && newest_frame_stamp_ && frame->stamp <= *newest_frame_stamp_) {
       spdlog::warn("dropping the frame at {:.3f} s: not after the newest frame {:.3f} s seen since the IMU epoch began", frame->stamp, *newest_frame_stamp_);
-      trim_imu_queue(frame->stamp);
-      trim_imu_stamps(frame->stamp - kImuHistoryWhileWaiting);
+      trim_while_waiting(frame->stamp);
       return nullptr;
     }
     newest_frame_stamp_ = newest_frame_stamp_ ? std::max(*newest_frame_stamp_, frame->stamp) : frame->stamp;  // Never lowered by an old frame
   }
   if (frame->stamp < min_stamp_) {
-    trim_imu_queue(frame->stamp);
-    trim_imu_stamps(frame->stamp - kImuHistoryWhileWaiting);
+    trim_while_waiting(frame->stamp);
     return nullptr;
   }
   const GapVerdict verdict = imu_lost_ ? GapVerdict::DROP : handle_imu_gap(frame);
@@ -352,6 +353,9 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalization::insert_frame(
     trim_imu_queue(frame->stamp);
     // While lost or in a gap episode the window restarts at the next frame, so older stamps are not needed
     trim_imu_stamps(frame->stamp);
+    if (frames.empty() || imu_lost_) {
+      trim_gyro_history(frame->stamp - kGyroHistoryMargin);  // In a gap episode the last pose is still needed
+    }
     return nullptr;
   }
   if (verdict == GapVerdict::DROP_KEEP) {
@@ -367,14 +371,12 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalization::insert_frame(
         frame->stamp, frame->size(), localization_params().init_yaw_search.min_points);
       init_search_sparse_warned_ = true;
     }
-    trim_imu_queue(frame->stamp);
-    trim_imu_stamps(frame->stamp - kImuHistoryWhileWaiting);
+    trim_while_waiting(frame->stamp);
     return nullptr;
   }
   if (init_search_rejected_ || (init_search_pending_ && frames.empty() && !run_init_search(frame))) {
     // The given pose was rejected: wait for another one, as before the first pose
-    trim_imu_queue(frame->stamp);
-    trim_imu_stamps(frame->stamp - kImuHistoryWhileWaiting);
+    trim_while_waiting(frame->stamp);
     return nullptr;
   }
 
@@ -388,8 +390,7 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalization::insert_frame(
     trim_imu_stamps(result->stamp);
     trim_gyro_history(result->stamp);
   } else if (frames.empty()) {
-    trim_imu_queue(frame->stamp);
-    trim_imu_stamps(frame->stamp - kImuHistoryWhileWaiting);
+    trim_while_waiting(frame->stamp);
   }
   return result;
 }
@@ -439,9 +440,15 @@ void OdometryEstimationLocalization::insert_imu(const double stamp, const Eigen:
   imu_stamps_.push_back(stamp);
   last_imu_stamp_ = stamp;
   gyro_history_.push_back({stamp, angular_vel});
-  while (stamp - gyro_history_.front().stamp > localization_params().imu_gap_reset_max + kGyroHistoryMargin) {
-    gyro_history_.pop_front();  // No pose for too long (or none yet): the bridge falls back
+  while (stamp - gyro_history_.front().stamp > kGyroHistoryMaxSpan) {
+    gyro_history_.pop_front();
   }
+}
+
+void OdometryEstimationLocalization::trim_while_waiting(const double stamp) {
+  trim_imu_queue(stamp);
+  trim_imu_stamps(stamp - kImuHistoryWhileWaiting);
+  trim_gyro_history(stamp - kGyroHistoryMargin);
 }
 
 void OdometryEstimationLocalization::trim_gyro_history(const double keep_from) {
@@ -1019,8 +1026,8 @@ void OdometryEstimationLocalization::apply_pending_reset(const glim::Preprocesse
     wheel_.trim(frame_stamp);
   } else {
     // Samples of the old run may be stamped after the new one (a bag loop): they would block the new samples
+    // (insert_imu drops the gyro history itself when the IMU clock restarts; on the same clock it stays valid.)
     wheel_.clear();
-    gyro_history_.clear();
   }
   wheel_gated_streak_ = 0;
   reset_backend();

@@ -261,6 +261,8 @@ public:
   /// Number of IMU stamps kept for the gap check. Bounded: trimmed after every frame, also while LOST (for tests, not thread-safe).
   size_t imu_stamp_history_size() const { return imu_stamps_.size(); }
   const std::deque<double>& imu_stamp_history() const { return imu_stamps_; }
+  /// Gyro samples kept for the self-reset after an IMU gap (for tests, not thread-safe)
+  const std::deque<GyroSample>& gyro_history() const { return gyro_history_; }
   /// How often the hold check on upstream's queue disagreed with the gap history (0 on any legal stream; for tests and logs)
   size_t hold_check_trips() const { return hold_check_trips_; }
   /// Frames dropped without a pose because the IMU data ended before them and upstream would hold the last sample
@@ -353,6 +355,7 @@ private:
   void clear_first_pose_wait();
   void trim_imu_stamps(double keep_from);
   void trim_gyro_history(double keep_from);
+  void trim_while_waiting(double stamp);  ///< After a frame dropped while there is no pose
   void publish_lost();
   void trim_imu_queue(double stamp);
   void update_status(const glim::EstimationFrame::ConstPtr& frame, double processing_time);
@@ -370,7 +373,7 @@ private:
   // IMU gap handling. imu_stamps_ is every IMU stamp since the last sample at or before the last frame,
   // because the upstream queue drops the samples that the last frame consumed.
   std::deque<double> imu_stamps_;
-  std::deque<GyroSample> gyro_history_;  ///< Gyro since the last pose, for the self-reset; kept at dropped frames, limited in span
+  std::deque<GyroSample> gyro_history_;  ///< Gyro since the last pose, for the self-reset; kept in a gap episode and over a reset, limited in span
   std::optional<double> newest_frame_stamp_;  ///< The newest frame stamp seen in this IMU epoch; not cleared by a reset, cleared by an IMU fault
   std::optional<double> imu_trimmed_stamp_;  ///< The newest stamp trimmed off the front of imu_stamps_; empty after a fault
   std::optional<double> last_imu_stamp_;  ///< Stamp of the last IMU sample that was forwarded (on_imu_gap: reset)
