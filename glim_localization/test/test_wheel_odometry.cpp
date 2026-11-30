@@ -860,15 +860,20 @@ protected:
   }
 
   /// Feed the frames in [kGapStartTime, kGapEndTime] with the trajectory's IMU (none in [kGapBegin, kGapEnd) unless
-  /// drop_imu is false) and the given wheel samples, as feed() does
+  /// drop_imu is false) and the given wheel samples, as feed() does. The IMU has the bias params.imu_bias. stale_imu
+  /// samples at 100 s and later come first: the IMU clock then restarts before the first pose
   static GapRun run_gap(
     const OdometryEstimationLocalizationCPU::Params& params,
     const Trajectory& T_world_imu,
     const WheelSamples* wheel,
     bool drop_imu = true,
-    const std::function<void(OdometryEstimationLocalizationCPU&, double)>& before_frame = nullptr) {
+    const std::function<void(OdometryEstimationLocalizationCPU&, double)>& before_frame = nullptr,
+    int stale_imu = 0) {
     const auto imu = make_trajectory_imu(T_world_imu, kGapStartTime - 0.2, kGapEndTime + 0.05);
     OdometryEstimationLocalizationCPU odometry(params, *far_map_);
+    for (int i = 0; i < stale_imu; i++) {
+      odometry.insert_imu(100.0 + 0.01 * i, Eigen::Vector3d(0.0, 0.0, 9.81), Eigen::Vector3d::Zero());
+    }
     GapRun run;
     size_t imu_cursor = 0;
     size_t wheel_cursor = 0;
@@ -887,7 +892,7 @@ protected:
       for (; imu_cursor < imu.size() && imu[imu_cursor].stamp <= frame->stamp + 0.02; imu_cursor++) {
         const auto& sample = imu[imu_cursor];
         if (!drop_imu || sample.stamp < kGapBegin - 1e-9 || sample.stamp >= kGapEnd - 1e-9) {
-          odometry.insert_imu(sample.stamp, sample.linear_acc, sample.angular_vel);
+          odometry.insert_imu(sample.stamp, sample.linear_acc + params.imu_bias.head<3>(), sample.angular_vel + params.imu_bias.tail<3>());
         }
       }
       for (; wheel && wheel_cursor < wheel->size() && (*wheel)[wheel_cursor].stamp <= frame->stamp + 0.02; wheel_cursor++) {
@@ -1241,6 +1246,32 @@ TEST_F(WheelGapResetTest, GyroBridgesATurn) {
   EXPECT_LT(run.translation_error, 0.03);
   const Eigen::Vector3d v_true = trajectory_velocity(trajectory, run.after->stamp);
   EXPECT_LT(std::acos(v_true.normalized().dot(run.after->v_world_imu.normalized())) * 180.0 / M_PI, 2.0);
+}
+
+// The bridge removes the gyro bias, not the accelerometer bias (which comes first in imu_bias)
+TEST_F(WheelGapResetTest, GyroBridgeRemovesTheGyroBias) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  params.imu_bias << 0.05, -0.03, -0.1, 0.01, -0.02, 0.2;
+  const GapRun run = run_gap(params, trajectory, nullptr);
+  print("slow turn, IMU bias", run);
+  expect_one_gap_reset(run);
+  EXPECT_LT(run.yaw_error, 1.0);  // A wrong yaw rate bias: 0.3 to 0.4 rad/s over 0.5 s, more than 8 deg
+  EXPECT_LT(run.translation_error, 0.03);
+}
+
+// The IMU clock restarts before the first pose (no LOST, no reset): the gyro of the old clock must not block the bridge
+TEST_F(WheelGapResetTest, GyroBridgesATurnAfterAnImuClockRestart) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  GapRun run;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, nullptr, 20); }), 0);
+  print("slow turn, IMU clock restart", run);
+  expect_one_gap_reset(run);
+  EXPECT_LT(run.yaw_error, 1.0);
+  EXPECT_LT(run.translation_error, 0.03);
 }
 
 // Without a gap the gyro history changes nothing: the estimates are those without any gap policy
