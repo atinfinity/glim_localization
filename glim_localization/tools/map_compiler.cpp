@@ -23,10 +23,16 @@ void print_usage() {
             << "  --grid-size <m>    tile edge along x and y, at least 1 (default 20)\n"
             << "  --voxel-size <m>   voxel grid downsampling before tiling, 0 disables it, otherwise at least 0.01 (default 0)\n"
             << "  --k-neighbors <n>  neighbours for covariance estimation, 5 to 1000 (default 10)\n"
+            << "  --num-threads <n>  threads for the voxel grid and the covariance estimation, 1 to 1000 (default: the number of\n"
+            << "                     hardware threads). With --voxel-size above 0 and more than one thread the files may differ\n"
+            << "                     from one compile of the same input to the next (docs/maps.md); --num-threads 1 gave the same\n"
+            << "                     files in every measured compile\n"
             << "options for a GLIM dump or a compiled map (a compiled map keeps the source in its map_index.json):\n"
             << "  --recompute-covariances  re-estimate the per-point covariances from the k nearest neighbours within each\n"
             << "                           submap, as for .pcd and .ply input (default off: keep the stored ones)\n"
             << "  --k-neighbors <n>        with --recompute-covariances: neighbours, 5 to 1000 (default 10)\n"
+            << "  --num-threads <n>        with --recompute-covariances: threads for the covariance estimation, 1 to 1000 (default: the\n"
+            << "                           number of hardware threads)\n"
             << "point cloud export (any input):\n"
             << "  --export-pcd <file>  also write the points of the compiled map in the map frame as one PCD file (binary,\n"
             << "                       double x y z, no covariances), for viewing and editing. Points in the overlap of\n"
@@ -92,6 +98,7 @@ int main(int argc, char** argv) {
   std::string export_pcd;
   bool recompute_covariances = false;
   bool has_k_neighbors = false;
+  bool has_num_threads = false;
   bool has_tiling_options = false;  // --grid-size or --voxel-size
   bool has_grid_options = false;
   for (int i = 3; i < argc; i += 2) {
@@ -114,6 +121,8 @@ int main(int argc, char** argv) {
       ok = parse_double(value, params.voxel_size);
     } else if (option == "--k-neighbors") {
       ok = parse_int(value, params.k_neighbors);
+    } else if (option == "--num-threads") {
+      ok = parse_int(value, params.num_threads);
     } else if (option == "--export-pcd") {
       export_pcd = value;
       ok = !export_pcd.empty();
@@ -141,6 +150,8 @@ int main(int argc, char** argv) {
       has_grid_options = true;
     } else if (option == "--k-neighbors") {
       has_k_neighbors = true;
+    } else if (option == "--num-threads") {
+      has_num_threads = true;
     } else {
       has_tiling_options = true;
     }
@@ -209,6 +220,7 @@ int main(int argc, char** argv) {
       std::cerr << "file not found: " << input << std::endl;
       return 1;
     }
+    spdlog::info("compiling with {} thread(s)", params.num_threads);
     glim_localization::PcdPoints points;
     const bool read = format == "ply" ? glim_localization::read_ply(input, points) : glim_localization::read_pcd(input, points);
     if (!read || !glim_localization::build_pcd_submaps(points, params, submaps)) {
@@ -229,10 +241,17 @@ int main(int argc, char** argv) {
       std::cerr << "invalid options: k_neighbors " << params.k_neighbors << " must be at least " << glim_localization::kMinPcdKNeighbors << std::endl;
       return 1;
     }
+    if (has_num_threads && !recompute_covariances) {
+      std::cerr << "--num-threads applies to a GLIM dump or a compiled map only with --recompute-covariances" << std::endl;
+      return 1;
+    }
     // A compiled map keeps the source it was compiled from (for example "pcd"), also with --recompute-covariances.
     if (!glim_localization::load_map(input, submaps, &source)) {
       spdlog::error("failed to load {}", input);
       return 1;
+    }
+    if (recompute_covariances) {
+      spdlog::info("recomputing the covariances with {} thread(s)", params.num_threads);
     }
     if (recompute_covariances && !glim_localization::recompute_covariances(submaps, params.k_neighbors, params.num_threads)) {
       spdlog::error("failed to recompute the covariances of {}", input);

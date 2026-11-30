@@ -5,7 +5,9 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -695,4 +697,83 @@ TEST_F(MapCompilerTest, ExportPcdRefusesAnExistingFile) {
   EXPECT_FALSE(fs::exists(output_));
   std::ifstream ifs(pcd);
   EXPECT_EQ(std::string(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>()), "keep");
+}
+
+namespace {
+
+/// Every file under a directory with its bytes, by relative path
+std::map<std::string, std::string> read_tree(const fs::path& root) {
+  std::map<std::string, std::string> files;
+  for (const auto& entry : fs::recursive_directory_iterator(root)) {
+    if (entry.is_regular_file()) {
+      std::ifstream ifs(entry.path(), std::ios::binary);
+      files[fs::relative(entry.path(), root).string()] = std::string(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+    }
+  }
+  return files;
+}
+
+}  // namespace
+
+TEST_F(MapCompilerTest, NumThreadsIsUsedForPcdAndRecomputedCovariances) {
+  const fs::path pcd = dir_ / "cloud.pcd";
+  write_synthetic_pcd(pcd.string(), make_synthetic_world_points(params_), PcdEncoding::Binary);
+  // The number reaches the compile: the log names the value that the voxel grid and the covariance estimation get.
+  ASSERT_EQ(compile(pcd, dir_ / "three", "--grid-size 1000 --num-threads 3"), 0) << last_log();
+  EXPECT_NE(last_log().find("compiling with 3 thread(s)"), std::string::npos) << last_log();
+  ASSERT_EQ(compile(pcd, dir_ / "one", "--grid-size 1000 --num-threads 1"), 0) << last_log();
+  EXPECT_NE(last_log().find("compiling with 1 thread(s)"), std::string::npos) << last_log();
+  // Without the option the default stays the number of hardware threads.
+  ASSERT_EQ(compile(pcd, dir_ / "default", "--grid-size 1000"), 0) << last_log();
+  const std::string expected = "compiling with " + std::to_string(std::max(1u, std::thread::hardware_concurrency())) + " thread(s)";
+  EXPECT_NE(last_log().find(expected), std::string::npos) << last_log();
+
+  ASSERT_EQ(compile(input_, dir_ / "recomputed", "--recompute-covariances --num-threads 2"), 0) << last_log();
+  EXPECT_NE(last_log().find("recomputing the covariances with 2 thread(s)"), std::string::npos) << last_log();
+}
+
+TEST_F(MapCompilerTest, RejectsBadNumThreads) {
+  const fs::path pcd = dir_ / "cloud.pcd";
+  write_synthetic_pcd(pcd.string(), make_synthetic_world_points(params_), PcdEncoding::Binary);
+  for (const std::string value : {"0", "-1", "abc", "2.5", "1x", "1001", "99999999999999999999", "''"}) {
+    EXPECT_EQ(compile(pcd, output_, "--num-threads " + value), 1) << value;
+    EXPECT_NE(last_log().find("invalid value for --num-threads"), std::string::npos) << value << ": " << last_log();
+    EXPECT_FALSE(fs::exists(output_)) << value;
+    EXPECT_EQ(compile(input_, output_, "--recompute-covariances --num-threads " + value), 1) << value;
+    EXPECT_NE(last_log().find("invalid value for --num-threads"), std::string::npos) << value << ": " << last_log();
+    EXPECT_FALSE(fs::exists(output_)) << value;
+  }
+  EXPECT_EQ(compile(pcd, output_, "--num-threads"), 1);
+  EXPECT_NE(last_log().find("missing value for --num-threads"), std::string::npos) << last_log();
+  EXPECT_FALSE(fs::exists(output_));
+  // A dump or a compiled map has nothing to estimate without --recompute-covariances
+  EXPECT_EQ(compile(input_, output_, "--num-threads 2"), 1);
+  EXPECT_NE(last_log().find("--num-threads applies to a GLIM dump or a compiled map only with --recompute-covariances"), std::string::npos) << last_log();
+  EXPECT_FALSE(fs::exists(output_));
+  // The bounds themselves are accepted. The input does not exist, so the compile stops after the options are checked and
+  // starts no threads (a container with a low process limit cannot start 1000).
+  for (const std::string value : {"1", "1000"}) {
+    EXPECT_EQ(compile(dir_ / "missing.pcd", output_, "--num-threads " + value), 1) << value;
+    EXPECT_NE(last_log().find("file not found"), std::string::npos) << value << ": " << last_log();
+    EXPECT_EQ(last_log().find("invalid value"), std::string::npos) << value << ": " << last_log();
+  }
+}
+
+// A regression test for the one-thread mode (the map_compiler reproducibility issue). It compiles a small synthetic
+// cloud, which is not guaranteed to show the differences between compiles with several threads (they were seen on a
+// cloud of 235000 points; on this one they appeared in some runs of a build with the default threads, not in all), and it
+// makes no claim about the output with several threads.
+TEST_F(MapCompilerTest, OneThreadCompilesTheSameInputToTheSameFiles) {
+  const fs::path pcd = dir_ / "cloud.pcd";
+  write_synthetic_pcd(pcd.string(), make_synthetic_world_points(params_), PcdEncoding::Binary);
+  const std::string options = "--grid-size 10 --voxel-size 0.1 --num-threads 1";
+  ASSERT_EQ(compile(pcd, dir_ / "a", options), 0) << last_log();
+  ASSERT_EQ(compile(pcd, dir_ / "b", options), 0) << last_log();
+  const auto a = read_tree(dir_ / "a");
+  EXPECT_GT(a.size(), 2u);
+  EXPECT_EQ(a, read_tree(dir_ / "b"));
+
+  ASSERT_EQ(compile(input_, dir_ / "c", "--recompute-covariances --num-threads 1"), 0) << last_log();
+  ASSERT_EQ(compile(input_, dir_ / "d", "--recompute-covariances --num-threads 1"), 0) << last_log();
+  EXPECT_EQ(read_tree(dir_ / "c"), read_tree(dir_ / "d"));
 }
