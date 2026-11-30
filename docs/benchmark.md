@@ -31,6 +31,8 @@ In short, on this bag:
 scripts/sim_eval.sh            # once: bag, map, map_export.pcd and config in out/sim_eval
 scripts/sim_benchmark.sh       # out/sim_eval/bench/benchmark.md, benchmark.json, benchmark.svg
 scripts/sim_benchmark.sh my_run 5   # another sim_eval.sh output, 5 runs per method
+scripts/sim_scenarios.sh my_run mapchange                         # once: the changed maps of this recording
+scripts/sim_benchmark.sh my_run 3 added6,no_objects_added6        # the same methods on changed maps
 ```
 
 | Step | Image | What |
@@ -42,6 +44,17 @@ scripts/sim_benchmark.sh my_run 5   # another sim_eval.sh output, 5 runs per met
 | 5. compare | dev | `scripts/compare_methods.py` writes the table, `benchmark.json` (every run) and the chart. |
 
 `bench/host.json` records the CPU, `nproc`, the image IDs, the ROS and Fast DDS package versions of each image, the commit and whether the tree had uncommitted changes (`dirty`). One benchmark with 3 runs per method takes about 15 minutes once the images exist. The baseline image takes about 20 minutes to build the first time.
+
+### Changed maps
+
+The third argument is a comma list of the variants of [`sim/scripts/world_variant.py`](https://github.com/atinfinity/glim_localization/blob/main/sim/scripts/world_variant.py) (see [Map changes](sim_eval.md#map-changes-mapchange)). It needs `scripts/sim_scenarios.sh <name> mapchange` on the same recording, and without it the script behaves as above. `same`, the map of the recording itself, is added as the control.
+- **Before anything is built,** `sim/scripts/bench_maps.py check` exits 2 when a name is unknown, a variant PCD does not match its sha256 in `variants.json`, or the `same` PCD is not byte-identical to `out/<name>/map.pcd`.
+- **Step 3** then compiles each variant once with `map_compiler --grid-size 50 --voxel-size 0.1 --num-threads 1 --export-pcd` into `bench/maps/<variant>/`: `map/` for glim_localization and `map_export.pcd` for the baselines, so every method gets the points of one compile. `map.json` records the variant, what it removed and added, and the sha256 of the source PCD, the export, the compiled map (`map_tree_sha256`), `map_compiler` and its arguments. A failed prepare removes `bench/maps`.
+- **Step 4** runs, for run k, for each variant, for each method, so a session cut short loses whole rounds and not single variants. The output is `bench/maps/<variant>/<method>/run<k>`, with `map_ref.json` (variant, export sha256, tree sha256, read back from `launch.txt` or `params/overrides.json`, i.e. from the map the node was launched with) next to the recorder files. `bench/host.json` gets the load averages (1, 5, 15 min) before and after each run (`loads`; a run that failed has no entry).
+- **Failures:** a failing run (the node not active, a lost cloud, a crash) is reported and the session goes on; the compare runs at the end and the script exits 1. A failed `prepare` stops the script and prints the tail of the `map_compiler` log.
+- **Step 5** passes `--maps` to `compare_methods.py`, which then reads `bench/maps` and writes only `benchmark_maps.json` and `benchmark_maps.md`. Its exit code 3 (invalid session) is printed as such and returned.
+
+The rule below holds for every run, with or without maps, and is a change of the plain benchmark: a run exists (`resources.json`) only when the recorder got as many clouds as the bag has and the run finished; `"node_exited": true` is added when the node died during the playback. A run that fails or is stopped half-way leaves no `resources.json`. `bench/host.json` also lists `methods` and, with maps, `variants`.
 
 ### One run
 
@@ -55,7 +68,8 @@ The output is in `bench/<method>/run<k>`: `launch.txt` (the exact command), `nod
 
 ### Metrics
 
-- **Accuracy:** ATE and RPE (over 1 m) against `traj_gt.txt` with the functions of [`scripts/evaluate.py`](replay.md), without alignment. The window starts 2 s after the first cloud. They cover only the scans with a pose, so a scan without a pose does not count against a method; the "Scans with a pose" column shows those. Both methods publish the pose of the IMU frame in the map frame, which is what the ground truth gives.
+- **Accuracy:** ATE and RPE (over 1 m) against `traj_gt.txt` with the functions of [`scripts/evaluate.py`](replay.md), without alignment. The window starts 2 s after the first cloud. They cover only the scans with a pose, so a scan without a pose does not lower them; the outcome and the tracked share below do count it, and ATE and RPE are shown for a cell only when every run of it kept tracking (`pass` or `inaccurate`), else the cell shows the outcome counts. Both methods publish the pose of the IMU frame in the map frame, which is what the ground truth gives.
+- **Outcome and tracked share:** per run, `scripts/compare_methods.py` gives one outcome, the first that applies: `error` (the harness failed: a run, file or recording is missing or unreadable, or the runs have different clouds; the compare exits 1), `no_pose` (fewer than 2 poses in the window), `diverged` (any pose in the window beyond 1.0 m or 10 deg; a pose that matches no cloud and has no ground truth is only counted), `stopped` (the last pose is more than 1.0 s before the last cloud, or the node was gone at the end), `incomplete` (fewer than 90 % of the clouds in the window have a pose), `pass` (every pose within 0.1 m and 1 deg) or `inaccurate`. The tracked share is the clouds in the window with a pose within 0.1 m and 1 deg, over all clouds in the window.
 - **Latency:** the time the recorder receives the pose minus the time it receives the cloud with the same header stamp (within 1 ms), on its monotonic clock. Both methods stamp the pose with the stamp of the cloud. It includes the transport to the recorder, the same for both.
 - **Scans with a pose:** the share of the clouds that the recorder received (all 601 in every run: its subscription is reliable) that got a pose.
 - **CPU:** `utime + stime` of the node process (`/proc/<pid>/stat`) at the first and the last cloud, divided by the number of scan periods, and as a mean percentage of one core.

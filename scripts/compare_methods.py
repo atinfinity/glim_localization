@@ -13,6 +13,18 @@ traj.txt and resources.json of sim/scripts/bench_recorder.py). For every run:
 - CPU: utime + stime of the node between the first and the last cloud, per scan and as a mean percentage
   of one core;
 - memory: VmHWM (peak RSS) at the end, and the largest VmRSS sample.
+Every run also gets an outcome (error, no_pose, diverged, stopped, incomplete, inaccurate, pass; first match
+wins, limits in the constants below) and a tracked share: the clouds in the window with a pose within
+0.1 m and 1 deg, over ALL clouds in the window, so a missing pose cannot improve it. ATE and RPE are shown
+for a cell only when every run of it is pass or inaccurate; otherwise the cell shows the outcome counts.
+
+  compare_methods.py --maps --bench <dir> --gt <traj_gt.txt>
+
+reads <bench>/maps/<variant>/map.json (keys variant, export_sha256, map_tree_sha256) and
+<bench>/maps/<variant>/<method>/run<k>/ (with map_ref.json, the same three keys), writes
+<bench>/benchmark_maps.json and .md. Exit 1: a run is "error" (also a listed run that is missing, or a
+map_ref.json that disagrees with map.json) or the shifted control fails; exit 3: the session is invalid
+(load or harness: every method must pass on "same" with at least 0.95 of the clouds answered).
 Writes <bench>/benchmark.json (every run and the summary) and <bench>/benchmark.md (one row per method:
 the median over the runs and the range in brackets; a cell where only k of the n runs have a value, for
 example a run without poses, says "[k of n runs]", and "n/a" when none has), and with --svg a bar chart of latency and ATE
@@ -22,6 +34,7 @@ import argparse
 import bisect
 import copy
 import csv
+import hashlib
 import json
 import os
 import sys
@@ -38,8 +51,21 @@ LABELS = {
 }
 ORDER = ["glim", "lidarloc", "lidarloc_noimu"]
 
+# Limits of the outcome, fixed before any run (docs/benchmark.md); not tuned after results.
+DIVERGED_M, DIVERGED_DEG = 1.0, 10.0
+PASS_M, PASS_DEG = 0.1, 1.0
+STOP_GAP_S = 1.0
+MIN_POSE_SHARE = 0.90
+SESSION_POSE_SHARE = 0.95
+GT_TOL_S = 0.01
+TRACKED = ("pass", "inaccurate")
+OUTCOMES = ("pass", "inaccurate", "incomplete", "stopped", "diverged", "no_pose", "error")
+GATED = ("ate_trans_rmse_mm", "ate_trans_max_mm", "ate_rot_rmse_deg", "rpe_trans_rmse_mm", "rpe_rot_rmse_deg")
+MAP_KEYS = ("variant", "export_sha256", "map_tree_sha256")
+
 # (key, column header, format) of the table
 COLUMNS = [
+    ("tracked_share", "Tracked share", "{:.3f}"),
     ("ate_trans_rmse_mm", "ATE trans RMSE [mm]", "{:.1f}"),
     ("ate_rot_rmse_deg", "ATE rot RMSE [deg]", "{:.3f}"),
     ("rpe_trans_rmse_mm", "RPE trans RMSE [mm/m]", "{:.1f}"),
@@ -97,8 +123,18 @@ def cpu_usage(resources, num_clouds):
 def accuracy(gt, est_path, start_s, max_time_diff=0.01, rpe_delta_m=1.0):
     """ATE and RPE RMSE of the estimates from start_s, without alignment (evaluate.py functions)."""
     from evo.core import metrics, sync
+    from evo.core.trajectory import PoseTrajectory3D
 
-    est = evaluate.read_tum(est_path, "estimate")
+    # Only the poses that the outcome judges: a bad pose before the window or past the ground truth must not
+    # make the whole file unreadable.
+    rows = np.loadtxt(est_path, dtype=float, ndmin=2).reshape(-1, 8)
+    nearest = np.array([np.abs(gt.timestamps - t).min() for t in rows[:, 0]])
+    rows = rows[(rows[:, 0] >= start_s - 1e-6) & (nearest <= max_time_diff)]
+    if len(rows) < 2:
+        raise evaluate.InputError("fewer than 2 poses in the window")
+    if not np.isfinite(rows).all():
+        raise evaluate.InputError("non-finite poses in the window")
+    est = PoseTrajectory3D(rows[:, 1:4], rows[:, [7, 4, 5, 6]], rows[:, 0])
     gt_matched, est_matched = sync.associate_trajectories(gt, est, max_diff=max_time_diff)
     keep = np.where(est_matched.timestamps >= start_s - 1e-6)[0]
     if keep.size < 2:
@@ -122,18 +158,134 @@ def accuracy(gt, est_path, start_s, max_time_diff=0.01, rpe_delta_m=1.0):
     return result
 
 
+def gt_arrays(gt):
+    """Timestamps [s], positions and xyzw quaternions of an evo trajectory."""
+    return gt.timestamps, gt.positions_xyz, gt.orientations_quat_wxyz[:, [1, 2, 3, 0]]
+
+
+def parse_poses(pose_rows):
+    """(stamp_ns, 7 floats) per poses.csv row. A row that does not parse (missing column, truncated row, text)
+    is a ValueError: the file is broken, which is a harness failure and not a pose of the method."""
+    parsed = []
+    for row in pose_rows:
+        if None in row or any(row.get(k) is None for k in ("stamp_ns", "x", "y", "z", "qx", "qy", "qz", "qw")):
+            raise ValueError("poses.csv has a missing column or a truncated row")
+        parsed.append((int(row["stamp_ns"]), np.array([float(row[k]) for k in ("x", "y", "z", "qx", "qy", "qz", "qw")])))
+    return parsed
+
+
+def pose_errors(stamp_ns, v, gt_a, shift):
+    """(translation error [m], rotation error [deg]); inf for a non-finite pose or a zero quaternion, None
+    when no ground truth is within GT_TOL_S."""
+    times, pos, quat = gt_a
+    t = stamp_ns * 1e-9
+    i = int(np.clip(np.searchsorted(times, t), 1, len(times) - 1))
+    i = i - 1 if abs(times[i - 1] - t) <= abs(times[i] - t) else i
+    if abs(times[i] - t) > GT_TOL_S:
+        return None
+    norm = np.linalg.norm(v[3:])
+    if not np.isfinite(v).all() or norm == 0.0:
+        return np.inf, np.inf
+    trans = float(np.linalg.norm(v[:3] - (pos[i] + shift)))
+    dot = min(abs(float(np.dot(v[3:] / norm, quat[i] / np.linalg.norm(quat[i])))), 1.0)
+    return trans, float(np.degrees(2.0 * np.arccos(dot)))
+
+
+def classify(clouds, pose_rows, gt_a, settle_s, stamp_tol_ns, node_exited=False, shift=(0.0, 0.0, 0.0)):
+    """The outcome of one run and the tracked share (see the module docstring).
+
+    clouds: stamps [ns]. pose_rows: dicts of poses.csv. The window holds the clouds from settle_s after the
+    first one, and is the denominator of the tracked share. EVERY pose from the start of the window with a
+    ground truth is judged for diverged and pass (duplicates and poses that match no cloud too). A pose that
+    matches a cloud but has no ground truth is an error; one that matches none is counted in poses_without_gt. A pose
+    answers the cloud of the nearest stamp within stamp_tol_ns, the first pose received per cloud; only
+    those count for incomplete and the tracked share.
+    """
+    stamps = sorted(set(clouds))
+    if not stamps:
+        return {"outcome": "error", "error": "no clouds"}
+    start = stamps[0] + int(settle_s * 1e9) - 1000
+    window = [s for s in stamps if s >= start]
+    if not window:
+        return {"outcome": "error", "error": "no clouds in the window"}
+    try:
+        poses = parse_poses(pose_rows)
+    except (ValueError, TypeError) as error:
+        return {"outcome": "error", "error": f"poses.csv: {error}"}
+    shift = np.asarray(shift, dtype=float)
+    answer, judged, no_gt, ignored = {}, [], 0, 0
+    for stamp, v in poses:
+        if stamp < start:
+            continue
+        err = pose_errors(stamp, v, gt_a, shift)
+        i = bisect.bisect_left(stamps, stamp)
+        near = [stamps[j] for j in (i - 1, i) if 0 <= j < len(stamps)]
+        best = min(near, key=lambda c: abs(c - stamp))
+        matches = abs(best - stamp) <= stamp_tol_ns
+        if err is None:  # the ground truth must cover the clouds; a pose of the method elsewhere is not judged
+            no_gt += matches
+            ignored += not matches
+            continue
+        judged.append((stamp, err))
+        if matches and best not in answer:
+            answer[best] = err
+    if no_gt:
+        return {"outcome": "error", "error": f"{no_gt} poses of clouds without ground truth"}
+    n = len(window)
+    good = sum(1 for t, r in answer.values() if t <= PASS_M and r <= PASS_DEG)
+    result = {"window_clouds": n, "window_poses": len(answer), "window_pose_share": len(answer) / n,
+              "tracked_share": good / n, "time_to_failure_s": None, "poses_without_gt": ignored}
+    bad = sorted(s for s, (t, r) in judged if not (t <= DIVERGED_M and r <= DIVERGED_DEG))
+    last_pose = max(answer) if answer else None
+    if len(answer) < 2:
+        result["outcome"] = "no_pose"
+    elif bad:
+        result["outcome"] = "diverged"
+        result["time_to_failure_s"] = (bad[0] - stamps[0]) * 1e-9
+    elif node_exited or (stamps[-1] - last_pose) * 1e-9 > STOP_GAP_S:
+        result["outcome"] = "stopped"
+        result["time_to_failure_s"] = (last_pose - stamps[0]) * 1e-9
+    elif len(answer) / n < MIN_POSE_SHARE:
+        result["outcome"] = "incomplete"
+    else:
+        result["outcome"] = "pass" if all(t <= PASS_M and r <= PASS_DEG for _, (t, r) in judged) else "inaccurate"
+    return result
+
+
+def check_traj(run_dir, pose_rows):
+    """traj.txt must be the poses of poses.csv (the recorder writes both from one list): ATE comes from the
+    one and the outcome from the other. A missing, unparsable or different file is an error string."""
+    try:
+        with open(os.path.join(run_dir, "traj.txt")) as handle:
+            traj = np.array([[float(x) for x in line.split()] for line in handle if line.strip()], dtype=float).reshape(-1, 8)
+        poses = parse_poses(pose_rows)
+    except (OSError, ValueError, TypeError) as error:
+        return f"traj.txt: {error}"
+    if len(traj) != len(poses):
+        return f"traj.txt has {len(traj)} poses, poses.csv {len(poses)}"
+    if poses:
+        csv_rows = np.array([[s * 1e-9, *v] for s, v in poses])
+        if not np.allclose(traj, csv_rows, atol=1e-6, rtol=0, equal_nan=True):
+            return "traj.txt disagrees with poses.csv"
+    return None
+
+
 def run_metrics(run_dir, gt, settle_s, stamp_tol_ns):
     clouds = [(int(r["stamp_ns"]), int(r["recv_ns"])) for r in read_csv(os.path.join(run_dir, "clouds.csv"))]
     pose_rows = read_csv(os.path.join(run_dir, "poses.csv"))
     poses = [(int(r["stamp_ns"]), int(r["recv_ns"])) for r in pose_rows]
     with open(os.path.join(run_dir, "resources.json")) as handle:
         resources = json.load(handle)
+    problem = check_traj(run_dir, pose_rows)
+    if problem:
+        return {"outcome": "error", "error": problem}
     lat, missing, unmatched = latency(clouds, poses, stamp_tol_ns)
     num_clouds = len({s for s, _ in clouds})
     cpu_per_scan, cpu_percent = cpu_usage(resources, num_clouds)
     rss = [kb for _, kb in resources.get("rss_kb", []) if kb is not None]
     result = {
         "num_clouds": num_clouds,
+        "cloud_stamps_sha": hashlib.sha256(repr(sorted({c for c, _ in clouds})).encode()).hexdigest(),
         "num_poses": len(poses),
         "missing_poses": missing,
         "unmatched_poses": unmatched,
@@ -148,12 +300,16 @@ def run_metrics(run_dir, gt, settle_s, stamp_tol_ns):
     }
     for key in ("ate_trans_rmse_mm", "ate_trans_max_mm", "ate_rot_rmse_deg", "rpe_trans_rmse_mm", "rpe_rot_rmse_deg"):
         result[key] = None
+    result.update(classify([c for c, _ in clouds], pose_rows, gt_arrays(gt), settle_s, stamp_tol_ns,
+                           bool(resources.get("node_exited")) or ("vm_hwm_kb" in resources and resources["vm_hwm_kb"] is None)))
     if clouds and len(poses) >= 2:
         start_s = min(s for s, _ in clouds) * 1e-9 + settle_s
         try:
             result.update(accuracy(gt, os.path.join(run_dir, "traj.txt"), start_s))
         except Exception as error:  # InputError, or evo's own types on bad input
             result["accuracy_error"] = str(error)
+    if result["outcome"] in TRACKED and "accuracy_error" in result:
+        return {"outcome": "error", "error": "accuracy: " + result["accuracy_error"]}
     return result
 
 
@@ -169,16 +325,37 @@ def summarize(runs):
     A metric without a value in any run gets only the two counts; a key with a non-number (text) is skipped.
     """
     summary = {}
-    for key in runs[0]:
+    counts = outcome_counts(runs)
+    gate = bool(counts) and not all(o in TRACKED for o in counts)  # ATE and RPE only where every run tracked
+    for key in dict.fromkeys(k for r in runs for k in r):
         values = [r.get(key) for r in runs]
-        if any(v is not None and not is_number(v) for v in values):
+        if key == "outcomes" or any(v is not None and not is_number(v) for v in values):
+            continue
+        if gate and key in GATED:
+            summary[key] = {"valid": 0, "runs": len(values), "gated": True}
             continue
         valid = [float(v) for v in values if v is not None]
         entry = {"valid": len(valid), "runs": len(values)}
         if valid:
             entry.update(median=float(np.median(valid)), min=min(valid), max=max(valid))
         summary[key] = entry
+    summary["outcomes"] = counts
     return summary
+
+
+def outcome_counts(runs):
+    counts = {o: sum(1 for r in runs if r.get("outcome") == o) for o in OUTCOMES}
+    return {o: n for o, n in counts.items() if n}
+
+
+def counts_text(counts):
+    return ", ".join(f"{n} {o}" for o, n in counts.items()) or "n/a"
+
+
+def tracked_cell(summary):
+    """True when every run of the cell is pass or inaccurate, so that ATE and RPE mean something."""
+    counts = summary.get("outcomes", {})
+    return bool(counts) and all(o in TRACKED for o in counts)
 
 
 def cell(stat, fmt):
@@ -193,13 +370,20 @@ def cell(stat, fmt):
     return text
 
 
+def cell_for(summary, key, fmt):
+    """A table cell; ATE and RPE only when every run kept tracking, else the outcome counts."""
+    if key in GATED and summary.get("outcomes") and not tracked_cell(summary):
+        return counts_text(summary["outcomes"])
+    return cell(summary.get(key), fmt)
+
+
 def format_table(summaries, num_runs):
     """A Markdown table, one row per method: the median over the runs and the range in brackets."""
-    header = ["Method", "Runs"] + [title for _, title, _ in COLUMNS]
+    header = ["Method", "Runs", "Outcomes"] + [title for _, title, _ in COLUMNS]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for method, summary in summaries.items():
-        row = [LABELS.get(method, method), str(num_runs[method])]
-        row += [cell(summary.get(key), fmt) for key, _, fmt in COLUMNS]
+        row = [LABELS.get(method, method), str(num_runs[method]), counts_text(summary.get("outcomes", {}))]
+        row += [cell_for(summary, key, fmt) for key, _, fmt in COLUMNS]
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines) + "\n"
 
@@ -222,7 +406,7 @@ def plot_svg(summaries, path):
     for key, whisker_key, title in panels:
         values = [summaries[m].get(key, {}).get("median") for m in methods]
         whiskers = [summaries[m].get(whisker_key, {}).get("median") if whisker_key else None for m in methods]
-        top = max([v for v in values + whiskers if v is not None] or [1.0])
+        top = max([v for v in values + whiskers if v is not None] or [1.0]) or 1.0
         step = nice_step(top)
         span = step * np.ceil(top / step)
         scale = (right - left) / span
@@ -237,7 +421,8 @@ def plot_svg(summaries, path):
             label = LABELS.get(method, method)
             out.append(f'<text x="{left - 10}" y="{top_y + 11}" font-size="12" fill="#0b0b0b" text-anchor="end">{label}</text>')
             if value is None:
-                out.append(f'<text x="{left + 6}" y="{top_y + 11}" font-size="11" fill="#52514e">n/a</text>')
+                note = counts_text(summaries[method]["outcomes"]) if key in GATED and summaries[method].get("outcomes") else "n/a"
+                out.append(f'<text x="{left + 6}" y="{top_y + 11}" font-size="11" fill="#52514e">{note}</text>')
                 continue
             x_end = left + value * scale
             color = colors.get(method, "#8a8984")
@@ -268,6 +453,193 @@ def plot_svg(summaries, path):
         handle.write("\n".join(head + out + ["</svg>"]) + "\n")
 
 
+def read_json_dict(path):
+    with open(path) as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict):
+        raise ValueError(f"{os.path.basename(path)} is not a JSON object")
+    return data
+
+
+def safe_run(run_dir, gt, settle_s, stamp_tol_ns, expect=None):
+    """run_metrics, or a run with outcome "error" when the run is missing or incomplete, its files are
+    unreadable, or its map_ref.json does not agree with the map.json of the variant (expect)."""
+    if not os.path.isfile(os.path.join(run_dir, "resources.json")):
+        return {"outcome": "error", "error": "run missing or without resources.json"}
+    if expect is not None:
+        try:
+            ref = read_json_dict(os.path.join(run_dir, "map_ref.json"))
+            wrong = [k for k in MAP_KEYS if not ref.get(k) or ref.get(k) != expect.get(k)]
+        except (OSError, ValueError) as error:
+            return {"outcome": "error", "error": f"map_ref.json: {error}"}
+        if wrong:
+            return {"outcome": "error", "error": "map_ref.json disagrees with map.json: " + ", ".join(wrong)}
+    try:
+        return run_metrics(run_dir, gt, settle_s, stamp_tol_ns)
+    except Exception as error:  # a missing or malformed file of the run
+        return {"outcome": "error", "error": f"{type(error).__name__}: {error}"}
+
+
+def list_dirs(path, prefix=""):
+    return sorted(d for d in os.listdir(path) if d.startswith(prefix) and os.path.isdir(os.path.join(path, d)))
+
+
+def method_dirs(path):
+    """The method directories of a bench or of a map variant: a known method, or anything with run<k> in it
+    (so that the "map" directory of a variant and "bag" are not methods, an empty known method is an error)."""
+    return [d for d in list_dirs(path) if d in ORDER or list_dirs(os.path.join(path, d), "run")]
+
+
+def expected_from_host(bench):
+    """The runs, methods and variants that the benchmark was started with (bench/host.json, "runs", "methods",
+    "variants"); an empty dict for the keys that were not recorded."""
+    try:
+        host = read_json_dict(os.path.join(bench, "host.json"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    if isinstance(host.get("runs"), int) and not isinstance(host["runs"], bool) and host["runs"] > 0:
+        out["runs"] = [f"run{k}" for k in range(1, host["runs"] + 1)]
+    for key in ("methods", "variants"):
+        if isinstance(host.get(key), list) and all(isinstance(x, str) for x in host[key]):
+            out[key] = host[key]
+    return out
+
+
+def merged(*lists):
+    return list(dict.fromkeys(x for lst in lists for x in lst))
+
+
+def method_key(m):
+    return (ORDER.index(m) if m in ORDER else len(ORDER), m)
+
+
+def check_same_clouds(runs):
+    """All runs of a bench play one bag: their cloud stamps must be equal. The reference is the longest set
+    (a recorder that stopped early has fewer), the differing runs become errors."""
+    ok = [r for r in runs if "cloud_stamps_sha" in r]
+    if not ok:
+        return
+    ref = max(ok, key=lambda r: r["num_clouds"])
+    for r in ok:
+        if r["cloud_stamps_sha"] != ref["cloud_stamps_sha"]:
+            n = r["num_clouds"]
+            r.clear()
+            r.update(outcome="error", error=f"cloud stamps differ from the other runs ({n} clouds, longest {ref['num_clouds']})")
+
+
+def shifted_control(run_dir, gt, settle_s, stamp_tol_ns):
+    """glim's run on "same" against the ground truth shifted by 0.5 m and 2 m: must be inaccurate and diverged."""
+    try:
+        clouds = [int(r["stamp_ns"]) for r in read_csv(os.path.join(run_dir, "clouds.csv"))]
+        rows = read_csv(os.path.join(run_dir, "poses.csv"))
+        got = {d: classify(clouds, rows, gt_arrays(gt), settle_s, stamp_tol_ns, shift=(d, 0.0, 0.0))["outcome"]
+               for d in (0.5, 2.0)}
+    except Exception as error:
+        return {"ok": False, "error": str(error)}
+    return {"ok": got == {0.5: "inaccurate", 2.0: "diverged"}, "outcome_shift_0.5m": got[0.5], "outcome_shift_2m": got[2.0]}
+
+
+def session_check(cells):
+    """Reasons why the session is invalid: on "same", every method must pass in every run with at least
+    SESSION_POSE_SHARE of the clouds answered. cells: {(variant, method): {run: metrics}}."""
+    same = {m: runs for (v, m), runs in cells.items() if v == "same"}
+    if not same:
+        return ['no "same" runs']
+    reasons = []
+    for method, runs in sorted(same.items()):
+        for name, r in sorted(runs.items()):
+            if r.get("outcome") != "pass" or r.get("window_pose_share", 0.0) < SESSION_POSE_SHARE:
+                reasons.append(f"same/{method}/{name}: {r.get('outcome')}, pose share {r.get('window_pose_share')}")
+    return reasons
+
+
+def maps_table(cells, variants, methods):
+    """One row per map and method: outcome counts, tracked share (min), time to failure (min), ATE max (max);
+    ATE RMSE and RPE only for a cell where every run kept tracking."""
+    header = ["Map", "Method", "Runs", "Outcomes", "Tracked share (min)", "Time to failure [s]", "ATE max [mm]",
+              "ATE trans RMSE [mm]", "ATE rot RMSE [deg]", "RPE trans RMSE [mm/m]", "RPE rot RMSE [deg/m]"]
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    for v in variants:
+        for m in methods:
+            runs = cells[(v, m)]
+            summary = summarize(list(runs.values()))
+            share, ttf, ate_max = summary.get("tracked_share", {}), summary.get("time_to_failure_s", {}), summary.get("ate_trans_max_mm", {})
+            row = [v, LABELS.get(m, m), str(len(runs)), counts_text(summary["outcomes"]),
+                   f"{share['min']:.3f}" if "min" in share and share["valid"] == share["runs"] else "n/a",
+                   f"{ttf['min']:.1f}" if "min" in ttf else "-",
+                   f"{ate_max['max']:.1f}" if "max" in ate_max and tracked_cell(summary) else "n/a"]
+            row += [cell_for(summary, key, fmt) for key, fmt in (("ate_trans_rmse_mm", "{:.1f}"), ("ate_rot_rmse_deg", "{:.3f}"),
+                                     ("rpe_trans_rmse_mm", "{:.1f}"), ("rpe_rot_rmse_deg", "{:.3f}"))]
+            lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def main_maps(args, gt):
+    root = os.path.join(args.bench, "maps")
+    if not os.path.isdir(root):
+        print(f"compare_methods: no {root}", file=sys.stderr)
+        return 2
+    tol = int(args.stamp_tol * 1e9)
+    host = expected_from_host(args.bench)
+    variants = sorted(merged(list_dirs(root), host.get("variants", [])), key=lambda v: (v != "same", v))
+    methods = sorted(merged(host.get("methods", []), *(method_dirs(os.path.join(root, v)) for v in variants if os.path.isdir(os.path.join(root, v)))), key=method_key)
+    run_names = sorted(merged(host.get("runs", []), *(list_dirs(os.path.join(root, v, m), "run") for v in variants for m in methods
+                                                      if os.path.isdir(os.path.join(root, v, m)))), key=lambda r: (len(r), r))
+    if not methods or not run_names:
+        print(f"compare_methods: no runs in {root}", file=sys.stderr)
+        return 2
+    cells, map_json = {}, {}
+    for v in variants:
+        try:
+            map_json[v] = read_json_dict(os.path.join(root, v, "map.json"))
+            if map_json[v].get("variant") != v or not map_json[v].get("export_sha256") or not map_json[v].get("map_tree_sha256"):
+                raise ValueError("keys variant, export_sha256, map_tree_sha256 missing or wrong")
+        except (OSError, ValueError) as error:
+            map_json[v] = {"error": f"map.json: {error}"}
+        for m in methods:
+            cells[(v, m)] = {}
+            for r in run_names:
+                if "error" in map_json[v]:
+                    cells[(v, m)][r] = {"outcome": "error", "error": map_json[v]["error"]}
+                else:
+                    cells[(v, m)][r] = safe_run(os.path.join(root, v, m, r), gt, args.settle, tol, map_json[v])
+    check_same_clouds([x for runs in cells.values() for x in runs.values()])
+    reasons = session_check(cells)
+    glim_same = sorted(cells.get(("same", "glim"), {}))
+    if glim_same and cells[("same", "glim")][glim_same[0]].get("outcome") == "pass":
+        control = shifted_control(os.path.join(root, "same", "glim", glim_same[0]), gt, args.settle, tol)
+    else:  # an error shows as an error; a run that is not a pass says the session is invalid, not the control
+        control = {"ok": None, "error": 'no passing glim run on "same": control not evaluated'}
+        if not any(x["outcome"] == "error" for x in cells.get(("same", "glim"), {}).values()):
+            reasons.append(control["error"])
+    errors = [f"{v}/{m}/{r}: {x['error']}" for (v, m), runs in cells.items() for r, x in runs.items() if x["outcome"] == "error"]
+    report = {"settle_s": args.settle, "variants": variants, "methods": methods, "runs": run_names,
+              "expected_recorded": sorted(host), "session_valid": not reasons, "session_invalid_reasons": reasons,
+              "shifted_control": control, "errors": errors,
+              "cells": {f"{v}/{m}": {"runs": runs, "summary": summarize(list(runs.values()))} for (v, m), runs in cells.items()}}
+    with open(os.path.join(args.bench, "benchmark_maps.json"), "w") as handle:
+        json.dump(report, handle, indent=2)
+        handle.write("\n")
+    text = maps_table(cells, variants, methods)
+    text += ("\nSession: valid\n" if not reasons else "\nSession: INVALID (load or harness), nothing is concluded:\n"
+             + "".join(f"- {x}\n" for x in reasons))
+    text += f"Shifted control (glim, same): {'ok' if control['ok'] else 'FAILED' if control['ok'] is False else 'not evaluated'} {json.dumps({k: x for k, x in control.items() if k != 'ok'})}\n"
+    text += expected_note(host, ("runs", "methods", "variants"))
+    text += "".join(f"ERROR {x}\n" for x in errors)
+    with open(os.path.join(args.bench, "benchmark_maps.md"), "w") as handle:
+        handle.write(text)
+    sys.stdout.write(text)
+    if errors or control["ok"] is False:
+        return 1
+    return 3 if reasons else 0
+
+
+def expected_note(host, keys):
+    missing = [k for k in keys if k not in host]
+    return f"\nExpected {', '.join(missing)} not recorded in host.json: the ones found were used.\n" if missing else ""
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bench", required=True)
@@ -275,35 +647,46 @@ def main(argv=None):
     parser.add_argument("--settle", type=float, default=2.0, help="seconds after the first cloud excluded (default 2)")
     parser.add_argument("--stamp-tol", type=float, default=1e-3, help="pose to cloud stamp tolerance [s] (default 0.001)")
     parser.add_argument("--svg", help="also write a bar chart of latency and ATE")
+    parser.add_argument("--maps", action="store_true", help="read <bench>/maps/<variant>/<method>/run<k> and write one table")
     args = parser.parse_args(argv)
 
+    stale = [os.path.join(args.bench, n) for n in ("benchmark.json", "benchmark.md", "benchmark_maps.json", "benchmark_maps.md")]
+    for path in stale + ([args.svg] if args.svg else []):  # a failed compare must not leave an old result
+        if os.path.isfile(path):
+            os.remove(path)
     gt = evaluate.read_tum(args.gt, "ground truth")
-    methods = sorted((m for m in os.listdir(args.bench) if os.path.isdir(os.path.join(args.bench, m)) and m != "bag"),
-                     key=lambda m: (ORDER.index(m) if m in ORDER else len(ORDER), m))
-    report = {"settle_s": args.settle, "stamp_tol_s": args.stamp_tol, "alignment": "none", "methods": {}}
+    if args.maps:
+        return main_maps(args, gt)
+    tol = int(args.stamp_tol * 1e9)
+    host = expected_from_host(args.bench)
+    found = [m for m in method_dirs(args.bench) if m not in ("bag", "maps")]
+    methods = sorted(merged(host.get("methods", []), found), key=method_key)
+    run_names = sorted(merged(host.get("runs", []), *(list_dirs(os.path.join(args.bench, m), "run") for m in found)), key=lambda r: (len(r), r))
+    if not methods or not run_names:
+        print(f"compare_methods: no runs in {args.bench}", file=sys.stderr)
+        return 2
+    report = {"settle_s": args.settle, "stamp_tol_s": args.stamp_tol, "alignment": "none", "methods": {},
+              "expected_recorded": sorted(host)}
+    runs_of = {m: {r: safe_run(os.path.join(args.bench, m, r), gt, args.settle, tol) for r in run_names} for m in methods}
+    check_same_clouds([x for runs in runs_of.values() for x in runs.values()])
     summaries, num_runs = {}, {}
-    for method in methods:
-        mdir = os.path.join(args.bench, method)
-        run_dirs = sorted(d for d in os.listdir(mdir) if d.startswith("run") and os.path.isfile(os.path.join(mdir, d, "resources.json")))
-        if not run_dirs:
-            continue
-        runs = {d: run_metrics(os.path.join(mdir, d), gt, args.settle, int(args.stamp_tol * 1e9)) for d in run_dirs}
+    for method, runs in runs_of.items():
         summaries[method] = summarize(list(runs.values()))
         num_runs[method] = len(runs)
         report["methods"][method] = {"label": LABELS.get(method, method), "runs": runs, "summary": summaries[method]}
-    if not summaries:
-        print(f"compare_methods: no runs in {args.bench}", file=sys.stderr)
-        return 2
     with open(os.path.join(args.bench, "benchmark.json"), "w") as handle:
         json.dump(report, handle, indent=2)
         handle.write("\n")
-    table = format_table(summaries, num_runs)
+    table = format_table(summaries, num_runs) + expected_note(host, ("runs", "methods"))
     with open(os.path.join(args.bench, "benchmark.md"), "w") as handle:
         handle.write(table)
     if args.svg:
         plot_svg(summaries, args.svg)
     sys.stdout.write(table)
-    return 0
+    errors = [f"{m}/{r}: {x['error']}" for m, runs in runs_of.items() for r, x in runs.items() if x["outcome"] == "error"]
+    for line in errors:
+        print(f"ERROR {line}")
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
