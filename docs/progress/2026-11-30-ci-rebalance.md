@@ -36,7 +36,7 @@
     | (m) the `SKIPPED` message of `rest` and `tools` changed | `test_rest_skips_the_core_tests_and_runs_the_colcon_checks`, `test_tools_runs_the_python_and_replay_checks` |
 
   - Timing on GitHub Actions, seconds. Job time is start to end, without the queue. Wall time is the first start to the last end of the check jobs (562 s in "before 2" is much longer than its longest job because the jobs did not start together). All runs succeeded. The two branches of a pair were dispatched together.
-    - C++ change: a probe commit (a constant in `odometry_estimation_localization.hpp` and in `localization_node.cpp`) on both sides. Before = `main` at that time, after = the first version of this branch. The checked jobs show 13 misses of 57 in `core`, so the probe counts. Before the pull request the branch was rebased (new core test from `main`) and got review fixes in the tests, `scripts/test_python.sh` and this entry; the Python tests of the after runs were 449, before 442.
+    - C++ change: a probe commit (a constant in `odometry_estimation_localization.hpp` and in `localization_node.cpp`) on both sides. Before = fa0106e, after = 645f34f, both on `main` 673f1d9 (the temporary branches are deleted); after is the first version of this branch. No pair was void: all runs succeeded and the `core-1/2` misses were 13 of 57 in each. So the probe counts. Before the pull request the branch was rebased (new core test and the #101 scripts from `main`) and got review fixes in the tests, `scripts/test_python.sh`, a comment in `scripts/build_core.sh` and this entry (`ci.sh` and `ci.yml` are unchanged); the Python tests of the after runs were 449, before 442.
 
     | Run | Actions run | amd64 `core-1/2` / `core-2/2` / `rest` / `tools` | arm64, same order | Longest job | Wall time |
     |---|---|---|---|---|---|
@@ -47,7 +47,7 @@
     | after 2 | [46416341038](https://github.com/atinfinity/glim_localization/actions/runs/46416341038) | 358 / 242 / 281 / 230 | 227 / 195 / 293 / 234 | 358 | 359 |
     | after 3 | [46418381049](https://github.com/atinfinity/glim_localization/actions/runs/46418381049) | 274 / 258 / 311 / 214 | 241 / 192 / 313 / 230 | 313 | 316 |
 
-    - No C++ change: before = `main` (3960c65), after = this branch at 5180248, which differs from the final branch in docs, a test file and two lines of `scripts/test_python.sh`.
+    - No C++ change: before = `main` (3960c65), after = this branch at 5180248, which differs from the final branch in docs, a test file, two lines of `scripts/test_python.sh` and the two host-side scripts of [#101](https://github.com/atinfinity/glim_localization/pull/101) that came with the rebase. The design planned the pull request run and a rerun for "after" and `main` for "before"; instead both were `workflow_dispatch` runs on temporary branches.
 
     | Run | Actions run | amd64 `core-1/2` / `core-2/2` / `rest` / `tools` | arm64, same order | Longest job | Wall time |
     |---|---|---|---|---|---|
@@ -56,7 +56,7 @@
     | after 1 | [46419517157](https://github.com/atinfinity/glim_localization/actions/runs/46419517157) | 226 / 227 / 130 / 161 | 148 / 129 / 123 / 155 | 227 | 227 |
     | after 2 | [46420179897](https://github.com/atinfinity/glim_localization/actions/runs/46420179897) | 204 / 199 / 123 / 122 | 154 / 135 / 114 / 151 | 204 | 204 |
 
-    - The C++ phase times below are from the timestamps of the `PASS` lines in the arm64 job logs of run 3 (after: 141846984218 and 141846984065; before: 141846917845, one job).
+    - The C++ phase times below are from the timestamps in the arm64 job logs of run 3 (the `PASS` lines; the core build starts at the `SKIPPED: dependency check` line; after: 141846984218 and 141846984065; before: 141846917845, one job).
 
     | arm64 phase (s), C++ change | before `rest` | after `rest` | after `tools` |
     |---|---|---|---|
@@ -72,9 +72,16 @@
     - If the ranges are closer than that but the means differ by 60 s, a third pair is run before deciding. The means did differ, so a third pair was run. **The rule for the third pair was set after two pairs were seen, before the third was dispatched**: (A) sum of the three "before" longest jobs minus sum of the three "after" ones at least 180 s; (B) the smallest "before" longest job is longer than the largest "after" longest job.
     - (A) 398 + 440 + 398 = 1236, 325 + 358 + 313 = 996, 1236 - 996 = 240 >= 180, met (mean gain 80 s). (B) 398 > 358, met.
     - So the split is **met by the third-pair rule, original two-run criterion not met (40 s)**, and is kept.
-    - Per architecture (longest job; recorded, not a gate): amd64 before 325, 411, 315 and after 324, 358, 311; arm64 before 398, 440, 398 and after 325, 293, 313. The amd64 after value in runs 1 and 2 is the unchanged `core-1/2`.
+    - Per architecture, longest job in s (recorded, not a gate):
+
+    | | before 1 | before 2 | before 3 | after 1 | after 2 | after 3 |
+    |---|---|---|---|---|---|---|
+    | amd64 | 325 | 411 | 315 | 324 | 358 | 311 |
+    | arm64 | 398 | 440 | 398 | 325 | 293 | 313 |
+
+    - The amd64 limit is the unchanged `core-1/2` in after runs 1 and 2 and `rest` in after run 3, the arm64 limit is still `rest` in all three after runs. So the measured gain is capped by a job this branch does not change. No conclusion is drawn from this.
     - No C++ change (no gate): longest 223, 233 before and 227, 204 after.
     - ccache counts: confirmed. The `tools` log of the after runs (arm64 run 3, job 141846984065) ends with 44 hits and 13 misses of 57, after its Python tests.
 - **Open**:
-  - The third core shard is not opened. The condition, fixed before measuring, was that amd64 `core-1/2` is the longest job in the runs without a C++ change. It is in run 2 (204 s) and not in run 1 (226 s; `core-2/2` 227 s), so the condition is not met in every run. The amd64 core jobs are the longest in both, so it can be revisited with its own criterion.
+  - The third core shard is not opened. The condition, fixed before measuring, was that amd64 `core-1/2` is the longest job in the runs without a C++ change. It is in after run 2 (204 s) and not in after run 1 (226 s; `core-2/2` 227 s), so the condition is not met in every run. The amd64 core jobs are the longest in both after runs, so it can be revisited with its own criterion.
   - Options 3 and 4 of [#98](https://github.com/atinfinity/glim_localization/issues/98) (the ccache between pushes to one pull request, parallel colcon tests) are not part of this change.
