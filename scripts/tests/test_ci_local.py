@@ -142,6 +142,12 @@ def template(tmp_path_factory):
     return repo
 
 
+def env_without_ccache():
+    """The caller's environment without CCACHE_*: CI sets CCACHE_DIR, and ci.sh then resets the statistics of
+    that real cache, which are printed at the end of the part that runs these tests."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("CCACHE_")}
+
+
 class Env:
     def __init__(self, tmp_path, template):
         self.root = tmp_path
@@ -161,7 +167,7 @@ class Env:
         (tmp_path / "docker").write_text(STUB_DOCKER)
         (tmp_path / "docker").chmod(0o755)
         self.env = {
-            **os.environ,
+            **env_without_ccache(),
             "STUB_CALLS": str(self.calls),
             "STUB_DOCKER_LOG": str(self.docker_log),
             "STUB_VOLUMES": str(self.volumes),
@@ -851,7 +857,7 @@ def ci_dir(tmp_path):
 def run_ci(ci_dir, *args, cuda="OFF"):
     # The mode is set explicitly: these tests also run in the CUDA image, which sets it to ON.
     directory, _ = ci_dir
-    env = {**os.environ, "GLIM_LOC_BUILD_WITH_CUDA": cuda}
+    env = {**env_without_ccache(), "GLIM_LOC_BUILD_WITH_CUDA": cuda}
     return subprocess.run(["bash", str(directory / "ci.sh"), *args], capture_output=True, text=True, check=False, env=env)
 
 
@@ -891,3 +897,17 @@ def test_ci_skips_the_dependency_check_only_on_request(ci_dir):
 
 def test_ci_rejects_unknown_arguments(ci_dir):
     assert run_ci(ci_dir, "--skip").returncode == 2
+
+
+def test_run_ci_never_touches_the_callers_ccache(ci_dir, tmp_path, monkeypatch):
+    log = tmp_path / "ccache.log"
+    bin_dir = tmp_path / "ccache_bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "ccache"
+    stub.write_text(f'#!/bin/bash\necho "$@" >> "{log}"\n')
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("CCACHE_DIR", str(tmp_path / "ccache"))
+    assert run_ci(ci_dir).returncode == 0
+    calls = log.read_text() if log.exists() else ""
+    assert calls == "", f"ci.sh called ccache on the caller's cache: {calls}"
