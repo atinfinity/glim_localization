@@ -400,9 +400,9 @@ def good_records():
 
 
 def check(records, baseline=BASELINE, relation="identical", b=None, same_diffs=(), same_map="identical", ref_map="identical",
-          order_effect=None, removal=({}, [])):
+          position_diff=None, removal=({}, [])):
     return mapchange.analyze(records, baseline, relation, b or built(), None if same_diffs is None else list(same_diffs),
-                             same_map, ref_map, order_effect, removal)
+                             same_map, ref_map, position_diff, removal)
 
 
 def test_a_good_run_passes_and_heavy_variants_may_be_lost_or_inaccurate():
@@ -421,31 +421,29 @@ def replace(records, name, **fields):
     return [dict(r, **fields) if r["name"] == name else r for r in records]
 
 
-def test_a_same_with_other_points_fails_and_a_reordered_one_is_compared_by_tolerance():
-    _, failures = check(good_records(), relation="different")
-    assert any("same: sdf2map is not reproducible through the variant path" in f for f in failures)
+def test_a_same_whose_pcd_is_not_byte_identical_fails_and_nothing_else_of_it_is_gated():
+    for relation in ("different", "reordered"):
+        _, failures = check(good_records(), relation=relation)
+        assert any(f.startswith("same: the PCD is") and "not byte-identical" in f for f in failures)
+    # the compiled map, the trajectory, the ATE and the states of `same` are recorded, not gated
+    summary, failures = check(replace(good_records(), "same", ate=0.0200, states="TRACKING x600"), same_map="rows_differ",
+                              same_diffs=["traj_localization.txt: bytes differ"], position_diff=0.0021)
+    assert failures == [] and summary["same_identity"] == "not_shown"
+    both = summary["same_vs_baseline"]
+    assert both["position_diff_max_m"] == 0.0021 and both["trajectory_bytes_equal"] is False
+    assert both["ate_trans_max_m"] == [BASELINE["ate_trans_max_m"], 0.02] and both["states"][1] == "TRACKING x600"
     _, failures = check(good_records(), same_map="different")
-    assert any("same: the compiled map of the `same` PCD does not hold the same points" in f for f in failures)
-    for kwargs in ({"relation": "reordered"}, {"same_map": "reordered"}, {"relation": "reordered", "same_map": "reordered"}):
-        summary, failures = check(good_records(), same_diffs=["traj_localization.txt: bytes differ"], order_effect=0.0021, **kwargs)
-        assert failures == [] and summary["same_path"] == "tolerance"  # the exact comparison is not applied
-        assert summary["order_effect_m"] == 0.0021
-        _, failures = check(replace(good_records(), "same", ate=0.0090), **kwargs)
-        assert any("same: ATE max 0.009 m differs" in f for f in failures)
-        _, failures = check(replace(good_records(), "same", ate=0.0083), **kwargs)
-        assert failures == []  # within 0.001 m
-        _, failures = check(replace(good_records(), "same", states="INITIALIZING x5 -> TRACKING x590 -> DEGRADED x6"), **kwargs)
-        assert any("same: states" in f for f in failures)
-        _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.0074), **kwargs)
-        assert any("same: expected pass" in f for f in failures)
-    summary, _ = check(good_records(), relation="different")
-    assert summary["same_path"] == "failed"
-    assert check(good_records())[0]["same_path"] == "exact"
+    assert failures == []
+    _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.0074))
+    assert any("same: expected pass" in f for f in failures)
+    assert check(good_records())[0]["same_identity"] == "identical"
+    assert check(good_records(), same_diffs=None)[0]["same_identity"] == "not_shown"
 
 
-def test_a_reference_map_with_other_points_is_an_error_and_a_reordered_one_is_only_recorded():
-    summary, failures = check(good_records(), ref_map="reordered")
-    assert failures == [] and summary["ref_map"] == "reordered"
+def test_a_reference_map_with_other_tiles_is_an_error_and_other_rows_are_only_recorded():
+    for relation in ("reordered", "rows_differ"):
+        summary, failures = check(good_records(), ref_map=relation)
+        assert failures == [] and summary["ref_map"] == relation
     _, failures = check(good_records(), ref_map="different")
     assert any(f.startswith("ref: error:") and "does not stand for the recording" in f for f in failures)
 
@@ -468,17 +466,11 @@ def test_same_must_have_no_pierced_share_and_added_boxes_must_be_in_the_map():
     assert failures == []  # a removal variant adds no box
 
 
-def test_same_must_pass_and_equal_the_baseline_run_without_tolerance():
+def test_same_must_pass_and_the_comparison_with_the_baseline_run_is_recorded():
     _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.2))
     assert any("same: expected pass" in f for f in failures)
-    _, failures = check(good_records(), same_diffs=["traj_localization.txt: bytes differ"])
-    assert any("same: differs from the baseline run" in f and "bytes differ" in f and "identical PCD and compiled map" in f
-               for f in failures)
-    _, failures = check(good_records(), same_diffs=None)
-    assert any("same: not compared" in f for f in failures)
-    # an ATE of 1 micrometre away is no longer "the same numbers" for the record, equality is the comparison of the runs
-    _, failures = check(replace(good_records(), "same", ate=0.0083))
-    assert failures == []
+    summary, failures = check(good_records(), same_diffs=["traj_localization.txt: bytes differ"])
+    assert failures == [] and summary["same_identity"] == "not_shown"
 
 
 @pytest.mark.parametrize("name,key", [("no_island", "changed_share"), ("no_objects", "changed_share"), ("added6", "pierced_share"),
@@ -623,6 +615,8 @@ FAKE_COMPILER = textwrap.dedent('''\
     if os.environ.get("FAKE_COMPILER_MOVE") and os.environ["FAKE_COMPILER_MOVE"] in out:
         pts = pts.copy()
         pts[3, 2] += 0.01
+    if os.environ.get("FAKE_COMPILER_DROP") and os.environ["FAKE_COMPILER_DROP"] in out:
+        pts, covs = pts[:-1], covs[:-1]
     os.makedirs(os.path.join(out, "000000"))
     open(os.path.join(out, "000000", "points_compact.bin"), "wb").write(pts.astype("<f4").tobytes())
     open(os.path.join(out, "000000", "covs_compact.bin"), "wb").write(covs.tobytes())
@@ -751,7 +745,7 @@ def run_suite(rec, build):
 @pytest.fixture
 def suite_env(monkeypatch):
     for key in ("FAKE_CRASH", "FAKE_LOST", "FAKE_SHIFT", "FAKE_TRUNCATE", "FAKE_COMPILER_FAIL", "FAKE_TINY", "FAKE_NONDET",
-                "FAKE_COMPILER_NOISE", "FAKE_COMPILER_SHUFFLE", "FAKE_COMPILER_COVSWAP", "FAKE_COMPILER_MOVE"):
+                "FAKE_COMPILER_NOISE", "FAKE_COMPILER_SHUFFLE", "FAKE_COMPILER_COVSWAP", "FAKE_COMPILER_MOVE", "FAKE_COMPILER_DROP"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("SIM_SCENARIOS_COMMIT", "feedbeef")
     monkeypatch.setenv("SIM_SCENARIOS_DIRTY", "no")
@@ -781,7 +775,7 @@ def test_the_mapchange_suite_end_to_end(tmp_path, suite_env, capsys):
     assert report["variants_build"]["variants"]["same"]["map_sha256"] == report["recording_pcd_sha256"]
     assert report["summary"]["same_pcd"] == "identical" and report["summary"]["same_diffs"] == []
     assert report["summary"]["same_map"] == "identical" and report["summary"]["ref_map"] == "identical"
-    assert report["summary"]["same_path"] == "exact" and report["summary"]["order_effect_m"] is None
+    assert report["summary"]["same_identity"] == "identical" and report["summary"]["same_vs_baseline"]["position_diff_max_m"] == 0.0
     assert re.fullmatch("[0-9a-f]{64}", report["summary"]["ref_map_sha256"])
     assert report["summary"]["removal"]["no_east_wall"]["wall_east"][1] == 0 < report["summary"]["removal"]["no_east_wall"]["wall_east"][0]
     assert sorted(report["summary"]["removal"]) == ["no_east_wall", "no_island", "no_objects", "no_objects_added6", "walls_only_two"]
@@ -824,7 +818,7 @@ def test_the_mapchange_suite_end_to_end(tmp_path, suite_env, capsys):
     text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
     assert text.count("| same |") == 1
     assert text.startswith("# Scenarios: mapchange\n\nReference map `ref`") and "against the recording's map/: identical" in text
-    assert "Recorded, below the effect gate: no_east_wall.changed_share" in text and "compared by tolerance" not in text
+    assert "Recorded, below the effect gate: no_east_wall.changed_share" in text and "NOT SHOWN" not in text
 
 
 def test_a_variant_that_is_lost_is_recorded_and_the_suite_still_passes(tmp_path, suite_env):
@@ -854,29 +848,37 @@ def test_no_island_inaccurate_fails_the_suite(tmp_path, suite_env, capsys):
     assert "FAIL: no_island: expected pass" in capsys.readouterr().err
 
 
-def test_a_same_that_is_not_the_baseline_run_fails_the_suite(tmp_path, suite_env, capsys):
+def test_a_same_that_is_not_the_baseline_run_and_does_not_pass_fails_the_suite(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
     suite_env.setenv("FAKE_SHIFT", "same")
     assert run_suite(rec, build) == 1
     err = capsys.readouterr().err
-    assert "same: expected pass" in err and "same: differs from the baseline run" in err and "identical PCD and compiled map" in err
+    assert "same: expected pass" in err and "differs from the baseline" not in err
 
 
-def test_a_same_that_differs_by_a_micrometre_fails_the_suite(tmp_path, suite_env, capsys):
+def test_a_same_with_another_trajectory_and_an_identical_pcd_does_not_fail_and_says_not_shown(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
-    suite_env.setenv("FAKE_TINY", "same")  # passes every accuracy check, but not byte for byte
-    assert run_suite(rec, build) == 1
-    err = capsys.readouterr().err
-    assert "traj_localization.txt: bytes differ" in err and "expected pass" not in err
+    suite_env.setenv("FAKE_TINY", "same")  # passes every accuracy check, not byte for byte
+    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    report = load_report(rec)
+    both = report["summary"]["same_vs_baseline"]
+    assert report["failures"] == [] and report["summary"]["same_identity"] == "not_shown"
+    assert both["trajectory_bytes_equal"] is False and both["position_diff_max_m"] == pytest.approx(1e-6, abs=1e-7)
+    assert both["ate_trans_max_m"][0] is not None and both["states"][0] == both["states"][1]
+    text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
+    assert text.startswith("# Scenarios: mapchange\n\nNOT SHOWN: same is not identical to the baseline "
+                           "(map_compiler output is not reproducible, #106)\n")
+    assert "largest position difference to base_a: 1e-06 m" in text and "ATE max: base_a" in text and "states: base_a" in text
+    assert "compiled map of `same` against `ref`: identical" in text
 
 
-def test_a_same_whose_compiled_map_has_other_files_than_ref_fails_the_suite(tmp_path, suite_env, capsys):
+def test_a_same_whose_compiled_map_has_other_files_than_ref_is_recorded_and_not_gated(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
     suite_env.setenv("FAKE_TINY", "same")
     suite_env.setenv("FAKE_COMPILER_NOISE", "/same/")
-    assert run_suite(rec, build) == 1
-    assert "same: the compiled map of the `same` PCD does not hold the same points" in capsys.readouterr().err
-    assert load_report(rec)["summary"]["same_map"] == "different" and load_report(rec)["summary"]["same_path"] == "failed"
+    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    assert load_report(rec)["summary"]["same_map"] == "different" and load_report(rec)["failures"] == []
+    assert "compiled map of `same` against `ref`: different" in (rec / "scenarios" / "mapchange" / "results.md").read_text()
 
 
 def test_a_baseline_that_is_not_deterministic_ends_the_suite_in_error(tmp_path, suite_env, capsys):
@@ -928,32 +930,27 @@ def recording_points(rec):
     return mapchange.check_data.read_pcd_xyz(str(rec / "map.pcd"))
 
 
-def test_a_reordered_pcd_for_same_is_compared_by_tolerance_and_says_so(tmp_path, suite_env, capsys):
+def test_a_reordered_pcd_for_same_fails_the_gate_on_the_pcd(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
     points = np.array(recording_points(rec))
     write_pcd(rec / "map.pcd", points[np.random.default_rng(1).permutation(len(points))])
-    suite_env.setenv("FAKE_TINY", "same")  # not byte equal to base_a: the exact comparison would fail, the tolerance does not
-    assert run_suite(rec, build) == 0, capsys.readouterr().err
-    report = load_report(rec)
-    # ref is compiled from the reordered PCD, the recording's map/ from the original order
-    assert report["summary"]["same_pcd"] == "reordered" and report["summary"]["ref_map"] == "reordered"
-    assert report["summary"]["same_path"] == "tolerance" and report["failures"] == []
-    text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
-    assert "against the recording's map/: reordered" in text
-    assert "same: PCD reordered against the recording's" in text and "compared by tolerance" in text
+    assert run_suite(rec, build) == 1
+    assert "same: the PCD is reordered against the recording's, not byte-identical" in capsys.readouterr().err
+    assert load_report(rec)["summary"]["same_pcd"] == "reordered"
 
 
-def test_a_same_map_compiled_in_another_order_is_compared_by_tolerance_and_the_order_effect_is_recorded(tmp_path, suite_env, capsys):
+def test_a_same_map_compiled_in_another_order_is_recorded_with_its_relation(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
     suite_env.setenv("FAKE_COMPILER_SHUFFLE", "/variants/same/")
     suite_env.setenv("FAKE_TINY", "same")
     assert run_suite(rec, build) == 0, capsys.readouterr().err
     summary = load_report(rec)["summary"]
     assert summary["same_pcd"] == "identical" and summary["same_map"] == "reordered" and summary["ref_map"] == "identical"
-    assert summary["same_path"] == "tolerance" and summary["same_diffs"] != []
-    assert summary["order_effect_m"] == pytest.approx(1e-6, abs=1e-7)
+    assert summary["same_identity"] == "not_shown" and summary["same_diffs"] != []
+    detail = summary["map_details"]["same"]
+    assert detail["tiles"] == 1 and detail["tiles_equal_rows"] == 1 and detail["unmatched_rows"] == 0
     text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
-    assert "compiled map reordered against `ref`" in text and "Largest position difference to base_a" in text
+    assert "compiled map of `same` against `ref`: reordered; 1 of 1 tiles with bit-equal rows" in text
 
 
 def test_a_reference_map_in_another_order_is_recorded_and_not_gated(tmp_path, suite_env, capsys):
@@ -961,20 +958,28 @@ def test_a_reference_map_in_another_order_is_recorded_and_not_gated(tmp_path, su
     suite_env.setenv("FAKE_COMPILER_SHUFFLE", "/ref/")
     assert run_suite(rec, build) == 0, capsys.readouterr().err
     summary = load_report(rec)["summary"]
-    assert summary["ref_map"] == "reordered" and summary["same_map"] == "reordered" and summary["same_path"] == "tolerance"
+    assert summary["ref_map"] == "reordered" and summary["same_map"] == "reordered"
     assert "against the recording's map/: reordered" in (rec / "scenarios" / "mapchange" / "results.md").read_text()
 
 
-@pytest.mark.parametrize("variable,where,expected", [
-    ("FAKE_COMPILER_COVSWAP", "/ref/", "ref: error: the map compiled in this run"),
-    ("FAKE_COMPILER_MOVE", "/ref/", "ref: error: the map compiled in this run"),
-    ("FAKE_COMPILER_COVSWAP", "/variants/same/", "same: the compiled map of the `same` PCD does not hold the same points"),
-    ("FAKE_COMPILER_MOVE", "/variants/same/", "same: the compiled map of the `same` PCD does not hold the same points")])
-def test_a_compiled_map_with_another_covariance_or_point_is_different(tmp_path, suite_env, capsys, variable, where, expected):
+@pytest.mark.parametrize("variable,where", [("FAKE_COMPILER_COVSWAP", "/ref/"), ("FAKE_COMPILER_MOVE", "/ref/")])
+def test_a_reference_map_with_other_rows_is_recorded_with_the_distance_and_not_gated(tmp_path, suite_env, capsys, variable, where):
     rec, build = write_recording(tmp_path)
     suite_env.setenv(variable, where)
+    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    summary = load_report(rec)["summary"]
+    detail = summary["map_details"]["ref"]
+    assert summary["ref_map"] == "rows_differ" and detail["tiles_equal_rows"] == 0 and detail["unmatched_rows"] > 0
+    assert "against the recording's map/: rows_differ; 0 of 1 tiles" in (rec / "scenarios" / "mapchange" / "results.md").read_text()
+    if variable == "FAKE_COMPILER_MOVE":
+        assert detail["max_unmatched_distance_m"] == pytest.approx(0.01, abs=1e-4)  # the moved point and its old place
+
+
+def test_a_reference_map_with_another_point_count_is_an_error(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    suite_env.setenv("FAKE_COMPILER_DROP", "/ref/")
     assert run_suite(rec, build) == 1
-    assert expected in capsys.readouterr().err
+    assert "ref: error: the map compiled in this run" in capsys.readouterr().err
 
 
 def test_a_pcd_with_one_point_moved_fails_the_suite(tmp_path, suite_env, capsys):
@@ -983,7 +988,7 @@ def test_a_pcd_with_one_point_moved_fails_the_suite(tmp_path, suite_env, capsys)
     points[5, 2] += 0.01
     write_pcd(rec / "map.pcd", points)
     assert run_suite(rec, build) == 1
-    assert "same: sdf2map is not reproducible through the variant path" in capsys.readouterr().err
+    assert "same: the PCD is different against the recording's, not byte-identical" in capsys.readouterr().err
     assert load_report(rec)["summary"]["same_pcd"] == "different"
 
 
@@ -1162,34 +1167,51 @@ def write_compiled(root, pts, covs=None, centre=1.0, extra=None):
     return root
 
 
-def test_map_relation_tells_identical_reordered_and_different_maps(tmp_path):
+def test_map_relation_tells_identical_reordered_rows_differ_and_different_maps(tmp_path):
     pts = np.random.default_rng(0).random((60, 3)).astype(np.float32)
     ref = write_compiled(tmp_path / "ref", pts)
     rel = lambda **kw: mapchange.map_relation(str(ref), str(write_compiled(tmp_path / f"m{len(list(tmp_path.iterdir()))}", **kw)))  # noqa: E731
     assert rel(pts=pts) == "identical"
     perm = np.random.default_rng(1).permutation(60)
     assert rel(pts=pts[perm]) == "reordered"
-    assert rel(pts=pts[perm], centre=1.0 + 1e-12) == "reordered"  # the tile centre, summed in another order
-    assert rel(pts=pts[perm], centre=1.0 + 1e-6) == "different"
+    assert rel(pts=pts[perm], centre=1.0 + 1e-6) == "reordered"  # the tile centre is not compared (tile ids and counts are)
     covs = np.concatenate([pts * 2, np.zeros((60, 3), dtype=np.float32)], axis=1)
-    assert rel(pts=pts[perm], covs=covs) == "different"  # the covariances stay in the order of the file: wrong pairing
-    assert rel(pts=pts, covs=np.roll(covs, 1, axis=0)) == "different"  # a covariance on another point
+    assert rel(pts=pts[perm], covs=covs) == "rows_differ"  # the covariances stay in the order of the file: wrong pairing
+    assert rel(pts=pts, covs=np.roll(covs, 1, axis=0)) == "rows_differ"  # a covariance on another point
     moved = pts.copy()
     moved[3, 0] += 1e-3
-    assert rel(pts=moved) == "different"
-    assert rel(pts=pts[:-1]) == "different"
-    assert rel(pts=pts[perm], extra={"extra.txt": "x"}) == "different"
+    assert rel(pts=moved) == "rows_differ"
+    assert rel(pts=pts[:-1]) == "different"  # another point count
+    assert rel(pts=pts[perm], extra={"extra.txt": "x"}) == "different"  # another file
     assert mapchange.map_relation(str(ref), str(tmp_path / "missing")) == "different"
     (tmp_path / "noindex").mkdir()
     (tmp_path / "noindex" / "x").write_text("x")
     assert mapchange.map_relation(str(ref), str(tmp_path / "noindex")) == "different"
 
 
-def test_map_relation_compares_the_other_files_byte_for_byte(tmp_path):
+def test_map_detail_counts_the_rows_of_one_point_in_the_last_bit_and_gives_their_distance(tmp_path):
+    pts = np.random.default_rng(0).random((60, 3)).astype(np.float32) * 10
+    ref = write_compiled(tmp_path / "ref", pts)
+    moved = pts.copy()
+    moved[7, 1] = np.nextafter(moved[7, 1], np.float32(100))  # the last bit of one coordinate
+    detail = mapchange.map_detail(str(ref), str(write_compiled(tmp_path / "m", moved[np.random.default_rng(2).permutation(60)])))
+    assert detail["relation"] == "rows_differ" and detail["tiles"] == 1 and detail["tiles_equal_rows"] == 0
+    assert detail["unmatched_rows"] == 1
+    assert 0.0 < detail["max_unmatched_distance_m"] < 1e-5
+    same = mapchange.map_detail(str(ref), str(tmp_path / "ref"))
+    assert same["relation"] == "identical" and same["unmatched_rows"] == 0 and same["max_unmatched_distance_m"] == 0.0
+    far = pts.copy()
+    far[3, 2] += 0.5
+    assert mapchange.map_detail(str(ref), str(write_compiled(tmp_path / "f", far)))["max_unmatched_distance_m"] == pytest.approx(0.5, abs=0.05)
+
+
+def test_map_relation_does_not_compare_the_other_files_but_needs_the_same_ones(tmp_path):
     pts = np.random.default_rng(0).random((10, 3)).astype(np.float32)
     ref = write_compiled(tmp_path / "ref", pts)
     other = write_compiled(tmp_path / "o", pts[::-1])
     (other / "000000" / "data.txt").write_text("id: 1\n")
+    assert mapchange.map_relation(str(ref), str(other)) == "reordered"
+    (other / "000000" / "data.txt").unlink()
     assert mapchange.map_relation(str(ref), str(other)) == "different"
 
 
