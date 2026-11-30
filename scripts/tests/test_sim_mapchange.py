@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import struct
 import sys
 import textwrap
@@ -398,8 +399,10 @@ def good_records():
             vrec("no_east_wall", changed=0.1), vrec("walls_only_two", "lost", None, changed=0.5)]
 
 
-def check(records, baseline=BASELINE, relation="identical", b=None, same_diffs=(), map_diffs=None):
-    return mapchange.analyze(records, baseline, relation, b or built(), None if same_diffs is None else list(same_diffs), map_diffs)
+def check(records, baseline=BASELINE, relation="identical", b=None, same_diffs=(), same_map="identical", ref_map="identical",
+          order_effect=None, removal=({}, [])):
+    return mapchange.analyze(records, baseline, relation, b or built(), None if same_diffs is None else list(same_diffs),
+                             same_map, ref_map, order_effect, removal)
 
 
 def test_a_good_run_passes_and_heavy_variants_may_be_lost_or_inaccurate():
@@ -418,19 +421,33 @@ def replace(records, name, **fields):
     return [dict(r, **fields) if r["name"] == name else r for r in records]
 
 
-def test_a_same_pcd_with_other_points_fails_and_a_reordered_one_is_compared_by_tolerance():
+def test_a_same_with_other_points_fails_and_a_reordered_one_is_compared_by_tolerance():
     _, failures = check(good_records(), relation="different")
     assert any("same: sdf2map is not reproducible through the variant path" in f for f in failures)
-    summary, failures = check(good_records(), relation="reordered", same_diffs=["traj_localization.txt: bytes differ"])
-    assert failures == [] and summary["same_pcd"] == "reordered"  # the exact comparison is not applied
-    _, failures = check(replace(good_records(), "same", ate=0.0090), relation="reordered")
-    assert any("same: ATE max 0.009 m differs" in f for f in failures)
-    _, failures = check(replace(good_records(), "same", ate=0.0083), relation="reordered")
-    assert failures == []  # within 0.001 m
-    _, failures = check(replace(good_records(), "same", states="INITIALIZING x5 -> TRACKING x590 -> DEGRADED x6"), relation="reordered")
-    assert any("same: states" in f for f in failures)
-    _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.0074), relation="reordered")
-    assert any("same: expected pass" in f for f in failures)
+    _, failures = check(good_records(), same_map="different")
+    assert any("same: the compiled map of the `same` PCD does not hold the same points" in f for f in failures)
+    for kwargs in ({"relation": "reordered"}, {"same_map": "reordered"}, {"relation": "reordered", "same_map": "reordered"}):
+        summary, failures = check(good_records(), same_diffs=["traj_localization.txt: bytes differ"], order_effect=0.0021, **kwargs)
+        assert failures == [] and summary["same_path"] == "tolerance"  # the exact comparison is not applied
+        assert summary["order_effect_m"] == 0.0021
+        _, failures = check(replace(good_records(), "same", ate=0.0090), **kwargs)
+        assert any("same: ATE max 0.009 m differs" in f for f in failures)
+        _, failures = check(replace(good_records(), "same", ate=0.0083), **kwargs)
+        assert failures == []  # within 0.001 m
+        _, failures = check(replace(good_records(), "same", states="INITIALIZING x5 -> TRACKING x590 -> DEGRADED x6"), **kwargs)
+        assert any("same: states" in f for f in failures)
+        _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.0074), **kwargs)
+        assert any("same: expected pass" in f for f in failures)
+    summary, _ = check(good_records(), relation="different")
+    assert summary["same_path"] == "failed"
+    assert check(good_records())[0]["same_path"] == "exact"
+
+
+def test_a_reference_map_with_other_points_is_an_error_and_a_reordered_one_is_only_recorded():
+    summary, failures = check(good_records(), ref_map="reordered")
+    assert failures == [] and summary["ref_map"] == "reordered"
+    _, failures = check(good_records(), ref_map="different")
+    assert any(f.startswith("ref: error:") and "does not stand for the recording" in f for f in failures)
 
 
 def test_same_must_have_no_pierced_share_and_added_boxes_must_be_in_the_map():
@@ -454,13 +471,9 @@ def test_same_must_have_no_pierced_share_and_added_boxes_must_be_in_the_map():
 def test_same_must_pass_and_equal_the_baseline_run_without_tolerance():
     _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.2))
     assert any("same: expected pass" in f for f in failures)
-    _, failures = check(good_records(), same_diffs=["traj_localization.txt: bytes differ"], map_diffs=[])
-    assert any("same: differs from the baseline run" in f and "bytes differ" in f for f in failures)
-    assert any("compiled maps are identical" in f for f in failures)
-    _, failures = check(good_records(), same_diffs=["frames.csv: column residual differs in 3 rows"], map_diffs=["000000/x.bin"])
-    assert any("compiled map files differ" in f and "000000/x.bin" in f for f in failures)
-    _, failures = check(good_records(), same_diffs=["x"], map_diffs=None)
-    assert any("compiled maps were not compared" in f for f in failures)
+    _, failures = check(good_records(), same_diffs=["traj_localization.txt: bytes differ"])
+    assert any("same: differs from the baseline run" in f and "bytes differ" in f and "identical PCD and compiled map" in f
+               for f in failures)
     _, failures = check(good_records(), same_diffs=None)
     assert any("same: not compared" in f for f in failures)
     # an ATE of 1 micrometre away is no longer "the same numbers" for the record, equality is the comparison of the runs
@@ -470,12 +483,39 @@ def test_same_must_pass_and_equal_the_baseline_run_without_tolerance():
 
 @pytest.mark.parametrize("name,key", [("no_island", "changed_share"), ("no_objects", "changed_share"), ("added6", "pierced_share"),
                                       ("no_objects_added6", "changed_share"), ("no_objects_added6", "pierced_share"),
-                                      ("no_east_wall", "changed_share"), ("walls_only_two", "changed_share")])
+                                      ("walls_only_two", "changed_share")])
 def test_a_variant_without_an_effect_fails(name, key):
     _, failures = check(replace(good_records(), name, **{key: 0.0199}))
     assert any(f"{name}: no effect, {key}" in f for f in failures)
     _, failures = check(replace(good_records(), name, **{key: 0.0200}))
     assert not any("no effect" in f for f in failures)
+
+
+def test_a_variant_recorded_below_the_gate_is_listed_and_does_not_fail_the_suite():
+    assert list(mapchange.RECORDED_BELOW_GATE) == ["no_east_wall"]
+    assert mapchange.RECORDED_BELOW_GATE["no_east_wall"]["run1_changed_share"] == 0.0132
+    summary, failures = check(replace(good_records(), "no_east_wall", changed=0.0132))
+    assert failures == []
+    entry = summary["recorded_below_gate"]["no_east_wall.changed_share"]
+    assert entry["effect"] == pytest.approx(0.0132) and entry["gate"] == 0.02 and entry["met"] is False
+    assert entry["date"] == "2026-11-30" and entry["reference"] == "T6b amendment 2"
+    summary, failures = check(replace(good_records(), "no_east_wall", changed=0.03))
+    assert failures == [] and summary["recorded_below_gate"]["no_east_wall.changed_share"]["met"] is True
+    # it never counts as passed when nothing was measured, and the other checks still apply to it
+    _, failures = check(replace(good_records(), "no_east_wall", changed=None))
+    assert any("no_east_wall: changed_share was not measured" in f for f in failures)
+    _, failures = check(replace(good_records(), "no_east_wall", outcome="error", ate=None))
+    assert any(f.startswith("no_east_wall: error") for f in failures)
+    # the gated variants are exactly the others
+    assert [n for n in wv.VARIANTS if n not in mapchange.RECORDED_BELOW_GATE and mapchange.DIRECTIONS[n]] == [
+        "no_island", "no_objects", "added6", "no_objects_added6", "walls_only_two"]
+
+
+def test_the_removal_check_must_have_run_and_its_failures_fail_the_suite():
+    _, failures = mapchange.analyze(good_records(), BASELINE, "identical", built(), [], "identical", "identical", None, None)
+    assert "removal check was not run" in failures
+    _, failures = check(good_records(), removal=({}, ["no_east_wall: error: model not removed, 5 map points of wall_east remain"]))
+    assert failures == ["no_east_wall: error: model not removed, 5 map points of wall_east remain"]
 
 
 def test_the_effect_is_taken_over_the_share_of_the_same_run():
@@ -565,12 +605,31 @@ FAKE_REPLAY = textwrap.dedent('''\
 
 FAKE_COMPILER = textwrap.dedent('''\
     #!{python}
-    import os, shutil, sys
+    """A stand-in for map_compiler: one submap in the layout of the real one (map_index.json, points_compact.bin as float32
+    xyz, covs_compact.bin as 6 float32 that are a function of the point, so that a covariance on another point shows)."""
+    import json, os, sys
+    import numpy as np
     pcd, out = sys.argv[1:3]
     if os.environ.get("FAKE_COMPILER_FAIL") and os.environ["FAKE_COMPILER_FAIL"] in pcd:
         print("map_compiler failed"); sys.exit(1)
-    os.makedirs(out)
-    shutil.copy(pcd, os.path.join(out, "map.pcd"))
+    raw = open(pcd, "rb").read()
+    pts = np.frombuffer(raw[raw.index(b"DATA binary\\n") + 12:], dtype="<f4").reshape(-1, 3)
+    shuffled = bool(os.environ.get("FAKE_COMPILER_SHUFFLE")) and os.environ["FAKE_COMPILER_SHUFFLE"] in out
+    if shuffled:
+        pts = pts[np.random.default_rng(7).permutation(len(pts))]
+    covs = np.concatenate([pts * 2, np.zeros((len(pts), 3), dtype="<f4")], axis=1).astype("<f4")
+    if os.environ.get("FAKE_COMPILER_COVSWAP") and os.environ["FAKE_COMPILER_COVSWAP"] in out:
+        covs = np.roll(covs, 1, axis=0)
+    if os.environ.get("FAKE_COMPILER_MOVE") and os.environ["FAKE_COMPILER_MOVE"] in out:
+        pts = pts.copy()
+        pts[3, 2] += 0.01
+    os.makedirs(os.path.join(out, "000000"))
+    open(os.path.join(out, "000000", "points_compact.bin"), "wb").write(pts.astype("<f4").tobytes())
+    open(os.path.join(out, "000000", "covs_compact.bin"), "wb").write(covs.tobytes())
+    open(os.path.join(out, "000000", "data.txt"), "w").write("id: 0\\n")
+    centre = float(pts.astype(np.float64).sum(axis=0)[0]) + (1e-13 if shuffled else 0.0)
+    json.dump({{"format": "glim_localization_map", "submaps": [{{"id": 0, "num_points": len(pts), "path": "000000",
+               "T_world_origin": [1.0, 0.0, 0.0, centre]}}]}}, open(os.path.join(out, "map_index.json"), "w"), indent=2)
     if os.environ.get("FAKE_COMPILER_NOISE") and os.environ["FAKE_COMPILER_NOISE"] in pcd:
         open(os.path.join(out, "extra.bin"), "w").write("x")
 ''')
@@ -592,6 +651,28 @@ def write_frame(path, stamp_ns, xyz):
         f.write(body.tobytes())
 
 
+# the removable models of the real world; in the synthetic scene wall_east is the wall the scans see, the others stand
+# far from the path (a 1 m cube each) so that the removal check can see them
+OTHER_MODELS = tuple(m for m in wv.OBJECTS) + ("wall_north",)
+
+
+def dummy_centre(model):
+    return 100.0 + 3.0 * OTHER_MODELS.index(model), 100.0
+
+
+def synthetic_world():
+    """The base world SDF of the synthetic scene: a ground, the wall (a thin box on the wall plane) and the cubes."""
+    models = ['<model name="ground"><static>true</static><link name="link"><visual name="v"><geometry><plane>'
+              '<normal>0 0 1</normal><size>40 30</size></plane></geometry></visual></link></model>',
+              f'<model name="wall_east"><static>true</static><pose>{WALL_X} 5 1.5 0 0 0</pose><link name="link">'
+              f'<visual name="v"><geometry><box><size>0.2 10 {WALL_Z}</size></box></geometry></visual></link></model>']
+    for model in OTHER_MODELS:
+        cx, cy = dummy_centre(model)
+        models.append(f'<model name="{model}"><static>true</static><pose>{cx} {cy} 0.5 0 0 0</pose><link name="link">'
+                      f'<visual name="v"><geometry><box><size>1 1 1</size></box></geometry></visual></link></model>')
+    return '<sdf version="1.9"><world name="w">' + "".join(models) + "</world></sdf>"
+
+
 def scene_map(variant):
     """The synthetic scene's map of a variant: the wall is the removable object (no_island loses only part of it)."""
     removed, added = wv.VARIANTS[variant]
@@ -600,7 +681,8 @@ def scene_map(variant):
         wall = wall[:0]
     elif removed:  # no_island
         wall = wall[wall[:, 1] > 5.0]
-    parts = [plane(-10, 25, -20, 30, 0, 0), wall] + [box_surface(*b[1:]) for b in added]
+    cubes = [box_surface(*dummy_centre(m), 1, 1, 1) for m in OTHER_MODELS if m not in removed]
+    parts = [plane(-10, 25, -20, 30, 0, 0), wall] + cubes + [box_surface(*b[1:]) for b in added]
     return np.concatenate(parts)
 
 
@@ -643,18 +725,22 @@ def write_recording(tmp_path):
     for name, (remove, add) in wv.VARIANTS.items():
         (maps / name).mkdir(parents=True)
         write_pcd(maps / name / "map.pcd", scene_map(name))
+        (maps / name / "world.sdf").write_text(wv.apply_variant(synthetic_world(), remove, add)[0])
         info["variants"][name] = {"removed": list(remove), "added": [b[0] for b in add], "sdf2map_exit": 0,
                                   "map_sha256": hashlib.sha256((maps / name / "map.pcd").read_bytes()).hexdigest(),
                                   "map_points": 1}
     (maps / "variants.json").write_text(json.dumps(info))
     (rec / "map.pcd").write_bytes((maps / "same" / "map.pcd").read_bytes())
-    (rec / "map" / "map.pcd").write_bytes((maps / "same" / "map.pcd").read_bytes())  # what the fake compiler gives
     build = tmp_path / "build"
     (build / "tools").mkdir(parents=True)
     for tool, body in (("glim_localization_replay", FAKE_REPLAY), ("map_compiler", FAKE_COMPILER)):
         path = build / "tools" / tool
         path.write_text(body.format(python=sys.executable))
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    subprocess.run([str(build / "tools" / "map_compiler"), str(rec / "map.pcd"), str(rec / "map_tmp")], check=True,
+                   env={k: v for k, v in os.environ.items() if not k.startswith("FAKE_")})
+    (rec / "map").rmdir()
+    (rec / "map_tmp").rename(rec / "map")  # the recording's own compiled map, in the layout of the real one
     return rec, build
 
 
@@ -665,7 +751,7 @@ def run_suite(rec, build):
 @pytest.fixture
 def suite_env(monkeypatch):
     for key in ("FAKE_CRASH", "FAKE_LOST", "FAKE_SHIFT", "FAKE_TRUNCATE", "FAKE_COMPILER_FAIL", "FAKE_TINY", "FAKE_NONDET",
-                "FAKE_COMPILER_NOISE"):
+                "FAKE_COMPILER_NOISE", "FAKE_COMPILER_SHUFFLE", "FAKE_COMPILER_COVSWAP", "FAKE_COMPILER_MOVE"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("SIM_SCENARIOS_COMMIT", "feedbeef")
     monkeypatch.setenv("SIM_SCENARIOS_DIRTY", "no")
@@ -694,6 +780,12 @@ def test_the_mapchange_suite_end_to_end(tmp_path, suite_env, capsys):
         assert re.fullmatch("[0-9a-f]{64}", report[key]), key
     assert report["variants_build"]["variants"]["same"]["map_sha256"] == report["recording_pcd_sha256"]
     assert report["summary"]["same_pcd"] == "identical" and report["summary"]["same_diffs"] == []
+    assert report["summary"]["same_map"] == "identical" and report["summary"]["ref_map"] == "identical"
+    assert report["summary"]["same_path"] == "exact" and report["summary"]["order_effect_m"] is None
+    assert re.fullmatch("[0-9a-f]{64}", report["summary"]["ref_map_sha256"])
+    assert report["summary"]["removal"]["no_east_wall"]["wall_east"][1] == 0 < report["summary"]["removal"]["no_east_wall"]["wall_east"][0]
+    assert sorted(report["summary"]["removal"]) == ["no_east_wall", "no_island", "no_objects", "no_objects_added6", "walls_only_two"]
+    assert "no_east_wall.changed_share" in report["summary"]["recorded_below_gate"]
     # one thread: every num_threads key of the recording's config was rewritten to 1, the recording's config is untouched
     assert sorted((k["file"], k["key"], k["old"]) for k in report["threads"]["rewritten"]) == [
         ("config_odometry_localization_cpu.json", "init_yaw_search_num_threads", 0),
@@ -701,11 +793,14 @@ def test_the_mapchange_suite_end_to_end(tmp_path, suite_env, capsys):
     derived = rec / "scenarios" / "mapchange" / "config"
     assert '"num_threads": 1' in (derived / "config_preprocess.json").read_text()
     assert '"num_threads": 2' in (rec / "config" / "config_preprocess.json").read_text()
-    # the recording's own map was replayed twice, from the exact pose, with the derived config
+    # the suite compiled its own reference map from the recording's PCD; the recording's own map was replayed twice on it,
+    # from the exact pose, with the derived config, not on the recording's map/
+    ref = rec / "scenarios" / "mapchange" / "ref" / "map"
+    assert (ref / "map_index.json").is_file() and (rec / "scenarios" / "mapchange" / "ref" / "map_compiler.log").is_file()
     assert [b["name"] for b in report["baselines"]] == ["base_a", "base_b"]
     for name in ("base_a", "base_b"):
         argv = json.load(open(rec / "scenarios" / "mapchange" / "runs" / name / "argv.json"))
-        assert argv[argv.index("--map") + 1] == str(rec / "map") and argv[argv.index("--config") + 1] == str(derived)
+        assert argv[argv.index("--map") + 1] == str(ref) and argv[argv.index("--config") + 1] == str(derived)
     # each variant ran against its own compiled map, the whole recording (no --end), from the exact pose
     for name in wv.VARIANTS:
         argv = json.load(open(rec / "scenarios" / "mapchange" / "runs" / name / "argv.json"))
@@ -726,7 +821,10 @@ def test_the_mapchange_suite_end_to_end(tmp_path, suite_env, capsys):
         assert by_name[name]["pierced_share"] == 0.0, name
     assert by_name["same"]["inlier_min"] == pytest.approx(0.9) and by_name["same"]["inlier_median"] == pytest.approx(0.925)
     assert by_name["same"]["states"] == "INITIALIZING x2 -> TRACKING x49"
-    assert (rec / "scenarios" / "mapchange" / "results.md").read_text().count("| same |") == 1
+    text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
+    assert text.count("| same |") == 1
+    assert text.startswith("# Scenarios: mapchange\n\nReference map `ref`") and "against the recording's map/: identical" in text
+    assert "Recorded, below the effect gate: no_east_wall.changed_share" in text and "compared by tolerance" not in text
 
 
 def test_a_variant_that_is_lost_is_recorded_and_the_suite_still_passes(tmp_path, suite_env):
@@ -761,7 +859,7 @@ def test_a_same_that_is_not_the_baseline_run_fails_the_suite(tmp_path, suite_env
     suite_env.setenv("FAKE_SHIFT", "same")
     assert run_suite(rec, build) == 1
     err = capsys.readouterr().err
-    assert "same: expected pass" in err and "same: differs from the baseline run" in err and "compiled maps are identical" in err
+    assert "same: expected pass" in err and "same: differs from the baseline run" in err and "identical PCD and compiled map" in err
 
 
 def test_a_same_that_differs_by_a_micrometre_fails_the_suite(tmp_path, suite_env, capsys):
@@ -772,13 +870,13 @@ def test_a_same_that_differs_by_a_micrometre_fails_the_suite(tmp_path, suite_env
     assert "traj_localization.txt: bytes differ" in err and "expected pass" not in err
 
 
-def test_a_same_that_differs_with_other_compiled_maps_reports_the_files(tmp_path, suite_env, capsys):
+def test_a_same_whose_compiled_map_has_other_files_than_ref_fails_the_suite(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
     suite_env.setenv("FAKE_TINY", "same")
-    suite_env.setenv("FAKE_COMPILER_NOISE", "same")
+    suite_env.setenv("FAKE_COMPILER_NOISE", "/same/")
     assert run_suite(rec, build) == 1
-    assert "compiled map files differ from those of the recording: extra.bin" in capsys.readouterr().err
-    assert load_report(rec)["summary"]["same_map_diffs"] == ["extra.bin"]
+    assert "same: the compiled map of the `same` PCD does not hold the same points" in capsys.readouterr().err
+    assert load_report(rec)["summary"]["same_map"] == "different" and load_report(rec)["summary"]["same_path"] == "failed"
 
 
 def test_a_baseline_that_is_not_deterministic_ends_the_suite_in_error(tmp_path, suite_env, capsys):
@@ -799,15 +897,31 @@ def test_the_config_without_a_thread_key_is_an_error(tmp_path, suite_env, capsys
     assert "no key ending in num_threads" in capsys.readouterr().err
 
 
-def test_a_variant_map_that_does_not_change_the_map_has_no_effect(tmp_path, suite_env, capsys):
-    rec, build = write_recording(tmp_path)
+def copy_same_map(rec, name):
     maps = rec / "scenarios" / "mapchange_maps"
-    (maps / "no_east_wall" / "map.pcd").write_bytes((maps / "same" / "map.pcd").read_bytes())
+    (maps / name / "map.pcd").write_bytes((maps / "same" / "map.pcd").read_bytes())
     info = json.load(open(maps / "variants.json"))
-    info["variants"]["no_east_wall"]["map_sha256"] = hashlib.sha256((maps / "same" / "map.pcd").read_bytes()).hexdigest()
+    info["variants"][name]["map_sha256"] = hashlib.sha256((maps / "same" / "map.pcd").read_bytes()).hexdigest()
     (maps / "variants.json").write_text(json.dumps(info))
+
+
+def test_a_variant_map_that_does_not_change_the_map_has_no_effect_and_is_not_removed(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    copy_same_map(rec, "no_island")
+    copy_same_map(rec, "no_east_wall")
     assert run_suite(rec, build) == 1
-    assert "no_east_wall: no effect, changed_share" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "no_island: no effect, changed_share" in err and "no_island: error: model not removed" in err
+    # the recorded variant has no effect gate, but an unchanged map is caught by the removal check
+    assert "no_east_wall: error: model not removed" in err and "no_east_wall: no effect" not in err
+
+
+def test_a_variant_below_the_gate_does_not_fail_the_suite_when_its_model_is_gone(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    # the synthetic wall is large in the scans, so the effect is above the gate and the entry is listed as met
+    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    entry = load_report(rec)["summary"]["recorded_below_gate"]["no_east_wall.changed_share"]
+    assert entry["met"] is True and entry["effect"] > 0.02
 
 
 def recording_points(rec):
@@ -821,10 +935,46 @@ def test_a_reordered_pcd_for_same_is_compared_by_tolerance_and_says_so(tmp_path,
     suite_env.setenv("FAKE_TINY", "same")  # not byte equal to base_a: the exact comparison would fail, the tolerance does not
     assert run_suite(rec, build) == 0, capsys.readouterr().err
     report = load_report(rec)
-    assert report["summary"]["same_pcd"] == "reordered" and report["failures"] == []
+    # ref is compiled from the reordered PCD, the recording's map/ from the original order
+    assert report["summary"]["same_pcd"] == "reordered" and report["summary"]["ref_map"] == "reordered"
+    assert report["summary"]["same_path"] == "tolerance" and report["failures"] == []
     text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
-    assert text.startswith("# Scenarios: mapchange\n\nsame: PCD reordered, compared by tolerance")
-    assert text.count("sampler whose point order is not reproducible") == 7
+    assert "against the recording's map/: reordered" in text
+    assert "same: PCD reordered against the recording's" in text and "compared by tolerance" in text
+
+
+def test_a_same_map_compiled_in_another_order_is_compared_by_tolerance_and_the_order_effect_is_recorded(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    suite_env.setenv("FAKE_COMPILER_SHUFFLE", "/variants/same/")
+    suite_env.setenv("FAKE_TINY", "same")
+    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    summary = load_report(rec)["summary"]
+    assert summary["same_pcd"] == "identical" and summary["same_map"] == "reordered" and summary["ref_map"] == "identical"
+    assert summary["same_path"] == "tolerance" and summary["same_diffs"] != []
+    assert summary["order_effect_m"] == pytest.approx(1e-6, abs=1e-7)
+    text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
+    assert "compiled map reordered against `ref`" in text and "Largest position difference to base_a" in text
+
+
+def test_a_reference_map_in_another_order_is_recorded_and_not_gated(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    suite_env.setenv("FAKE_COMPILER_SHUFFLE", "/ref/")
+    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    summary = load_report(rec)["summary"]
+    assert summary["ref_map"] == "reordered" and summary["same_map"] == "reordered" and summary["same_path"] == "tolerance"
+    assert "against the recording's map/: reordered" in (rec / "scenarios" / "mapchange" / "results.md").read_text()
+
+
+@pytest.mark.parametrize("variable,where,expected", [
+    ("FAKE_COMPILER_COVSWAP", "/ref/", "ref: error: the map compiled in this run"),
+    ("FAKE_COMPILER_MOVE", "/ref/", "ref: error: the map compiled in this run"),
+    ("FAKE_COMPILER_COVSWAP", "/variants/same/", "same: the compiled map of the `same` PCD does not hold the same points"),
+    ("FAKE_COMPILER_MOVE", "/variants/same/", "same: the compiled map of the `same` PCD does not hold the same points")])
+def test_a_compiled_map_with_another_covariance_or_point_is_different(tmp_path, suite_env, capsys, variable, where, expected):
+    rec, build = write_recording(tmp_path)
+    suite_env.setenv(variable, where)
+    assert run_suite(rec, build) == 1
+    assert expected in capsys.readouterr().err
 
 
 def test_a_pcd_with_one_point_moved_fails_the_suite(tmp_path, suite_env, capsys):
@@ -993,3 +1143,164 @@ def test_the_pierced_share_is_over_the_scan_not_over_the_box_surface(tmp_path):
     one = mapchange.scan_shares(frames, gt, np.concatenate([world_map(), box_surface(*wv.ADDED_BOXES[0][1:])]), [], T_IMU_LIDAR,
                                 pierce_boxes=wv.ADDED_BOXES[:1])
     assert one["pierced_share"] < 0.3 and one["pierced_points"] < one["scan_points"] * 0.3  # a box covers a part of the scan
+
+
+# --- compiled map relation, trajectory difference, volumes and the removal check ------------------------------------
+
+def write_compiled(root, pts, covs=None, centre=1.0, extra=None):
+    """A compiled map of one submap in the layout of the real map_compiler."""
+    pts = np.asarray(pts, dtype="<f4")
+    covs = np.concatenate([pts * 2, np.zeros((len(pts), 3), dtype="<f4")], axis=1).astype("<f4") if covs is None else covs
+    (root / "000000").mkdir(parents=True)
+    (root / "000000" / "points_compact.bin").write_bytes(pts.tobytes())
+    (root / "000000" / "covs_compact.bin").write_bytes(np.asarray(covs, dtype="<f4").tobytes())
+    (root / "000000" / "data.txt").write_text("id: 0\n")
+    (root / "map_index.json").write_text(json.dumps({"format": "x", "submaps": [
+        {"id": 0, "num_points": len(pts), "path": "000000", "T_world_origin": [1.0, 0.0, 0.0, centre]}]}))
+    for name, text in (extra or {}).items():
+        (root / name).write_text(text)
+    return root
+
+
+def test_map_relation_tells_identical_reordered_and_different_maps(tmp_path):
+    pts = np.random.default_rng(0).random((60, 3)).astype(np.float32)
+    ref = write_compiled(tmp_path / "ref", pts)
+    rel = lambda **kw: mapchange.map_relation(str(ref), str(write_compiled(tmp_path / f"m{len(list(tmp_path.iterdir()))}", **kw)))  # noqa: E731
+    assert rel(pts=pts) == "identical"
+    perm = np.random.default_rng(1).permutation(60)
+    assert rel(pts=pts[perm]) == "reordered"
+    assert rel(pts=pts[perm], centre=1.0 + 1e-12) == "reordered"  # the tile centre, summed in another order
+    assert rel(pts=pts[perm], centre=1.0 + 1e-6) == "different"
+    covs = np.concatenate([pts * 2, np.zeros((60, 3), dtype=np.float32)], axis=1)
+    assert rel(pts=pts[perm], covs=covs) == "different"  # the covariances stay in the order of the file: wrong pairing
+    assert rel(pts=pts, covs=np.roll(covs, 1, axis=0)) == "different"  # a covariance on another point
+    moved = pts.copy()
+    moved[3, 0] += 1e-3
+    assert rel(pts=moved) == "different"
+    assert rel(pts=pts[:-1]) == "different"
+    assert rel(pts=pts[perm], extra={"extra.txt": "x"}) == "different"
+    assert mapchange.map_relation(str(ref), str(tmp_path / "missing")) == "different"
+    (tmp_path / "noindex").mkdir()
+    (tmp_path / "noindex" / "x").write_text("x")
+    assert mapchange.map_relation(str(ref), str(tmp_path / "noindex")) == "different"
+
+
+def test_map_relation_compares_the_other_files_byte_for_byte(tmp_path):
+    pts = np.random.default_rng(0).random((10, 3)).astype(np.float32)
+    ref = write_compiled(tmp_path / "ref", pts)
+    other = write_compiled(tmp_path / "o", pts[::-1])
+    (other / "000000" / "data.txt").write_text("id: 1\n")
+    assert mapchange.map_relation(str(ref), str(other)) == "different"
+
+
+def test_traj_max_difference_is_the_largest_position_distance(tmp_path):
+    a, b, c = tmp_path / "a.txt", tmp_path / "b.txt", tmp_path / "c.txt"
+    a.write_text("# t x y z qx qy qz qw\n1.0 0 0 0 0 0 0 1\n2.0 1 1 1 0 0 0 1\n")
+    b.write_text("1.0 0 0 0.003 0 0 0 1\n2.0 1 1 1 0 0 0 1\n")
+    c.write_text("1.0 0 0 0 0 0 0 1\n2.5 1 1 1 0 0 0 1\n")
+    assert mapchange.traj_max_difference(str(a), str(b)) == pytest.approx(0.003)
+    assert mapchange.traj_max_difference(str(a), str(a)) == 0.0
+    assert mapchange.traj_max_difference(str(a), str(c)) is None  # other stamps: no number
+
+
+def test_model_volumes_read_the_pose_and_the_geometry_of_the_world():
+    volumes = wv.model_volumes(open(WORLD).read())
+    assert "ground" not in volumes and "rig" not in volumes
+    assert volumes["wall_east"] == {"kind": "box", "centre": [31.25, 10.0, 1.5], "yaw": 0.0, "dims": [2.5, 20.0, 3.0]}
+    assert volumes["rotated_box"]["yaw"] == pytest.approx(0.5236) and volumes["rotated_box"]["dims"] == [1.2, 2.4, 2.0]
+    assert volumes["pillar_a"]["kind"] == "cylinder" and volumes["pillar_a"]["dims"] == [0.4, 3.0]
+    assert set(wv.OBJECTS) | {"wall_east", "wall_north"} <= set(volumes)
+    with pytest.raises(ValueError, match="roll = pitch = 0"):
+        wv.model_volumes('<sdf><world name="w"><model name="m"><pose>0 0 0 0.1 0 0</pose><link name="l"><visual name="v">'
+                         '<geometry><box><size>1 1 1</size></box></geometry></visual></link></model></world></sdf>')
+
+
+def test_inside_volume_applies_the_pose_and_the_margin():
+    volumes = wv.model_volumes(open(WORLD).read())
+    box = volumes["rotated_box"]  # 1.2 x 2.4 x 2.0 at (26, 2.5, 1.0), yaw 30 deg
+    c = np.array(box["centre"])
+    along_long_axis = c + 1.1 * np.array([-np.sin(0.5236), np.cos(0.5236), 0])  # inside (half length 1.2), not along world y
+    outside = c + 1.3 * np.array([-np.sin(0.5236), np.cos(0.5236), 0])
+    on_world_y = c + np.array([0, 1.1, 0])  # inside the unrotated box, outside the rotated one (|x'| = 0.55 < 0.6: inside)
+    pts = np.array([c, along_long_axis, outside, c + np.array([0, 0, 1.05]), c + np.array([0, 0, 1.01])])
+    assert mapchange.inside_volume(pts, box, 0.02).tolist() == [True, True, False, False, True]
+    assert mapchange.inside_volume(pts, box, 0.0).tolist() == [True, True, False, False, False]
+    assert mapchange.inside_volume(on_world_y[None], box, 0.0).tolist() == [True]
+    cyl = volumes["pillar_a"]
+    cp = np.array(cyl["centre"])
+    assert mapchange.inside_volume(np.array([cp + [0.39, 0, 0], cp + [0.45, 0, 0], cp + [0.28, 0.28, 0], cp + [0, 0, 1.6]]), cyl,
+                                   0.02).tolist() == [True, False, True, False]
+
+
+def write_maps(tmp_path, pcds):
+    """<maps>/<variant>/map.pcd and world.sdf of the synthetic scene, with `pcds` replacing some PCDs by name."""
+    maps = tmp_path / "maps"
+    built_info = {"variants": {}}
+    for name, (remove, add) in wv.VARIANTS.items():
+        (maps / name).mkdir(parents=True)
+        write_pcd(maps / name / "map.pcd", pcds[name] if name in pcds else scene_map(name))
+        (maps / name / "world.sdf").write_text(wv.apply_variant(synthetic_world(), remove, add)[0])
+        built_info["variants"][name] = {"removed": list(remove), "added": [b[0] for b in add]}
+    return str(maps), built_info
+
+
+def test_the_removal_check_sees_every_removed_model_in_same_and_none_in_the_variant(tmp_path):
+    maps, info = write_maps(tmp_path, {})
+    counts, failures = mapchange.removal_check(maps, info)
+    assert failures == []
+    assert sorted(counts) == ["no_east_wall", "no_island", "no_objects", "no_objects_added6", "walls_only_two"]
+    assert all(n_same > 0 and n_var == 0 for per in counts.values() for n_same, n_var in per.values())
+    assert sorted(counts["walls_only_two"]) == sorted(("wall_north", "wall_east") + wv.OBJECTS)
+
+
+def test_the_removal_check_fails_for_a_model_that_is_still_there_or_that_same_never_had(tmp_path):
+    maps, info = write_maps(tmp_path, {"no_east_wall": scene_map("same")})
+    _, failures = mapchange.removal_check(maps, info)
+    assert len(failures) == 1 and failures[0].startswith("no_east_wall: error: model not removed")
+    # one cube removed from `same` too: the check cannot see it, which is an error and not a pass
+    cube = scene_map("no_island")
+    maps, info = write_maps(tmp_path / "b", {"same": cube, "no_island": cube})
+    _, failures = mapchange.removal_check(maps, info)
+    assert any(f.startswith("no_island: error: the `same` map has no point of island") for f in failures)
+    # a missing world file or a model without a volume is an error as well
+    os.remove(os.path.join(maps, "no_island", "world.sdf"))
+    _, failures = mapchange.removal_check(maps, info)
+    assert any(f.startswith("no_island: error") and "world.sdf" in f for f in failures)
+    maps, info = write_maps(tmp_path / "c", {})
+    info["variants"]["no_island"]["removed"] = ["ghost"]
+    _, failures = mapchange.removal_check(maps, info)
+    assert any("no_island: error: model ghost has no volume" in f for f in failures)
+
+
+def test_a_wall_that_touches_the_removed_model_is_not_counted_as_its_points(tmp_path):
+    # `a` (removed) and `b` (kept) are boxes that touch at x = 1: the points of b's face lie inside a's grown volume
+    def world(names):
+        body = "".join(f'<model name="{n}"><pose>{x} 0 0.5 0 0 0</pose><link name="l"><visual name="v"><geometry><box>'
+                       f'<size>2 2 1</size></box></geometry></visual></link></model>' for n, x in names)
+        return f'<sdf><world name="w">{body}</world></sdf>'
+    maps = tmp_path / "m"
+    for name, names, pts in (("same", [("a", 0), ("b", 2)], np.concatenate([plane(-1, -1, -1, 1, 0.2, 0.9, 0.1),
+                                                                            plane(1, 1, -1, 1, 0.2, 0.9, 0.1)])),
+                             ("v", [("b", 2)], plane(1, 1, -1, 1, 0.2, 0.9, 0.1))):
+        (maps / name).mkdir(parents=True)
+        (maps / name / "world.sdf").write_text(world(names))
+        write_pcd(maps / name / "map.pcd", pts)
+    counts, failures = mapchange.removal_check(str(maps), {"variants": {"same": {"removed": []}, "v": {"removed": ["a"]}}})
+    assert failures == [] and counts == {"v": {"a": [plane(-1, -1, -1, 1, 0.2, 0.9, 0.1).shape[0], 0]}}
+
+
+def test_the_shared_baseline_helper_replays_the_recordings_map_unless_a_map_is_given(monkeypatch):
+    seen = []
+
+    def fake_run_case(case, ctx):
+        seen.append((case["name"], ctx["map"]))
+        return {"name": case["name"], "outcome": "pass", "ate_trans_max_m": 0.01, "error": None}
+
+    monkeypatch.setattr(scenarios, "run_case", fake_run_case)
+    monkeypatch.setattr(scenarios, "no_result", lambda r: False)
+    monkeypatch.setattr(scenarios, "compare_runs", lambda a, b: [])
+    ctx = {"out": "/x", "map": "/rec/map"}
+    scenarios.double_baseline(ctx)
+    scenarios.double_baseline(ctx, "/other/map")
+    assert seen == [("base_a", "/rec/map"), ("base_b", "/rec/map"), ("base_a", "/other/map"), ("base_b", "/other/map")]
+    assert ctx["map"] == "/rec/map"
