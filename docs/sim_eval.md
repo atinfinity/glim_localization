@@ -129,7 +129,7 @@ The trajectory is a function of simulation time only. With sensor noise set to 0
 ```bash
 scripts/sim_eval.sh my_run                    # once
 scripts/sim_scenarios.sh my_run offsets       # out/my_run/scenarios/offsets/results.json, results.md, runs/
-scripts/sim_scenarios.sh my_run boundary_full # the 6 boundary cases over the whole recording
+scripts/sim_scenarios.sh my_run boundary_full # the 12 boundary cases over the whole recording
 ```
 
 `SIM_SCENARIOS_JOBS` (default 2) sets the replays in parallel. The suites run in the development image and build the core there when it is not built. The script refuses a directory without the `.sim_eval_out` marker and never changes the recording. Each suite directory is replaced on the next run.
@@ -142,17 +142,56 @@ Same dataset, same map, another `--init-pose`. Each case replays the first 25 s 
 | --- | --- |
 | x, y | 0.25, 0.5, 1, 1.5, 2, 3, 4, 6 m each |
 | yaw | +/-5, +/-10, +/-15, +/-20, +/-30 deg, then 45, 60, 90, 180 deg |
-| z, roll | 0.2, 0.5, 1.0 m; 2 and 5 deg |
+| z+ | 0.2, 0.5, 1, 1.5, 2, 3, 4, 6, 10 m |
+| z- | -0.5, -1, -2, -4 m (the recorded poses start at z 1.0, so -2 and -4 m put the pose at z -1.0 and -3.0) |
+| roll | 2, 5, 10, 20, 30, 45, 60, 90, 180 deg |
 | cross | 0.5, 1, 2, 3 m along +x with 10, 20, 30, 45 deg |
 | exact | the ground truth pose |
+
+Not covered: pitch, negative roll, other trajectories and scenes.
 
 With the yaw search on (range 180 deg, step 15 deg): yaw 30, 90, 180 deg with 0, 1, 2, 4 m along +x, and 4 m with `init_yaw_search_max_translation` 2.5. These are reported, not pinned.
 
 The suite exits 1 when:
 - the exact pose does not pass with a maximum error below 0.05 m;
-- on an axis (x, y, yaw, z, roll) the smallest offset does not pass or the largest does: the grid does not reach the boundary;
-- the negative control is not "inaccurate". It runs every time: the exact pose result is evaluated against a ground truth shifted by 0.5 m.
+- in a series (x, y, yaw+, yaw-, z+, z-, roll) the smallest offset does not pass or the largest does: the grid does not reach the boundary. A replay that ends LOST counts as not passing. Only pass, inaccurate and lost count as results: a crash (any other exit code), `low_tracking`, a failed evaluation (no measured ATE behind pass or inaccurate) and a replay with fewer or more frames than the dataset has up to `--end` fail the suite and never satisfy a boundary;
+- the negative control is not "inaccurate" with a measured ATE max above 0.1 m. It runs every time: the exact pose result is evaluated against a ground truth shifted by 0.5 m.
 
-The report gives, per series, the largest offset below which every case passes and the first failure, every non-monotone case (a pass beyond a failure), and every wrong convergence (replay exit 0 but outside the limits) by name.
+The report gives, per series, the largest offset below which every case passes and the first failure, every non-monotone case (a pass beyond a failure), and every wrong convergence (replay exit 0 but outside the limits) by name. Each case also has `settled_at_s` (the first stamp from which the translation error stays below 0.1 m to the end, null if it never does) and `final_error_xyz` (estimate minus truth at the last frame).
 
-`boundary_full` replays the last passing and the first failing offset of x, y and yaw (positive direction) over the whole 60 s, and lists the cases whose outcome differs from the 25 s one.
+#### Change of the pass condition
+
+The original condition (T6 design, 2026-11-30): "On every axis the smallest offset passes and the largest does not; otherwise the suite fails with 'grid does not reach the boundary'". The first run (dataset sha256 `f5419d41...`, 68 results: 67 cases and the control) exited 1: the z grid (0.2, 0.5, 1.0 m) and the roll grid (2, 5 deg) had no failure, while x, y and yaw reached theirs. Before the second run, on 2026-11-30, the grids of z and roll were extended once to the values above (17 new cases, none removed), and the check was made per series: yaw+ and yaw-, z+ and z- each need their own smallest pass and largest failure. That is stricter than the original "axis" check and so a change of the check; the tolerances (0.1 m, 1 deg, settle 3 s, exact below 0.05 m) and the exit rules are as before. The first grids ended at 1 m and 5 deg, where x still passed at 2 m and yaw at 20 deg, so run 1 does not show that z or roll tolerate more than x or yaw. Both runs are in the [progress entry](progress/2026-11-30-sim-offset-sweep.md).
+
+`boundary_full` replays the last passing and the first failing offset of x, y, yaw+, z+, z- and roll (12 cases; yaw- is not in it) over the whole 60 s and lists, per case, the outcome, ATE max and settle time at 25 s and in the full run.
+
+#### Result on the Gazebo recording (2026-11-30)
+
+One recording, one sample per case; the progress entry has the numbers behind this section. Run 2 (85 results incl. the control, exit 0):
+
+| Series | Last passing | First failure (25 s window) |
+| --- | --- | --- |
+| x | 2 m | 3 m, wrong convergence, ATE max 2.50 m |
+| y | 0.5 m | 1 m, wrong convergence, ATE max 2.78 m |
+| yaw+ / yaw- | 20 deg | 30 deg, wrong convergence, translation back below 0.1 m at 9.2 s / 7.4 s |
+| z+ | 4 m | 6 m, LOST |
+| z- | -2 m | -4 m, LOST |
+| roll | 60 deg | 90 deg, LOST |
+
+3 m along x fails, while 3 m with a 10 or 20 deg yaw error passes (cross_x3_yaw10, cross_x3_yaw20), so the x limit is a limit of the pure x offset. 29 cases converged wrongly (exit 0, outside the limits): 6 recovered inside the 25 s window (yaw +/-30 deg and cross yaw 30 deg, back below 0.1 m at 7.4 to 9.2 s) and 23 did not (all x of 3 m and more, y of 1 m and more, yaw of 45 deg and more, cross with 45 deg, and the six yaw search cases at 4 m). The settle times of the passing cases are 0.1 to 2.8 s (cross 3 m with 20 deg: 2.8 s, close to the 3 s `--settle`); z 1.5 m (1.1 s) is slower than x 2 m (0.8 s). Settle time is translation only. Between two runs the outcomes were equal but single values were not (x_6 ATE max 8.10 and 6.39 m; settle times of the recovered cases differ by up to 4.3 s).
+
+x_3, x_4, the six yaw search cases at 4 m and y_1 to y_3 end 2.50 m off in x or y (2.498 to 2.504 m) at 25 s; the perimeter walls of this world are 2.5 m thick. Whether the localizer takes one wall face for the other (sdf2map samples both faces) is an inference that was not tested. x_6 and y_4/y_6 end elsewhere (6.11 and 5.41 m), so the x and y limits are properties of this scene and map, not capture ranges.
+
+With the yaw search on, the pose 4 m off ends at the same 2.50 m error: the registered candidate is 1.50 m from the given pose, inside `init_yaw_search_max_translation` 2.5 (the bound is measured from the given pose, not the truth), with score 0.82 above 0.7. Correct poses move up to 2.0 m (`search_x2_*`). See [#3](https://github.com/atinfinity/glim_localization/issues/3).
+
+Full length (`boundary_full`, exit 0, outcomes equal to the 25 s ones in all 12 cases):
+
+| Case | At 25 s | Full run |
+| --- | --- | --- |
+| x_2, y_0p5, yaw_20, z_4, z_m2, roll_60 | pass | pass, ATE max 0.0069 to 0.0074 m |
+| x_3 | wrong convergence, 2.50 m | wrong convergence; recovered: error 2.80 m at 27.9 s, below 0.1 m from 29.8 s |
+| yaw_30 | wrong convergence | recovered at 8.9 s (ATE max 4.30 m) |
+| y_1 | wrong convergence, 2.50 m in y | not recovered, 2.51 m in y at 60 s |
+| z_6, z_m4, roll_90 | LOST | LOST (roll_90 ATE max 108.80 and 109.41 m) |
+
+Not run in full: x_4, x_6, y_1p5 to y_6, yaw_m30, yaw_45 and more, all cross and search cases, and the yaw- series.
