@@ -51,7 +51,6 @@ import pytest
 import rclpy
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.serialization import deserialize_message
-import rosbag2_py
 from sensor_msgs.msg import Imu, PointCloud2
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -79,20 +78,6 @@ DROPPED_FRAMES = round(SECOND_POSE_LEAD_S / FRAME_PERIOD_S) + 3
 # The first pose is the first frame the odometry can take: its IMU data have arrived. A frame is
 # published at most this far (in data time) after the first IMU sample received
 FIRST_POSE_SLACK_S = 0.15
-
-
-def read_bag(path):
-    """Return the serialized /imu and /points messages of the bag: [(t_ns, topic, bytes)]."""
-    reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=path, storage_id=''),
-        rosbag2_py.ConverterOptions('', ''))
-    reader.set_filter(rosbag2_py.StorageFilter(topics=['/imu', '/points']))
-    messages = []
-    while reader.has_next():
-        topic, data, t_ns = reader.read_next()
-        messages.append((t_ns, topic, data))
-    return messages
 
 
 def reset_history(statuses):
@@ -227,7 +212,8 @@ class TestR1InitialposeLead(unittest.TestCase):
     def test_far_pose_is_clamped_and_a_correct_one_is_not(self, proc_info, proc_output, proc):
         c = self.client
         t0 = c.gt_stamps[0]
-        messages = read_bag(r2_helpers.require_env('GLIM_R1_BAG'))
+        messages = r2_helpers.read_bag(
+            r2_helpers.require_env('GLIM_R1_BAG'), ['/imu', '/points'])
         first_imu = next(
             deserialize_message(data, Imu).header.stamp for _, topic, data in messages
             if topic == '/imu')

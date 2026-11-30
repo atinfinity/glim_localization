@@ -32,6 +32,7 @@ from rcl_interfaces.srv import SetParameters
 import rclpy
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, ReliabilityPolicy
 from rosbag2_interfaces.srv import Resume
+import rosbag2_py
 from sensor_msgs.msg import PointCloud2
 from tf2_msgs.msg import TFMessage
 
@@ -130,6 +131,20 @@ def wait_for_node_matched(proc_output, timeout=SERVICE_TIMEOUT_S):
                 expected_output=re.compile(rf'matched publishers on {re.escape(topic)}: [1-9]'),
                 timeout=max(end - time.monotonic(), 0.1), stream='stderr')
     return wait
+
+
+def read_bag(path, topics):
+    """Return the serialized messages of `topics` of the bag, [(t_ns, topic, bytes)], in order."""
+    reader = rosbag2_py.SequentialReader()
+    reader.open(
+        rosbag2_py.StorageOptions(uri=path, storage_id=''),
+        rosbag2_py.ConverterOptions('', ''))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=list(topics)))
+    messages = []
+    while reader.has_next():
+        topic, data, t_ns = reader.read_next()
+        messages.append((t_ns, topic, data))
+    return messages
 
 
 def read_tum(path):
