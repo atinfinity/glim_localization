@@ -421,23 +421,37 @@ def replace(records, name, **fields):
     return [dict(r, **fields) if r["name"] == name else r for r in records]
 
 
-def test_a_same_whose_pcd_is_not_byte_identical_fails_and_nothing_else_of_it_is_gated():
+def test_a_same_whose_pcd_is_not_byte_identical_fails():
     for relation in ("different", "reordered"):
-        _, failures = check(good_records(), relation=relation)
-        assert any(f.startswith("same: the PCD is") and "not byte-identical" in f for f in failures)
-    # the compiled map, the trajectory, the ATE and the states of `same` are recorded, not gated
-    summary, failures = check(replace(good_records(), "same", ate=0.0200, states="TRACKING x600"), same_map="rows_differ",
-                              same_diffs=["traj_localization.txt: bytes differ"], position_diff=0.0021)
-    assert failures == [] and summary["same_identity"] == "not_shown"
+        summary, failures = check(good_records(), relation=relation)
+        assert len(failures) == 1 and failures[0].startswith("same: the PCD is") and "not byte-identical" in failures[0]
+        assert summary["same_identity"] == "not_identical"
+
+
+def test_a_same_whose_compiled_map_is_not_byte_identical_to_ref_fails():
+    for relation in ("reordered", "rows_differ", "different"):
+        summary, failures = check(good_records(), same_map=relation)
+        assert failures == [f"same: the compiled map is not byte-identical to `ref` ({relation})"]
+        assert summary["same_identity"] == "not_identical"
+
+
+def test_a_same_whose_run_is_not_the_baseline_run_fails_with_the_difference_named():
+    diff = "frames.csv: column residual differs in 1 rows"
+    summary, failures = check(good_records(), same_diffs=[diff], position_diff=0.0)
+    assert failures == [f"same: differs from the baseline run (one thread, no tolerance): {diff}"]
+    assert summary["same_identity"] == "not_identical" and summary["same_vs_baseline"]["trajectory_bytes_equal"] is True
+    summary, failures = check(good_records(), same_diffs=None)
+    assert failures == ["same: error: the run was not compared with the baseline run"]
+    assert summary["same_identity"] == "not_identical"
+    summary, failures = check(good_records())
+    assert failures == [] and summary["same_identity"] == "identical"
+
+
+def test_the_ate_and_the_states_of_same_are_recorded_next_to_the_exact_comparison():
+    summary, failures = check(replace(good_records(), "same", ate=0.0200, states="TRACKING x600"), position_diff=0.0021)
     both = summary["same_vs_baseline"]
-    assert both["position_diff_max_m"] == 0.0021 and both["trajectory_bytes_equal"] is False
+    assert failures == [] and both["position_diff_max_m"] == 0.0021
     assert both["ate_trans_max_m"] == [BASELINE["ate_trans_max_m"], 0.02] and both["states"][1] == "TRACKING x600"
-    _, failures = check(good_records(), same_map="different")
-    assert failures == []
-    _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.0074))
-    assert any("same: expected pass" in f for f in failures)
-    assert check(good_records())[0]["same_identity"] == "identical"
-    assert check(good_records(), same_diffs=None)[0]["same_identity"] == "not_shown"
 
 
 def test_a_reference_map_with_other_tiles_is_an_error_and_other_rows_are_only_recorded():
@@ -466,11 +480,9 @@ def test_same_must_have_no_pierced_share_and_added_boxes_must_be_in_the_map():
     assert failures == []  # a removal variant adds no box
 
 
-def test_same_must_pass_and_the_comparison_with_the_baseline_run_is_recorded():
+def test_same_must_pass():
     _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.2))
-    assert any("same: expected pass" in f for f in failures)
-    summary, failures = check(good_records(), same_diffs=["traj_localization.txt: bytes differ"])
-    assert failures == [] and summary["same_identity"] == "not_shown"
+    assert failures == ["same: expected pass, got inaccurate"]
 
 
 @pytest.mark.parametrize("name,key", [("no_island", "changed_share"), ("no_objects", "changed_share"), ("added6", "pierced_share"),
@@ -604,6 +616,8 @@ FAKE_COMPILER = textwrap.dedent('''\
     import json, os, sys
     import numpy as np
     pcd, out = sys.argv[1:3]
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "compiler_calls.txt"), "a") as calls:
+        calls.write(json.dumps(sys.argv[1:]) + "\\n")
     if os.environ.get("FAKE_COMPILER_FAIL") and os.environ["FAKE_COMPILER_FAIL"] in pcd:
         print("map_compiler failed"); sys.exit(1)
     raw = open(pcd, "rb").read()
@@ -798,6 +812,15 @@ def test_the_mapchange_suite_end_to_end(tmp_path, suite_env, capsys):
     # from the exact pose, with the derived config, not on the recording's map/
     ref = rec / "scenarios" / "mapchange" / "ref" / "map"
     assert (ref / "map_index.json").is_file() and (rec / "scenarios" / "mapchange" / "ref" / "map_compiler.log").is_file()
+    # `ref` was compiled twice, and every map of the suite with one thread
+    shas = report["summary"]["ref_map_sha256s"]
+    assert len(shas) == 2 and shas[0] == shas[1] == report["summary"]["ref_map_sha256"] == by_name["same"]["map_dir_sha256"]
+    assert (ref.parent / "map_b" / "map_index.json").is_file()
+    calls = [json.loads(line) for line in (build / "tools" / "compiler_calls.txt").read_text().splitlines()][1:]
+    assert sorted(c[1] for c in calls) == sorted([str(ref), str(ref.parent / "map_b")] + [
+        str(rec / "scenarios" / "mapchange" / "variants" / n / "map") for n in wv.VARIANTS])
+    assert all(c[2:] == ["--grid-size", "50", "--voxel-size", "0.1", "--num-threads", "1"] for c in calls)
+    assert {c[0] for c in calls if "/ref/" in c[1]} == {str(rec / "map.pcd")}
     assert [b["name"] for b in report["baselines"]] == ["base_a", "base_b"]
     for name in ("base_a", "base_b"):
         argv = json.load(open(rec / "scenarios" / "mapchange" / "runs" / name / "argv.json"))
@@ -825,6 +848,7 @@ def test_the_mapchange_suite_end_to_end(tmp_path, suite_env, capsys):
     text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
     assert text.count("| same |") == 1
     assert text.startswith("# Scenarios: mapchange\n\nReference map `ref`") and "against the recording's map/: identical" in text
+    assert "`same` against the baseline: identical\n" in text and "- gated: run against base_a: identical\n" in text
     assert "Recorded, below the effect gate: no_east_wall.changed_share" in text and "NOT SHOWN" not in text
 
 
@@ -860,33 +884,42 @@ def test_a_same_that_is_not_the_baseline_run_and_does_not_pass_fails_the_suite(t
     suite_env.setenv("FAKE_SHIFT", "same")
     assert run_suite(rec, build) == 1
     err = capsys.readouterr().err
-    assert "same: expected pass" in err and "differs from the baseline" not in err
+    assert "same: expected pass" in err and "differs from the baseline run" in err
 
 
-def test_a_same_with_another_trajectory_and_an_identical_pcd_does_not_fail_and_says_not_shown(tmp_path, suite_env, capsys):
+def test_a_same_with_another_trajectory_and_an_identical_map_fails_the_suite(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
     suite_env.setenv("FAKE_TINY", "same")  # passes every accuracy check, not byte for byte
-    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    assert run_suite(rec, build) == 1
     report = load_report(rec)
     both = report["summary"]["same_vs_baseline"]
-    assert report["failures"] == [] and report["summary"]["same_identity"] == "not_shown"
+    assert report["failures"] == ["same: differs from the baseline run (one thread, no tolerance): traj_localization.txt: bytes differ"]
+    assert report["summary"]["same_identity"] == "not_identical" and report["summary"]["same_map"] == "identical"
     assert both["trajectory_bytes_equal"] is False and both["position_diff_max_m"] == pytest.approx(1e-6, abs=1e-7)
     assert both["ate_trans_max_m"][0] is not None and both["states"][0] == both["states"][1]
     text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
-    assert text.startswith("# Scenarios: mapchange\n\nNOT SHOWN: same is not identical to the baseline\n")
-    # the compiled map is identical to ref here: the text must not blame the compiler
-    assert "identical to `ref`: the difference is not explained by the map" in text and "#106" not in text
+    assert "`same` against the baseline: not_identical" in text and "gated: compiled map against `ref`: identical\n" in text
+    assert "gated: run against base_a: traj_localization.txt: bytes differ" in text
     assert "largest position difference to base_a: 1e-06 m" in text and "ATE max: base_a" in text and "states: base_a" in text
-    assert "compiled map of `same` against `ref`: identical" in text
 
 
-def test_a_same_whose_compiled_map_has_other_files_than_ref_is_recorded_and_not_gated(tmp_path, suite_env, capsys):
+def test_a_same_whose_compiled_map_has_other_files_than_ref_fails_the_suite(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
-    suite_env.setenv("FAKE_TINY", "same")
     suite_env.setenv("FAKE_COMPILER_NOISE", "/same/")
-    assert run_suite(rec, build) == 0, capsys.readouterr().err
-    assert load_report(rec)["summary"]["same_map"] == "different" and load_report(rec)["failures"] == []
-    assert "compiled map of `same` against `ref`: different" in (rec / "scenarios" / "mapchange" / "results.md").read_text()
+    assert run_suite(rec, build) == 1
+    assert load_report(rec)["failures"] == ["same: the compiled map is not byte-identical to `ref` (different)"]
+
+
+@pytest.mark.parametrize("variable", ["FAKE_COMPILER_SHUFFLE", "FAKE_COMPILER_MOVE"])
+def test_two_compiles_of_ref_that_differ_end_the_suite_in_error_before_any_replay(tmp_path, suite_env, capsys, variable):
+    rec, build = write_recording(tmp_path)
+    suite_env.setenv(variable, "/ref/map_b")
+    assert run_suite(rec, build) == 1
+    captured = capsys.readouterr()
+    assert "error: ref: two compiles of the recording's PCD are not byte-identical (one thread): " in captured.err
+    assert "000000/points_compact.bin" in captured.err and "PASS" not in captured.out and "FAIL:" not in captured.err
+    out = rec / "scenarios" / "mapchange"
+    assert not (out / "results.json").exists() and not (out / "runs").exists()
 
 
 def test_a_baseline_that_is_not_deterministic_ends_the_suite_in_error(tmp_path, suite_env, capsys):
@@ -947,34 +980,33 @@ def test_a_reordered_pcd_for_same_fails_the_gate_on_the_pcd(tmp_path, suite_env,
     assert load_report(rec)["summary"]["same_pcd"] == "reordered"
 
 
-def test_a_same_map_compiled_in_another_order_is_recorded_with_its_relation(tmp_path, suite_env, capsys):
+def test_a_same_map_compiled_in_another_order_fails_with_its_relation(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
     suite_env.setenv("FAKE_COMPILER_SHUFFLE", "/variants/same/")
-    suite_env.setenv("FAKE_TINY", "same")
-    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    assert run_suite(rec, build) == 1
+    assert load_report(rec)["failures"] == ["same: the compiled map is not byte-identical to `ref` (reordered)"]
     summary = load_report(rec)["summary"]
     assert summary["same_pcd"] == "identical" and summary["same_map"] == "reordered" and summary["ref_map"] == "identical"
-    assert summary["same_identity"] == "not_shown" and summary["same_diffs"] != []
+    assert summary["same_identity"] == "not_identical" and summary["same_diffs"] == []
     detail = summary["map_details"]["same"]
     assert detail["tiles"] == 1 and detail["tiles_equal_rows"] == 1 and detail["unmatched_rows"] == 0
     text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
-    assert "compiled map of `same` against `ref`: reordered; 1 of 1 tiles with bit-equal rows" in text
-    assert "is not identical to `ref`: map_compiler output is not reproducible (#106)" in text
+    assert "compiled map against `ref`: reordered; 1 of 1 tiles with bit-equal rows" in text
 
 
-def test_a_reference_map_in_another_order_is_recorded_and_not_gated(tmp_path, suite_env, capsys):
+def test_a_reference_map_in_another_order_than_the_recordings_map_is_recorded_and_not_gated(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
-    suite_env.setenv("FAKE_COMPILER_SHUFFLE", "/ref/")
+    suite_env.setenv("FAKE_COMPILER_SHUFFLE", "/scenarios/mapchange/")  # every map of the run, not the recording's map/
     assert run_suite(rec, build) == 0, capsys.readouterr().err
     summary = load_report(rec)["summary"]
-    assert summary["ref_map"] == "reordered" and summary["same_map"] == "reordered"
+    assert summary["ref_map"] == "reordered" and summary["same_map"] == "identical"
     assert "against the recording's map/: reordered" in (rec / "scenarios" / "mapchange" / "results.md").read_text()
 
 
-@pytest.mark.parametrize("variable,where", [("FAKE_COMPILER_COVSWAP", "/ref/"), ("FAKE_COMPILER_MOVE", "/ref/")])
-def test_a_reference_map_with_other_rows_is_recorded_with_the_distance_and_not_gated(tmp_path, suite_env, capsys, variable, where):
+@pytest.mark.parametrize("variable", ["FAKE_COMPILER_COVSWAP", "FAKE_COMPILER_MOVE"])
+def test_a_reference_map_with_other_rows_is_recorded_with_the_distance_and_not_gated(tmp_path, suite_env, capsys, variable):
     rec, build = write_recording(tmp_path)
-    suite_env.setenv(variable, where)
+    suite_env.setenv(variable, "/scenarios/mapchange/")
     assert run_suite(rec, build) == 0, capsys.readouterr().err
     summary = load_report(rec)["summary"]
     detail = summary["map_details"]["ref"]
@@ -1401,10 +1433,10 @@ def test_the_map_compiler_gets_the_arguments_of_localize_sh(tmp_path):
     ctx = {"map_compiler": str(fake), "timeout": 60}
     mapchange.compile_map(ctx, str(tmp_path / "in.pcd"), str(tmp_path / "out"), str(tmp_path / "log"))
     argv = json.load(open(tmp_path / "out" / "argv.json"))
-    assert argv == [str(tmp_path / "in.pcd"), str(tmp_path / "out"), "--grid-size", "50", "--voxel-size", "0.1"]
+    assert argv == [str(tmp_path / "in.pcd"), str(tmp_path / "out"), "--grid-size", "50", "--voxel-size", "0.1", "--num-threads", "1"]
     script = open(os.path.join(REPO, "sim", "scripts", "localize.sh")).read()
     found = re.search(r"map_compiler\"? \"[^\"]+\" \"[^\"]+\" --grid-size (\S+) --voxel-size (\S+)", script)
-    assert found and list(found.groups()) == argv[3::2]
+    assert found and list(found.groups()) == argv[3:6:2]
 
 
 def test_a_variant_that_the_world_does_not_have_or_that_is_missing_refuses_the_suite(tmp_path, suite_env, capsys):
@@ -1470,7 +1502,7 @@ def test_a_same_without_a_trajectory_is_an_error_and_the_results_are_still_writt
     out = rec / "scenarios" / "mapchange"
     report = json.load(open(out / "results.json"))
     assert any("has no traj_localization.txt" in f for f in report["failures"]) and len(report["results"]) == len(wv.VARIANTS)
-    assert report["summary"]["same_identity"] == "not_shown"
+    assert report["summary"]["same_identity"] == "not_identical"
     text = (out / "results.md").read_text()
     assert "FAIL: same: error: the run of `same` has no traj_localization.txt" in text and "| no_island |" in text
 

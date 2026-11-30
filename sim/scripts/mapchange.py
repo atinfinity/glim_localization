@@ -21,16 +21,19 @@ Pass conditions (exit 1 otherwise):
     or a short replay fails the suite and never counts as a result;
   - every run uses a derived config with every `*num_threads` key set to 1 (a run with 2 threads is not byte-deterministic);
     the recording's own map is replayed twice (base_a, base_b) and the suite ends in error if they differ;
+  - every map of the suite (`ref` twice and the variants) is compiled with --num-threads 1; with more threads the map_compiler
+    does not write the same files for the same input (#106);
   - the baseline is base_a, the first of two replays (base_a, base_b) of the recording on `ref`, the map that the suite
     compiles in the run from the recording's map.pcd with the binary and arguments it uses for the variants (not the
-    recording's own map/). The two replays must be byte-identical. `ref` against the recording's map/: the same
+    recording's own map/). The two replays must be byte-identical. `ref` is compiled twice and the two maps must be
+    byte-identical, else the suite ends in error before any replay. `ref` against the recording's map/: the same
     tile ids and the same number of points per tile (gated, else an error); recorded: tiles whose rows (point with covariance)
     are bit-equal after a joint sort, the number of rows that are not, the largest distance from such a point to the nearest
-    point of the other tile. The map_compiler is not reproducible (#106), so nothing more is gated on it;
-  - `same` passes and its PCD is byte-identical to the recording's (gated). When `same` is not identical to the baseline the
-    identity is NOT SHOWN: results.md begins with a line "NOT SHOWN: ..." and records, none of it gated, the map relation of
-    `same` to `ref` (as for `ref`), whether the trajectory bytes are equal, the largest position difference to base_a, the
-    ATE max and the state sequence of both. The exact comparison (scenarios.compare_runs) is recorded, not a condition;
+    point of the other tile. Nothing more is gated on it: it was compiled with other arguments by a binary that is not known;
+  - `same` passes, its PCD is byte-identical to the recording's, its compiled map is byte-identical to `ref`, and its run is
+    identical to base_a (scenarios.compare_runs: trajectory bytes; frames.csv as text except the three timing columns;
+    summary.json except the three timing keys), with no tolerance. Recorded as well: the largest position difference, the ATE
+    max and the state sequence of both;
   - `same` has a pierced_share of at most 0.005 (else the measure is broken, not a new reference);
   - every gated variant has an effect at least 0.02 above `same` in the direction it changes: changed_share for a removal,
     pierced_share for added boxes (both for a variant with both), else it fails as "no effect"; the variants in
@@ -404,16 +407,16 @@ def removal_check(maps, built, margin=0.02):
     return counts, failures
 
 
-def analyze(records, baseline, relation, built, same_diffs=None, same_map="identical", ref_map="identical", position_diff=None,
+def analyze(records, baseline, relation, built, same_diffs, same_map, ref_map="identical", position_diff=None,
             removal=None, details=None):
     """The pass conditions of the module docstring over the records of the variants: (summary, failures).
 
     baseline: {outcome, ate_trans_max_m, states, ...} of base_a, the first of the two replays of `ref`.
     relation: pcd_relation of the PCD of `same` against the recording's ("identical", "reordered", "different").
     built: variants.json of world_variant.py build.
-    same_diffs: scenarios.compare_runs(base_a, same), [] if equal, None if not compared; recorded, not gated.
-    same_map: map_detail relation of the compiled map of `same` against `ref`, recorded; ref_map: that of `ref` against the
-    recording's map/, "different" (tile ids or point counts) is an error.
+    same_diffs: scenarios.compare_runs(base_a, same), [] if equal, None if not compared; anything but [] is a failure.
+    same_map: map_detail relation of the compiled map of `same` against `ref`, anything but "identical" is a failure;
+    ref_map: that of `ref` against the recording's map/, "different" (tile ids or point counts) is an error.
     position_diff: the largest position difference [m] of same against base_a, recorded.
     removal: (counts, failures) of removal_check (None: not run, a failure).
     details: {"ref": map_detail, "same": map_detail}, recorded."""
@@ -443,7 +446,13 @@ def analyze(records, baseline, relation, built, same_diffs=None, same_map="ident
                             f"the map)")
         if same["outcome"] != "pass":
             failures.append(f"same: expected pass, got {same['outcome']}")
-        identity = "identical" if same_diffs == [] else "not_shown"
+        if same_map != "identical":
+            failures.append(f"same: the compiled map is not byte-identical to `ref` ({same_map})")
+        if same_diffs is None:
+            failures.append("same: error: the run was not compared with the baseline run")
+        elif same_diffs:
+            failures.append(f"same: differs from the baseline run (one thread, no tolerance): {'; '.join(same_diffs)}")
+        identity = "identical" if relation == "identical" and same_map == "identical" and same_diffs == [] else "not_identical"
         if same.get("pierced_share") is None:
             failures.append("same: pierced_share was not measured")
         elif same["pierced_share"] > SAME_PIERCED_MAX:
@@ -499,15 +508,29 @@ def analyze(records, baseline, relation, built, same_diffs=None, same_map="ident
 # Running
 # ---------------------------------------------------------------------------------------------------------
 
-COMPILE_ARGS = ("--grid-size", "50", "--voxel-size", "0.1")
+COMPILE_ARGS = ("--grid-size", "50", "--voxel-size", "0.1", "--num-threads", "1")
 
 
 def compile_map(ctx, pcd, map_dir, log):
-    """map_compiler with the arguments of sim/scripts/localize.sh (without --export-pcd); raises RuntimeError on failure."""
+    """map_compiler with the arguments of sim/scripts/localize.sh (without --export-pcd) and one thread; raises RuntimeError on
+    failure."""
     shutil.rmtree(map_dir, ignore_errors=True)
     rc = sc.rr.run_logged([ctx["map_compiler"], pcd, map_dir, *COMPILE_ARGS], log, ctx["timeout"])
     if rc != 0 or not os.path.isdir(map_dir):
         raise RuntimeError(f"map_compiler exit {rc} for {pcd} ({log})")
+
+
+def compile_reference(ctx, pcd, root):
+    """Compile `ref` twice from the same PCD (root/map and root/map_b); RuntimeError when the two maps are not byte-identical.
+    Returns (map directory, [tree sha256 of both])."""
+    dirs = [os.path.join(root, name) for name in ("map", "map_b")]
+    os.makedirs(root)
+    for path in dirs:
+        compile_map(ctx, pcd, path, os.path.join(root, f"{os.path.basename(path)}_compiler.log"))
+    differing = sc.compare_trees(*dirs)
+    if differing:
+        raise RuntimeError(f"ref: two compiles of the recording's PCD are not byte-identical (one thread): {', '.join(differing)}")
+    return dirs[0], [sc.tree_sha256(path) for path in dirs]
 
 
 def run_variant(name, ctx):
@@ -558,42 +581,39 @@ def fmt(value, digits=3):
 def _detail_text(detail):
     if not detail:
         return "not measured"
+    if detail["relation"] == "identical":  # every file byte-equal: the rows were not compared one by one
+        return "identical"
     distance = detail.get("max_unmatched_distance_m")
     return (f"{detail['relation']}; {detail['tiles_equal_rows']} of {detail['tiles']} tiles with bit-equal rows after the joint "
             f"sort, {detail['unmatched_rows']} rows not in the other tile, largest distance of such a point to the nearest point "
             f"of the other tile {'not measured' if distance is None else format(distance, '.3g') + ' m'}")
 
 
-def _not_shown_lines(summary):
-    """The first lines of results.md when `same` is not identical to the baseline."""
+def _same_lines(summary):
+    """The comparison of `same` with the baseline in results.md (the gated values and the recorded ones)."""
     both = summary.get("same_vs_baseline") or {}
     details = summary.get("map_details") or {}
     ate = both.get("ate_trans_max_m") or [None, None]
     states = both.get("states") or [None, None]
     diff = both.get("position_diff_max_m")
-    same_map = summary.get("same_map")
-    cause = ("The compiled map of `same` is not identical to `ref`: map_compiler output is not reproducible (#106)."
-             if same_map != "identical" else
-             "The compiled map of `same` is identical to `ref`: the difference is not explained by the map.")
-    return ["NOT SHOWN: same is not identical to the baseline", "", cause, "",
-            "Recorded, none of it gated:",
-            f"- PCD of `same` against the recording's: {summary.get('same_pcd')} (gated: must be identical)",
-            f"- compiled map of `same` against `ref`: {_detail_text(details.get('same'))}",
-            f"- trajectory bytes equal to base_a: {both.get('trajectory_bytes_equal')}; other differences of the run: "
-            f"{'; '.join(both.get('differences') or []) or 'none'}",
-            f"- largest position difference to base_a: {'-' if diff is None else format(diff, '.3g')} m",
-            f"- ATE max: base_a {fmt(ate[0], 6)} m, same {fmt(ate[1], 6)} m",
-            f"- states: base_a {states[0]!r}; same {states[1]!r}", ""]
+    differences = both.get("differences")
+    return [f"`same` against the baseline: {summary.get('same_identity')}", "",
+            f"- gated: PCD against the recording's: {summary.get('same_pcd')}",
+            f"- gated: compiled map against `ref`: {_detail_text(details.get('same'))}",
+            f"- gated: run against base_a: {'not compared' if differences is None else '; '.join(differences) or 'identical'}",
+            f"- recorded: largest position difference to base_a: {'-' if diff is None else format(diff, '.3g')} m",
+            f"- recorded: ATE max: base_a {fmt(ate[0], 6)} m, same {fmt(ate[1], 6)} m",
+            f"- recorded: states: base_a {states[0]!r}; same {states[1]!r}", ""]
 
 
 def render_markdown(report):
     summary = report["summary"]
     lines = ["# Scenarios: mapchange", "",
-             f"Reference map `ref` (compiled in this run from the recording's map.pcd, tree sha256 `{summary.get('ref_map_sha256')}`) "
+             f"Reference map `ref` (compiled twice in this run from the recording's map.pcd with one thread, byte-identical, tree "
+             f"sha256 `{summary.get('ref_map_sha256')}`) "
              f"against the recording's map/: {_detail_text((summary.get('map_details') or {}).get('ref'))}. base_a and base_b replay "
              f"against `ref`.", ""]
-    if summary.get("same_identity") == "not_shown":
-        lines[2:2] = _not_shown_lines(summary)
+    lines += _same_lines(summary)
     lines += [
              f"Recording dataset sha256 `{report['dataset_sha256']}`, map `{report['map_sha256']}`, config "
              f"`{report['config_sha256']}`. Code commit `{report['code_commit']}`, replay `{report['replay_sha256']}`.", ""]
@@ -663,11 +683,8 @@ def run(args):
     try:
         ctx["thread_keys"] = sc.one_thread_config(os.path.join(rec, "config"), os.path.join(out, "config"))
         ctx["config"] = os.path.join(out, "config")
-        ref_dir = os.path.join(out, "ref", "map")
-        os.makedirs(os.path.dirname(ref_dir))
-        compile_map(ctx, os.path.join(rec, "map.pcd"), ref_dir, os.path.join(out, "ref", "map_compiler.log"))
+        ref_dir, ref_shas = compile_reference(ctx, os.path.join(rec, "map.pcd"), os.path.join(out, "ref"))
         ref_detail = map_detail(os.path.join(rec, "map"), ref_dir)
-        ref_sha = sc.tree_sha256(ref_dir)
         base_a, base_b = sc.double_baseline(ctx, ref_dir)
     except (RuntimeError, OSError) as error:  # BaselineError is a RuntimeError
         sys.stderr.write(f"error: {error}\n")
@@ -699,7 +716,7 @@ def run(args):
     summary, failures = analyze(records, baseline, relation, built, same_diffs, same_detail["relation"], ref_detail["relation"],
                                 position_diff, removal, {"ref": ref_detail, "same": same_detail})
     failures.extend(same_missing)
-    summary.update(same_diffs=same_diffs, ref_map_sha256=ref_sha)
+    summary.update(same_diffs=same_diffs, ref_map_sha256=ref_shas[0], ref_map_sha256s=ref_shas)
     report = {
         "suite": "mapchange", "machine": sc.platform.machine(), "dataset_sha256": sc.tree_sha256(data),
         "map_sha256": sc.tree_sha256(os.path.join(rec, "map")), "config_sha256": sc.tree_sha256(os.path.join(rec, "config")),
