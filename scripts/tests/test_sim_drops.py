@@ -302,7 +302,7 @@ def test_the_pins_are_the_pinned_ones():
         for dur in ("0p6", "2p0"):
             assert by[f"imu_{place}_{dur}"] == ["exit_3"]
         for dur in ("0p1", "0p3", "0p45"):
-            assert by[f"imu_{place}_{dur}"] == (["resets_1"] if place == "turn" else ["resets_1", "settled_within_3s"])
+            assert by[f"imu_{place}_{dur}"] == ["resets_1", "settled_within_3s"]
     assert by["abort_t20_0p3"] == ["exit_3"]
     assert by["frames_slalom_1"] == by["frames_turn_1"] == by["keep_2"] == ["evaluate_pass", "resets_0"]
     for name in ("frames_slalom_5", "frames_slalom_10", "frames_turn_30", "keep_3", "random_p10", "random_p30", "control_nothing"):
@@ -705,7 +705,7 @@ def test_a_lost_run_is_recorded_as_lost_and_satisfies_no_pin(tmp_path, suite_env
     assert results["frames_slalom_1"]["outcome"] == "lost" and results["frames_slalom_1"]["status"] == "error"
     assert results["imu_turn_0p3"]["outcome"] == "lost" and results["imu_turn_0p3"]["status"] == "error"
     assert any("ended LOST" in p for p in results["imu_turn_0p3"]["problems"])
-    assert results["imu_turn_0p3"]["pins"] == {"resets_1": "fail"}
+    assert results["imu_turn_0p3"]["pins"] == {"resets_1": "fail", "settled_within_3s": "fail"}
     # the numbers of the part that was estimated are evaluated (--allow-incomplete): without it evaluate.py has nothing to compare
     assert results["imu_turn_0p3"]["ate_trans_max_m"] is not None and results["imu_turn_0p3"]["eval_exit"] is not None
 

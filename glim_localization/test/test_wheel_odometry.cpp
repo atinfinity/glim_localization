@@ -13,6 +13,9 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <spdlog/sinks/ringbuffer_sink.h>
+#include <spdlog/spdlog.h>
+
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/slam/BetweenFactor.h>
@@ -812,10 +815,17 @@ double wrap_angle(double angle) {
   return std::atan2(std::sin(angle), std::cos(angle));
 }
 
-/// The reset state of today's IMU gap path: the last pose moved by its velocity, the orientation held
-Eigen::Isometry3d constant_velocity_reset(const glim::EstimationFrame& last, double stamp) {
+/// The reset state without the wheels: the last pose moved with the velocity constant in the body frame, turning at
+/// yaw_rate (0: straight, the orientation held)
+Eigen::Isometry3d constant_body_velocity_reset(const glim::EstimationFrame& last, double stamp, double yaw_rate) {
+  constexpr int kSteps = 1000;
+  const double dt = (stamp - last.stamp) / kSteps;
+  const auto turn = [&](double t) { return Eigen::AngleAxisd(yaw_rate * t, Eigen::Vector3d::UnitZ()).toRotationMatrix(); };
   Eigen::Isometry3d T = last.T_world_imu;
-  T.translation() += last.v_world_imu * (stamp - last.stamp);
+  for (int i = 0; i < kSteps; i++) {
+    T.translation() += last.T_world_imu.linear() * turn((i + 0.5) * dt) * last.T_world_imu.linear().transpose() * last.v_world_imu * dt;
+  }
+  T.linear() = last.T_world_imu.linear() * turn(stamp - last.stamp);
   return T;
 }
 
@@ -850,14 +860,20 @@ protected:
   }
 
   /// Feed the frames in [kGapStartTime, kGapEndTime] with the trajectory's IMU (none in [kGapBegin, kGapEnd) unless
-  /// drop_imu is false) and the given wheel samples, as feed() does
+  /// drop_imu is false) and the given wheel samples, as feed() does. The IMU has the bias params.imu_bias. stale_imu
+  /// samples at 100 s and later come first: the IMU clock then restarts before the first pose
   static GapRun run_gap(
     const OdometryEstimationLocalizationCPU::Params& params,
     const Trajectory& T_world_imu,
     const WheelSamples* wheel,
-    bool drop_imu = true) {
+    bool drop_imu = true,
+    const std::function<void(OdometryEstimationLocalizationCPU&, double)>& before_frame = nullptr,
+    int stale_imu = 0) {
     const auto imu = make_trajectory_imu(T_world_imu, kGapStartTime - 0.2, kGapEndTime + 0.05);
     OdometryEstimationLocalizationCPU odometry(params, *far_map_);
+    for (int i = 0; i < stale_imu; i++) {
+      odometry.insert_imu(100.0 + 0.01 * i, Eigen::Vector3d(0.0, 0.0, 9.81), Eigen::Vector3d::Zero());
+    }
     GapRun run;
     size_t imu_cursor = 0;
     size_t wheel_cursor = 0;
@@ -876,12 +892,15 @@ protected:
       for (; imu_cursor < imu.size() && imu[imu_cursor].stamp <= frame->stamp + 0.02; imu_cursor++) {
         const auto& sample = imu[imu_cursor];
         if (!drop_imu || sample.stamp < kGapBegin - 1e-9 || sample.stamp >= kGapEnd - 1e-9) {
-          odometry.insert_imu(sample.stamp, sample.linear_acc, sample.angular_vel);
+          odometry.insert_imu(sample.stamp, sample.linear_acc + params.imu_bias.head<3>(), sample.angular_vel + params.imu_bias.tail<3>());
         }
       }
       for (; wheel && wheel_cursor < wheel->size() && (*wheel)[wheel_cursor].stamp <= frame->stamp + 0.02; wheel_cursor++) {
         const auto& sample = (*wheel)[wheel_cursor];
         odometry.insert_wheel_odom(sample.stamp, sample.linear, sample.angular);
+      }
+      if (before_frame) {
+        before_frame(odometry, frame->stamp);
       }
       const auto estimate = odometry.insert_frame(frame, marginalized);
       if (!estimate) {
@@ -929,15 +948,18 @@ protected:
     EXPECT_NEAR(run.estimates.back()->stamp, kGapEndTime, 1e-6);
   }
 
-  /// The reset frame is today's constant velocity extrapolation of the last estimate. The first frame is the
+  /// The reset frame is the gyro extrapolation of the last estimate (constant yaw rate). The first frame is the
   /// optimized prior with the IMU factors of its own interval, so it sits a little off the prior: up to 0.3 mrad and
-  /// 5 mm/s here. The wheel extrapolation is centimeters and degrees away in every case below.
-  static void expect_constant_velocity_reset(const GapRun& run) {
+  /// 5 mm/s here.
+  static void expect_gyro_reset(const GapRun& run, double yaw_rate) {
     ASSERT_TRUE(run.before && run.after);
-    const Eigen::Isometry3d expected = constant_velocity_reset(*run.before, run.after->stamp);
-    EXPECT_LT((run.after->T_world_imu.translation() - expected.translation()).norm(), 1e-3);
+    const Eigen::Isometry3d expected = constant_body_velocity_reset(*run.before, run.after->stamp, yaw_rate);
+    // The bridge takes one step along the chord direction across the hole: (w * dt)^2 / 24 of the arc too long
+    const double hole = kGapEnd - kGapBegin + 0.01;
+    const double step_error = yaw_rate * yaw_rate * hole * hole / 24.0 * run.before->v_world_imu.norm() * hole;
+    EXPECT_LT((run.after->T_world_imu.translation() - expected.translation()).norm(), 1e-3 + step_error);
     EXPECT_LT(Eigen::AngleAxisd(expected.linear().transpose() * run.after->T_world_imu.linear()).angle(), 2e-3);
-    EXPECT_LT((run.after->v_world_imu - run.before->v_world_imu).norm(), 2e-2);
+    EXPECT_LT((run.after->v_world_imu - expected.linear() * run.before->T_world_imu.linear().transpose() * run.before->v_world_imu).norm(), 2e-2);
   }
 
   /// With the key on the reset frame is far closer to the truth, and so are the frames after it
@@ -948,7 +970,7 @@ protected:
     EXPECT_TRUE(on.used_wheel);
     EXPECT_EQ(off.extrapolation, ResetExtrapolation::NONE);
     EXPECT_EQ(on.extrapolation, ResetExtrapolation::WHEEL);
-    expect_constant_velocity_reset(off);
+    expect_gyro_reset(off, 0.0);
     EXPECT_LT(on.translation_error, 0.05);
     EXPECT_LT(on.translation_error, 0.25 * off.translation_error);
     EXPECT_LT(on.velocity_error, 0.1);
@@ -996,7 +1018,7 @@ TEST_F(WheelGapResetTest, ExtrapolatesWithTheWheelsWhileBraking) {
   expect_wheel_reset_better(off, on);
 }
 
-// Turning through the gap: the held orientation misses the turn, and the position and velocity miss the arc
+// Turning through the gap at a constant rate and speed: the gyro bridges the turn without the wheels, so both are good
 TEST_F(WheelGapResetTest, ExtrapolatesWithTheWheelsWhileTurning) {
   const Trajectory trajectory = turning_T_world_imu;
   const WheelSamples wheel = make_trajectory_wheel(trajectory, kGapStartTime - 0.2, kGapEndTime + 0.05, test_T_imu_base());
@@ -1004,9 +1026,15 @@ TEST_F(WheelGapResetTest, ExtrapolatesWithTheWheelsWhileTurning) {
   const GapRun on = run_gap(gap_params(trajectory, true), trajectory, &wheel);
   print("turning, key off", off);
   print("turning, key on", on);
-  expect_wheel_reset_better(off, on);
-  EXPECT_GT(off.yaw_error, 10.0);  // 0.32 rad of turn held
-  EXPECT_LT(on.yaw_error, 0.1 * off.yaw_error);
+  expect_gyro_reset(off, 0.8);
+  EXPECT_EQ(off.extrapolation, ResetExtrapolation::NONE);
+  EXPECT_EQ(on.extrapolation, ResetExtrapolation::WHEEL);
+  for (const auto* run : {&off, &on}) {
+    expect_one_gap_reset(*run);
+    EXPECT_LT(run->translation_error, 0.05);
+    EXPECT_LT(run->velocity_error, 0.1);
+    EXPECT_LT(run->yaw_error, 0.5);
+  }
 }
 
 // Without wheel_odom_enabled the key does nothing: bit-identical to the key off, with the samples fed (and dropped)
@@ -1020,7 +1048,7 @@ TEST_F(WheelGapResetTest, KeyWithoutWheelOdometryIsIdentical) {
   const GapRun reference = run_gap(off, trajectory, &wheel);
   const GapRun keyed = run_gap(on, trajectory, &wheel);
   expect_one_gap_reset(reference);
-  expect_constant_velocity_reset(reference);
+  expect_gyro_reset(reference, 0.8);
   EXPECT_FALSE(keyed.used_wheel);
   EXPECT_EQ(keyed.extrapolation, ResetExtrapolation::NONE);
   ASSERT_EQ(keyed.estimates.size(), reference.estimates.size());
@@ -1030,7 +1058,7 @@ TEST_F(WheelGapResetTest, KeyWithoutWheelOdometryIsIdentical) {
   }
 }
 
-// Without samples, or with a hole above wheel_odom_max_gap across the gap, the reset falls back to today's path
+// Without samples, or with a hole above wheel_odom_max_gap across the gap, the reset falls back to the gyro
 TEST_F(WheelGapResetTest, FallsBackWithoutWheelCoverage) {
   const Trajectory trajectory = braking_T_world_imu;
   const WheelSamples wheel = make_trajectory_wheel(trajectory, kGapStartTime - 0.2, kGapEndTime + 0.05, test_T_imu_base());
@@ -1045,7 +1073,7 @@ TEST_F(WheelGapResetTest, FallsBackWithoutWheelCoverage) {
     expect_one_gap_reset(*run);
     EXPECT_FALSE(run->used_wheel);
     EXPECT_EQ(run->extrapolation, ResetExtrapolation::NO_COVERAGE);
-    expect_constant_velocity_reset(*run);
+    expect_gyro_reset(*run, 0.0);
   }
 }
 
@@ -1063,7 +1091,7 @@ TEST_F(WheelGapResetTest, FallsBackOnAnInvalidWheelState) {
   expect_one_gap_reset(run);
   EXPECT_FALSE(run.used_wheel);
   EXPECT_EQ(run.extrapolation, ResetExtrapolation::INVALID);
-  expect_constant_velocity_reset(run);
+  expect_gyro_reset(run, 0.8);
 }
 
 // With wheel odometry on and no IMU gap, no reset happens, so the key changes nothing: bit-identical estimates
@@ -1174,4 +1202,108 @@ TEST_F(WheelGapResetTest, PersistentSlipFromTheGapIsNotCaught) {
   EXPECT_EQ(off.extrapolation, ResetExtrapolation::NONE);
   EXPECT_EQ(on.extrapolation, ResetExtrapolation::WHEEL);
   EXPECT_GT(on.translation_error, 2.0 * off.translation_error);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// IMU gap self-reset without wheels: the gyro bridges the gap
+
+namespace {
+
+/// A circle at 1 m/s and 0.6 rad/s
+Eigen::Isometry3d slow_turn_T_world_imu(double t) {
+  constexpr double kRadius = 1.0 / 0.6;
+  const double yaw = 0.6 * t;
+  return make_pose(Eigen::Vector3d(5.0 + kRadius * std::sin(yaw), -kRadius * std::cos(yaw), 1.0), yaw);
+}
+
+/// The warnings with text that fn logs
+template <typename Fn>
+int count_warnings(const std::string& text, Fn fn) {
+  const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(1000);
+  auto& sinks = spdlog::default_logger()->sinks();
+  sinks.push_back(sink);
+  fn();
+  sinks.erase(std::remove(sinks.begin(), sinks.end(), sink), sinks.end());
+  const auto lines = sink->last_raw();
+  return static_cast<int>(std::count_if(lines.begin(), lines.end(), [&](const auto& line) {
+    return line.level == spdlog::level::warn && std::string(line.payload.begin(), line.payload.end()).find(text) != std::string::npos;
+  }));
+}
+
+}  // namespace
+
+// The last pose stays at 5.2 s while four frames are dropped: the gyro must reach back over all of them
+TEST_F(WheelGapResetTest, GyroBridgesATurn) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  GapRun run;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr); }), 0);
+  print("slow turn", run);
+  expect_one_gap_reset(run);
+  EXPECT_EQ(run.extrapolation, ResetExtrapolation::NONE);
+  EXPECT_LT(run.yaw_error, 1.0);
+  EXPECT_LT(run.translation_error, 0.03);
+  const Eigen::Vector3d v_true = trajectory_velocity(trajectory, run.after->stamp);
+  EXPECT_LT(std::acos(v_true.normalized().dot(run.after->v_world_imu.normalized())) * 180.0 / M_PI, 2.0);
+}
+
+// The bridge removes the gyro bias, not the accelerometer bias (which comes first in imu_bias)
+TEST_F(WheelGapResetTest, GyroBridgeRemovesTheGyroBias) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  params.imu_bias << 0.05, -0.03, -0.1, 0.01, -0.02, 0.2;
+  const GapRun run = run_gap(params, trajectory, nullptr);
+  print("slow turn, IMU bias", run);
+  expect_one_gap_reset(run);
+  EXPECT_LT(run.yaw_error, 1.0);  // A wrong yaw rate bias: 0.3 to 0.4 rad/s over 0.5 s, more than 8 deg
+  EXPECT_LT(run.translation_error, 0.03);
+}
+
+// The IMU clock restarts before the first pose (no LOST, no reset): the gyro of the old clock must not block the bridge
+TEST_F(WheelGapResetTest, GyroBridgesATurnAfterAnImuClockRestart) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  GapRun run;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, nullptr, 20); }), 0);
+  print("slow turn, IMU clock restart", run);
+  expect_one_gap_reset(run);
+  EXPECT_LT(run.yaw_error, 1.0);
+  EXPECT_LT(run.translation_error, 0.03);
+}
+
+// Without a gap the gyro history changes nothing: the estimates are those without any gap policy
+TEST_F(WheelGapResetTest, GyroHistoryWithoutGapIsIdentical) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false, 1);
+  params.wheel_odom.enabled = false;
+  const GapRun run = run_gap(params, trajectory, nullptr, false);
+  params.on_imu_gap = "off";
+  const GapRun reference = run_gap(params, trajectory, nullptr, false);
+  EXPECT_EQ(run.status.reset_count, 0);
+  ASSERT_EQ(run.estimates.size(), reference.estimates.size());
+  for (size_t i = 0; i < run.estimates.size(); i++) {
+    EXPECT_EQ(run.estimates[i]->T_world_imu.matrix(), reference.estimates[i]->T_world_imu.matrix()) << "i=" << i;
+    EXPECT_EQ(run.estimates[i]->v_world_imu, reference.estimates[i]->v_world_imu) << "i=" << i;
+  }
+}
+
+// An external reset at the last frame before the gap forgets the gyro of that frame: the orientation is held, with one warning
+TEST_F(WheelGapResetTest, HoldsTheOrientationWithoutGyroCover) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  const auto reset_before_gap = [&](OdometryEstimationLocalizationCPU& odometry, double stamp) {
+    if (std::abs(stamp - (kResetStamp - 0.5)) < 1e-6) {
+      ASSERT_TRUE(odometry.reset(trajectory(stamp), trajectory_velocity(trajectory, stamp)));
+    }
+  };
+  GapRun run;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, reset_before_gap); }), 1);
+  print("slow turn, no gyro cover", run);
+  EXPECT_EQ(run.status.reset_count, 2);
+  expect_gyro_reset(run, 0.0);  // Held: no turn
+  EXPECT_GT(run.yaw_error, 15.0);
 }

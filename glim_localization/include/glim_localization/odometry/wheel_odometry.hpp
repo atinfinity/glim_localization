@@ -51,7 +51,7 @@ struct WheelOdometryParams {
   /// it above the longest expected slip (the default is 2 s at 10 Hz).
   int gate_readmit_frames = 20;
   /// IMU gap self-reset: move the last pose to the reset frame with the wheel motion and take the velocity from the
-  /// wheel twist, instead of the constant velocity and held orientation. Falls back to those (with a warning) when the
+  /// wheel twist, instead of the gyro and the last speed. Falls back to those (with a warning) when the
   /// samples do not cover the interval within max_gap, the result is not a valid reset, or the wheels disagree with
   /// the last estimate (see the slip check in OdometryEstimationLocalization). No effect unless enabled.
   bool reset_extrapolation = false;
