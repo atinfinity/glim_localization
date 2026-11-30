@@ -26,6 +26,10 @@
 # Every run plays the bag at 1x with its node, the recorder and the player in one container
 # (ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST). bench/host.json records the CPU, nproc, the image IDs,
 # their ROS and Fast DDS package versions and the commit.
+# SIM_BENCH_GPU=1 adds the method glim_gpu (the GPU odometry), last in every round, on an amd64 host with an NVIDIA
+# GPU. It needs the CUDA image, which this script does not build (docker compose -f docker/sim/compose.yaml build
+# loc-cuda), builds in its own volume in step 3 (bench/build_cuda.log) and runs in the service loc-cuda. A compute
+# process of anybody on the GPU stops the script at the start and fails a glim_gpu run before it begins.
 # COMPOSE_PROJECT_NAME selects the compose project (its volumes); the default is glim_localization_sim.
 set -euo pipefail
 
@@ -38,6 +42,8 @@ maps="${3:-}"
 [[ "${runs}" =~ ^[1-9][0-9]*$ ]] || { echo "sim_benchmark: runs must be a positive integer" >&2; exit 2; }
 [[ -z "${maps}" || "${maps}" =~ ^[a-z][a-z0-9_]*(,[a-z][a-z0-9_]*)*$ ]] \
   || { echo "sim_benchmark: maps must be a comma list of variant names (lowercase, digits, _)" >&2; exit 2; }
+gpu="${SIM_BENCH_GPU:-0}"
+[[ "${gpu}" == 0 || "${gpu}" == 1 ]] || { echo "sim_benchmark: SIM_BENCH_GPU must be 0 or 1" >&2; exit 2; }
 host_out="${repo_root}/out/${name}"
 out="/ws/out/${name}"
 for f in .sim_eval_out config map map_export.pcd traj_gt.txt bag; do
@@ -58,6 +64,19 @@ run() {  # <service> <command...>
   "${compose[@]}" run --rm -T "$@"
 }
 
+cuda_image="${GLIM_LOC_CUDA_IMAGE:-glim_localization:dev-cuda}"
+gpu_idle() {  # no compute process on the GPU, of this user or another
+  local pids
+  pids="$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)" \
+    || { echo "FAIL: nvidia-smi does not work on this host" >&2; return 1; }
+  [[ -z "${pids}" ]] || { echo "FAIL: the GPU is in use" >&2; return 1; }
+}
+if [[ "${gpu}" == 1 ]]; then
+  gpu_idle || exit 1
+  docker image inspect "${cuda_image}" > /dev/null 2>&1 \
+    || { echo "FAIL: no image ${cuda_image}; build it first: docker compose -f docker/sim/compose.yaml build loc-cuda" >&2; exit 1; }
+fi
+
 start=${SECONDS}
 echo "sim_benchmark: 1/5 images"
 "${compose[@]}" build sim baseline
@@ -67,6 +86,12 @@ run sim bash -c 'rm -rf "$1/bench" && mkdir -p "$1/bench" && python3 sim/scripts
 echo "sim_benchmark: 3/5 build the core and the ROS packages (bench/build.log)"
 run loc bash -c '{ scripts/build_core.sh && scripts/build_colcon.sh; } > "$1/bench/build.log" 2>&1' _ "${out}" \
   || { echo "FAIL: build (out/${name}/bench/build.log)" >&2; exit 1; }
+if [[ "${gpu}" == 1 ]]; then
+  echo "sim_benchmark: 3/5 build them with CUDA (bench/build_cuda.log)"
+  run -e GLIM_LOC_REQUIRE_GPU=1 loc-cuda bash -c '{ scripts/check_cuda_image_inputs.sh && scripts/build_core.sh \
+    && scripts/build_colcon.sh; } > "$1/bench/build_cuda.log" 2>&1' _ "${out}" \
+    || { echo "FAIL: CUDA build (out/${name}/bench/build_cuda.log)" >&2; exit 1; }
+fi
 if [[ -n "${maps}" ]]; then
   echo "sim_benchmark: 3/5 compile the maps once each: ${maps} (bench/maps)"
   run loc bash -c 'env -u PYTHONPATH "${GLIM_LOC_PYTHON}" sim/scripts/bench_maps.py prepare "$1" "$2" > /dev/null' \
@@ -83,6 +108,7 @@ packages() {  # <image>: "package version" lines
 dev_image="${GLIM_LOC_IMAGE:-glim_localization:dev}"
 baseline_image="${GLIM_LOC_BASELINE_IMAGE:-glim_localization:baseline-lidarloc}"
 methods=(glim lidarloc lidarloc_noimu)
+[[ "${gpu}" != 1 ]] || methods+=(glim_gpu)  # last: the CPU methods keep their predecessors in every round
 dirty=false
 [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]] && dirty=true
 python3 - "$(nproc)" "$(LC_ALL=C lscpu | sed -n 's/^Model name: *//p' | head -n 1)" \
@@ -102,6 +128,10 @@ if variants:
     host["variants"] = variants.split(",")
 print(json.dumps(host, indent=2))
 PY
+if [[ "${gpu}" == 1 ]]; then
+  run loc-cuda python3 sim/scripts/bench_gpu.py host "${out}" "${cuda_image}" "$(image_id "${cuda_image}")" \
+    || { echo "FAIL: the GPU record of host.json" >&2; exit 1; }
+fi
 
 echo "sim_benchmark: 4/5 runs (${runs} per method, one at a time)"
 loadavg() { cut -d' ' -f1-3 /proc/loadavg; }  # 1, 5 and 15 minute load of the host (maps only)
@@ -109,7 +139,11 @@ run_method() {  # <method> <run> [variant]
   local method="$1" k="$2" before="" rc=0
   shift 2
   [[ $# -eq 0 ]] || before="$(loadavg)"
-  if [[ "${method}" == glim ]]; then
+  if [[ "${method}" == glim_gpu ]]; then
+    failure="nothing was run"
+    gpu_idle || return 1
+    run "${local_ros[@]}" loc-cuda sim/scripts/bench_run.sh "${out}" glim_gpu "${k}" "$@" || rc=$?
+  elif [[ "${method}" == glim ]]; then
     run "${local_ros[@]}" loc sim/scripts/bench_run.sh "${out}" glim "${k}" "$@" || rc=$?
   else
     run baseline sim/scripts/bench_run.sh "${out}" "${method}" "${k}" "$@" || rc=$?
