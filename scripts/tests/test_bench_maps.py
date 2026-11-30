@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -312,16 +313,23 @@ case "$1" in
     dest="$5"; src="$3/map_export.pcd"
     for ((i = 1; i < $#; i++)); do [[ "${!i}" == --map ]] && j=$((i + 1)) && src="${!j}"; done
     mkdir -p "$dest"; printf '{"source_map": "%s"}' "$src" > "$dest/overrides.json"; echo lidar ;;
-  */ros_config.py) mkdir -p "$3" ;;
+  */ros_config.py) mkdir -p "$3"; echo "${@:4}" > "$STUB_DIR/ros_config.args" ;;
   */bench_maps.py) if [[ "$2" == count ]]; then echo "${FAKE_BAG_CLOUDS:-5}"; else exec "$REAL_PY" "$@"; fi ;;
   *) exec "$REAL_PY" "$@" ;;
 esac
 """
 ROS2 = """#!/bin/bash
 case "$1" in
-  launch) echo "active: waiting for"; /bin/sleep 60 & p=$!; echo $p > "$STUB_DIR/node.pid"
-          trap 'kill $p; exit 0' TERM; wait $p; exit 0 ;;
-  bag) [[ -z "$STUB_KILL_NODE" ]] || kill "$(cat "$STUB_DIR/node.pid")"; /bin/sleep 0.2
+  launch) echo "active: waiting for"; echo "${STUB_BACKEND:-}"; 
+          # as the real one: TERM ends the launch and orphans the node, which handles TERM itself; the launch ends with it
+          (exec -a "${STUB_NODE_NAME:-/x/lib/glim_localization_ros2/glim_localization_node}" bash -c '
+            if [[ -n "$STUB_IGNORE_TERM" ]]; then trap "" TERM; else trap "exit 0" TERM; fi
+            echo $$ > "$STUB_DIR/node.pid"; for _ in $(seq 1200); do /bin/sleep 0.05; done') &
+          p=$!; trap 'exit 0' TERM; wait $p; exit 0 ;;
+  bag) lines() { cat "$STUB_SAMPLES" | wc -l; }
+       if [[ -n "$STUB_SAMPLES" ]]; then  # 12 more GPU samples
+         end=$(($(lines) + 12)); while (($(lines) < end)); do /bin/sleep 0.05; done; fi
+       [[ -z "$STUB_KILL_NODE" ]] || kill "$(cat "$STUB_DIR/node.pid")"; /bin/sleep 0.2
        [[ -z "$STUB_PLAY_FAIL" ]] || exit 1; exit 0 ;;
   pkg) echo "$STUB_DIR" ;;
   lifecycle) echo active ;;
@@ -330,6 +338,18 @@ esac
 PGREP = """#!/bin/bash
 for _ in $(seq 100); do [[ -s "$STUB_DIR/node.pid" ]] && cat "$STUB_DIR/node.pid" && exit 0; /bin/sleep 0.05; done
 exit 1
+"""
+# The host and the container: 500 MiB without the node, 900 MiB with it
+NVIDIA_SMI = """#!/bin/bash
+case "$1" in
+  -L) echo "GPU 0: test" ;;
+  --query-compute-apps=*)
+    [[ -z "$STUB_SMI_FAIL" ]] || exit 9
+    echo x >> "$STUB_DIR/idle.log"  # busy from the STUB_BUSY-th check on
+    [[ -z "$STUB_BUSY" || "$(cat "$STUB_DIR/idle.log" | wc -l)" -lt "$STUB_BUSY" ]] || echo "/opt/x/someone, 10"
+    [[ -z "$STUB_APPS" ]] || printf "$STUB_APPS" ;;
+  *) if kill -0 "$(cat "$STUB_DIR/node.pid" 2> /dev/null)" 2> /dev/null; then echo "900, 40"; else echo "500, 3"; fi ;;
+esac
 """
 RECORDER = r"""#!/usr/bin/env python3
 import json, os, signal, sys, time
@@ -361,7 +381,7 @@ def script(path, text, mode=0o755):
 def harness(tmp_path, rec):
     """bench_run.sh in a copy of the tree with stubs; rec is the out directory with maps prepared."""
     repo = tmp_path / "repo"
-    for name in ("bench_run.sh", "bench_maps.py"):
+    for name in ("bench_run.sh", "bench_maps.py", "bench_gpu.py"):
         script(repo / "sim" / "scripts" / name, open(os.path.join(REPO, "sim", "scripts", name)).read())
     script(repo / "sim" / "scripts" / "bench_recorder.py", RECORDER)
     bin_dir = tmp_path / "bin"
@@ -370,6 +390,7 @@ def harness(tmp_path, rec):
     script(bin_dir / "python3", SHIM)
     script(bin_dir / "ros2", ROS2)
     script(bin_dir / "pgrep", PGREP)
+    script(bin_dir / "nvidia-smi", NVIDIA_SMI)
     script(bin_dir / "sleep", "#!/bin/bash\nexec /bin/sleep 0.02\n")
     (stubs / "setup.bash").write_text("")
     for name in ("config",):
@@ -388,6 +409,12 @@ def harness(tmp_path, rec):
         cmd = ["bash", str(repo / "sim" / "scripts" / "bench_run.sh"), str(rec), method, str(run_no)]
         done = subprocess.run(cmd + ([variant] if variant else []), env=dict(env, **extra), capture_output=True,
                               text=True, check=False, timeout=60)
+        run.node_left = False
+        try:  # in the container the orphan ends with it
+            os.kill(int((stubs / "node.pid").read_text()), 9)
+            run.node_left = True
+        except OSError:
+            pass
         base = rec / "bench" / ("maps/" + variant if variant else "") / method / f"run{run_no}"
         return done, base
 
@@ -452,7 +479,9 @@ def test_a_bad_variant_name_runs_nothing(rec, harness):
 # sim_benchmark.sh with a docker stub: it logs the calls, runs the host side for real
 DOCKER = """#!/bin/bash
 echo "$*" >> "$STUB_DIR/docker.log"
+[[ -z "$STUB_NO_IMAGE" || "$*" != "image inspect $STUB_NO_IMAGE" ]] || exit 1
 [[ "$1" != image ]] || { echo sha256:abc; exit 0; }
+[[ -z "$STUB_CUDA_BUILD_FAIL" || "$*" != *build_cuda.log* ]] || exit 7
 [[ "$1" == compose ]] || exit 0
 case "$*" in
   *" build "*) exit 0 ;;
@@ -480,12 +509,18 @@ def session(tmp_path, rec):
     stubs = tmp_path / "sstubs"
     stubs.mkdir()
     script(bin_dir / "docker", DOCKER)
+    script(bin_dir / "nvidia-smi", NVIDIA_SMI)
     script(bin_dir / "nproc", "#!/bin/bash\necho 8\n")
     script(bin_dir / "lscpu", "#!/bin/bash\necho 'Model name: test cpu'\n")
     script(stubs / "pyrec", "#!/bin/bash\necho \"$@\" > \"$STUB_DIR/compare_args.txt\"\nexit ${STUB_COMPARE_EXIT:-0}\n")
-    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STUB_DIR=str(stubs))
+    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STUB_DIR=str(stubs), ROS_DOMAIN_ID="42",
+               GLIM_LOC_IMAGE="dev", GLIM_LOC_BASELINE_IMAGE="base", GLIM_LOC_CUDA_IMAGE="cuda")
+    for name in ("SIM_BENCH_GPU", "SIM_BENCH_GPU_ALLOW"):
+        env.pop(name, None)
 
     def go(*args, **extra):
+        for name in ("docker.log", "idle.log"):
+            (stubs / name).unlink(missing_ok=True)
         done = subprocess.run(["bash", str(repo / "scripts" / "sim_benchmark.sh"), *args], env=dict(env, **extra),
                               capture_output=True, text=True, check=False, timeout=120)
         log = (stubs / "docker.log").read_text().splitlines() if (stubs / "docker.log").exists() else []
@@ -560,3 +595,211 @@ def test_an_interrupt_or_a_failing_docker_stops_the_session(session, code):
     assert "STOPPED" in done.stderr
     assert len([line for line in log if "bench_run.sh" in line]) == 2  # glim, then the failing lidarloc
     assert not any("compare_methods.py" in line for line in log)
+
+
+# ---- the opt-in method glim_gpu (SIM_BENCH_GPU=1) ----
+def gpu_run(rec, harness, variant=None, **extra):
+    base = rec / "bench" / ("maps/" + variant if variant else "") / "glim_gpu" / "run1"
+    env = dict(GLIM_LOC_BUILD_WITH_CUDA="ON", STUB_BACKEND="[INFO] odometry backend: gpu", BENCH_GPU_INTERVAL="0.02",
+               STUB_SAMPLES=str(base / "gpu_samples.jsonl"))
+    return harness("glim_gpu", variant, **dict(env, **extra))
+
+
+@pytest.mark.parametrize("variant", [None, "walls"])
+def test_a_gpu_run_is_kept_with_its_record(rec, harness, variant):
+    done, base = gpu_run(rec, harness, variant)
+    assert done.returncode == 0, done.stderr
+    assert json.loads((base / "resources.json").read_text())["gpu"] == {
+        "backend": "gpu", "before_mib": 500, "peak_mib": 900, "after_mib": 500, "peak_delta_mib": 400,
+        "utilization_before": 3}
+    assert f"config_path:={base}/config/gpu map_path:=" in (base / "launch.txt").read_text()
+    assert (rec.parent / "stubs" / "ros_config.args").read_text() == "--gpu\n"
+    assert (base / "map_ref.json").exists() == bool(variant)
+
+
+@pytest.mark.parametrize("extra", [{"GLIM_LOC_BUILD_WITH_CUDA": "OFF"}, {"STUB_BACKEND": "odometry backend: cpu"},
+                                   {"FAKE_CLOUDS": "4"}, {"STUB_NODE_NAME": "/usr/bin/python3"}])
+def test_a_run_that_is_not_a_gpu_run_does_not_exist(rec, harness, extra):
+    done, base = gpu_run(rec, harness, **extra)
+    assert done.returncode == 1
+    assert not (base / "resources.json").exists()
+
+
+def test_the_after_sample_is_taken_without_the_node(rec, harness):
+    done, base = gpu_run(rec, harness)
+    assert done.returncode == 0, done.stderr
+    assert not harness.node_left
+    rows = [json.loads(line) for line in (base / "gpu_samples.jsonl").read_text().splitlines()]
+    assert (rows[-1]["kind"], rows[-1]["memory_mib"]) == ("after", 500)
+
+
+def test_a_node_that_ignores_term_is_killed_and_fails_the_run(rec, harness):
+    done, base = gpu_run(rec, harness, STUB_IGNORE_TERM="1")
+    assert done.returncode == 1 and "did not stop" in done.stderr
+    assert not (base / "resources.json").exists() and not harness.node_left
+
+
+def test_a_failed_gpu_run_stops_the_sampler(rec, harness):
+    _, base = gpu_run(rec, harness, FAKE_CLOUDS="4")
+    assert json.loads((base / "gpu_samples.jsonl").read_text().splitlines()[-1])["kind"] == "after"
+
+
+def test_a_cpu_run_still_stops_the_launch_only(rec, harness):
+    done, _ = harness("glim")
+    assert done.returncode == 0 and harness.node_left
+
+
+def test_a_cpu_run_has_no_gpu_file_and_the_same_config(rec, harness):
+    done, base = harness("glim")
+    assert done.returncode == 0, done.stderr
+    assert sorted(p.name for p in base.iterdir()) == [".recorder_ready", "clouds.csv", "config", "launch.txt", "node.log",
+                                                      "play.log", "poses.csv", "recorder.log", "resources.json"]
+    assert json.loads((base / "resources.json").read_text()) == {"pid": 1}
+    assert f"config_path:={base}/config map_path:=" in (base / "launch.txt").read_text()
+    assert (rec.parent / "stubs" / "ros_config.args").read_text() == "\n"
+
+
+DPKG = ("-W -f ${Package} ${Version}\\n ros-jazzy-rclcpp ros-jazzy-fastrtps ros-jazzy-rmw-fastrtps-cpp ros-jazzy-rosbag2")
+LOCAL = "-e ROS_DOMAIN_ID=42 -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST "
+OFF = [  # the docker calls of a plain session before glim_gpu existed, without the part up to `run --rm -T`
+    "build sim baseline",
+    'sim bash -c rm -rf "$1/bench" && mkdir -p "$1/bench" && python3 sim/scripts/restamp_bag.py "$1/bag" "$1/bench/bag" _ /ws/out/t',
+    'loc bash -c { scripts/build_core.sh && scripts/build_colcon.sh; } > "$1/bench/build.log" 2>&1 _ /ws/out/t',
+    "image inspect --format {{.Id}} base", "image inspect --format {{.Id}} dev",
+    f"run --rm --entrypoint dpkg-query base {DPKG}", f"run --rm --entrypoint dpkg-query dev {DPKG}",
+    'sim bash -c cat > "$1/bench/host.json" _ /ws/out/t',
+    LOCAL + "loc sim/scripts/bench_run.sh /ws/out/t glim 1",
+    "baseline sim/scripts/bench_run.sh /ws/out/t lidarloc 1",
+    "baseline sim/scripts/bench_run.sh /ws/out/t lidarloc_noimu 1",
+    'loc bash -c env -u PYTHONPATH "${GLIM_LOC_PYTHON}" scripts/compare_methods.py --bench "$1/bench" \\',
+    '  --gt "$1/traj_gt.txt" --settle 2 --svg "$1/bench/benchmark.svg" "${@:2}" _ /ws/out/t']
+
+
+def short(log):
+    """The calls without the compose prefix; the five around host.json run in a pipeline, so they are sorted."""
+    log = [re.sub(r"^compose -f \S+/docker/sim/compose.yaml (run --rm -T )?", "", line) for line in log]
+    piped = [line for line in log if line.startswith(("image inspect --", "run --rm --")) or "host.json" in line]
+    first = min(log.index(line) for line in piped)
+    rest = [line for line in log if line not in piped]
+    return rest[:first] + sorted(piped, key=lambda line: ("host.json" in line, line)) + rest[first:]
+
+
+@pytest.mark.parametrize("extra", [{}, {"SIM_BENCH_GPU": "0"}, {"SIM_BENCH_GPU_ALLOW": "a b,"}])
+def test_without_the_variable_the_session_is_the_one_before(session, extra):
+    done, log, stubs = session("t", "1", STUB_BUSY="1", STUB_NO_IMAGE="cuda", **extra)
+    assert done.returncode == 0, done.stderr
+    assert short(log) == OFF
+    assert not (stubs / "idle.log").exists()  # no nvidia-smi either
+    host = json.loads((stubs / "host.json").read_text())
+    assert list(host) == ["cpu", "nproc", "images", "packages", "commit", "dirty", "runs", "methods"]
+    assert host["methods"] == ["glim", "lidarloc", "lidarloc_noimu"] and list(host["images"]) == ["dev", "base"]
+
+
+@pytest.mark.parametrize("args", [("t", "2"), ("t", "1", "walls")])
+def test_with_the_variable_only_the_cuda_calls_are_added(session, args):
+    _, off, _ = session(*args)
+    done, log, stubs = session(*args, SIM_BENCH_GPU="1")
+    assert done.returncode == 0, done.stderr
+    on = [line for line in short(log) if "glim_gpu" not in line and "cuda" not in line]
+    assert on == short(off)
+    assert log[0] == "image inspect cuda"
+    cuda = [line for line in short(log) if "loc-cuda" in line]
+    assert cuda[0].startswith("-e GLIM_LOC_REQUIRE_GPU=1 loc-cuda bash -c { scripts/check_cuda_image_inputs.sh && scripts/build_core.sh")
+    assert cuda[1] == "loc-cuda python3 sim/scripts/bench_gpu.py host /ws/out/t cuda sha256:abc  "
+    tails = ["1 same", "1 walls"] if len(args) == 3 else ["1", "2"]
+    assert cuda[2:] == [LOCAL + f"loc-cuda sim/scripts/bench_run.sh /ws/out/t glim_gpu {tail}" for tail in tails]
+    order = [line.split("/ws/out/t ")[1].split()[0] for line in log if "bench_run.sh" in line]
+    assert order == ["glim", "lidarloc", "lidarloc_noimu", "glim_gpu"] * 2
+    assert json.loads((stubs / "host.json").read_text())["methods"] == order[:4]
+
+
+@pytest.mark.parametrize("extra, code, message", [
+    ({"SIM_BENCH_GPU": "yes"}, 2, "SIM_BENCH_GPU"), ({"SIM_BENCH_GPU": "1", "STUB_BUSY": "1"}, 1, "the GPU is in use by someone\n"),
+    ({"SIM_BENCH_GPU": "1", "STUB_SMI_FAIL": "1"}, 1, "nvidia-smi does not work"),
+    ({"SIM_BENCH_GPU": "1", "STUB_NO_IMAGE": "cuda"}, 1, "build loc-cuda")])
+def test_a_gpu_session_that_cannot_run_stops_before_step_1(session, extra, code, message):
+    done, log, _ = session("t", "1", **extra)
+    assert done.returncode == code and message in done.stderr
+    assert not any("compose" in line for line in log)
+
+
+DAEMON = "/usr/libexec/gnome-remote-desktop-daemon"
+ALLOW = {"SIM_BENCH_GPU": "1", "SIM_BENCH_GPU_ALLOW": "other,gnome-remote-desktop-daemon"}
+
+
+@pytest.mark.parametrize("apps, seen", [("", ""), (f"{DAEMON}, 158\\n", "gnome-remote-desktop-daemon=158"),
+                                        (f"{DAEMON}, [N/A]\\nother, 2\\n", "gnome-remote-desktop-daemon=[N/A],other=2")])
+def test_an_allowed_process_passes_and_is_recorded_without_pid_or_path(session, apps, seen):
+    done, log, _ = session("t", "1", STUB_APPS=apps, **ALLOW)
+    assert done.returncode == 0, done.stderr
+    assert [line for line in log if "bench_gpu.py host" in line][0].endswith(
+        f" host /ws/out/t cuda sha256:abc other,gnome-remote-desktop-daemon {seen}")
+    assert [line for line in log if "bench_run.sh" in line][-1].endswith("glim_gpu 1")
+
+
+@pytest.mark.parametrize("line, shown", [
+    ("/usr/bin/python3, 10", "python3"), (f"{DAEMON}2, 10", "gnome-remote-desktop-daemon2"),
+    ("/usr/bin/gnome-remote, 10", "gnome-remote"), ("/usr/libexec/gnome-remote-desktop-daemon/x, 10", "x"),
+    ("[N/A], 10", "[N/A]"), ("[Not Found], [N/A]", "[Not Found]"), (", 10", "a process without a name"),
+    (f"/opt/x --run {DAEMON}, 10", "gnome-remote-desktop-daemon"), (f"/opt/x,{DAEMON}, 10", "gnome-remote-desktop-daemon"),
+    (f"{DAEMON},x, 10", "gnome-remote-desktop-daemon,x"), (DAEMON, "gnome-remote-desktop-daemon"),
+    (f"/opt/a dir{DAEMON}, 10", "gnome-remote-desktop-daemon"), (f"\\n{DAEMON}, 158", "a process without a name")])
+def test_any_other_process_stops_before_step_1(session, line, shown):
+    done, log, _ = session("t", "1", STUB_APPS=f"{DAEMON}, 158\\n{line}\\n", **ALLOW)
+    assert done.returncode == 1 and f"FAIL: the GPU is in use by {shown}\n" in done.stderr
+    assert log == []
+
+
+@pytest.mark.parametrize("bad", ["a,", ",a", "a b", "/usr/bin/a", "a,,b", "[N/A]", "*"])
+def test_a_bad_allow_list_exits_2_only_with_the_gpu(session, bad):
+    done, log, _ = session("t", "1", SIM_BENCH_GPU="1", SIM_BENCH_GPU_ALLOW=bad)
+    assert done.returncode == 2 and log == [] and "SIM_BENCH_GPU_ALLOW" in done.stderr
+
+
+def test_an_unlisted_process_stops_with_an_empty_list(session):
+    done, log, _ = session("t", "1", SIM_BENCH_GPU="1", STUB_APPS=f"/usr/bin/, 1\\n{DAEMON}, 158\\n")
+    assert done.returncode == 1 and log == []
+
+
+def test_a_failing_cuda_build_stops_the_session(session):
+    done, log, _ = session("t", "1", SIM_BENCH_GPU="1", STUB_CUDA_BUILD_FAIL="1")
+    assert done.returncode == 1 and "FAIL: CUDA build" in done.stderr
+    assert "build_cuda.log" in log[-1] and not any("bench_run.sh" in line for line in log)
+
+
+def test_a_gpu_that_is_busy_before_a_run_fails_that_run(session):
+    done, log, _ = session("t", "1", "walls", SIM_BENCH_GPU="1", STUB_BUSY="3")  # start, same, walls
+    assert done.returncode == 1 and "FAILED: glim_gpu on walls, run 1 (nothing was run" in done.stderr
+    assert [line.split()[-1] for line in log if "bench_run.sh" in line and "glim_gpu" in line] == ["same"]
+
+
+def test_the_cuda_service_has_its_profile_and_its_own_build_volume():
+    text = open(os.path.join(REPO, "docker", "sim", "compose.yaml")).read()
+    blocks = {name: body for name, body in re.findall(r"^  ([\w-]+):\n((?:(?:    .*)?\n)*)", text, re.M)}
+    assert "profiles: [cuda]" in blocks["loc-cuda"] and "- build_cuda:/ws/build\n" in blocks["loc-cuda"]
+    assert "- build:/ws/build\n" in blocks["loc"] and "- build:/ws/build\n" not in blocks["loc-cuda"]
+
+
+def test_ros_config_gpu_edits_the_gpu_odometry_only(tmp_path):
+    import shutil
+
+    shipped = os.path.join(REPO, "glim_localization", "config")
+    shutil.copytree(shipped, tmp_path / "config", ignore=lambda d, names: [n for n in names if not n.endswith(".json")])
+    (tmp_path / "traj_gt.txt").write_text("0 1 2 3 0 0 0 1\n")
+    tool = [sys.executable, os.path.join(REPO, "sim", "scripts", "ros_config.py"), str(tmp_path)]
+    files = {}
+    for name, args in (("cpu", []), ("gpu", ["--gpu"])):
+        subprocess.run(tool + [str(tmp_path / name)] + args, check=True)
+        root = tmp_path / name
+        files[name] = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*.json")}
+    cpu, gpu = files["cpu"], files["gpu"]
+    assert gpu.pop("gpu/config.json") == open(os.path.join(shipped, "gpu", "config.json"), "rb").read()
+    assert [n for n in cpu if cpu[n] != gpu[n]] and set(cpu) == set(gpu)
+    edited = "config_odometry_localization_%s.json"
+    assert {n for n in cpu if cpu[n] != gpu[n]} == {edited % "cpu", edited % "gpu"}
+    for name, other in (("cpu", "gpu"), ("gpu", "cpu")):
+        assert b'"init_T_world_imu": [1, 2, 3, 0, 0, 0, 1],' in files[name][edited % name]
+        assert files[name][edited % other] == open(os.path.join(shipped, edited % other), "rb").read()
+    os.remove(tmp_path / "config" / (edited % "gpu"))
+    done = subprocess.run(tool + [str(tmp_path / "old"), "--gpu"], capture_output=True, text=True, check=False)
+    assert done.returncode == 1 and "old recording" in done.stderr
