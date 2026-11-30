@@ -152,6 +152,7 @@ void EstimateBridge::add_frame(const glim::EstimationFrame & frame)
 {
   FrameEstimate estimate;
   estimate.stamp = frame.stamp;
+  estimate.frame_id = static_cast<int>(frame.id);
   estimate.T_map_imu = frame.T_world_imu;
   estimate.v_map_imu = frame.v_world_imu;
   // A shared pointer copy, no point copy on the odometry thread. The points are deskewed in the IMU

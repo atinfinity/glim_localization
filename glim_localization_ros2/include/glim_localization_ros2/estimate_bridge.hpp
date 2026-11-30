@@ -80,7 +80,7 @@ public:
   void add_imu(double stamp, const Eigen::Vector3d & angular_vel);
   /// A corrected frame (on_update_new_frame). Stored by the publisher until its status arrives.
   void add_frame(const glim::EstimationFrame & frame);
-  /// A status (on_status). Publishes the stored frame of the same stamp.
+  /// A status (on_status). Publishes the stored frame of the same stamp and frame id.
   void add_status(const glim_localization::LocalizationStatus & status);
 
 

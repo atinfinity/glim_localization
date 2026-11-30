@@ -77,6 +77,9 @@ struct LocalizationPublisherParams
 struct FrameEstimate
 {
   double stamp = 0.0;                                     ///< Frame time [s]
+  /// EstimationFrame::id, the key of the frame's status together with the stamp. -1 = not given:
+  /// the frame then pairs by stamp only
+  int frame_id = -1;
   Eigen::Isometry3d T_map_imu = Eigen::Isometry3d::Identity();
   /// Linear velocity of the IMU in the map frame
   Eigen::Vector3d v_map_imu = Eigen::Vector3d::Zero();
@@ -107,19 +110,20 @@ public:
   ~LocalizationPublisher();
 
   /// Store a frame. Nothing is published until on_status gets the status of the same frame (same
-  /// stamp), which carries its state. Frames with a non-finite stamp, pose, velocity or angular
-  /// velocity are dropped. A frame whose stamp is not newer than the last accepted one is dropped,
-  /// unless an external reset came since. A stored frame is dropped if a newer frame or a reset
-  /// status (frame_id < 0) comes before its status.
+  /// stamp and, if the frame has an id, the same frame id), which carries its state. Frames with a
+  /// non-finite stamp, pose, velocity or angular velocity are dropped. A frame whose stamp is not
+  /// newer than the last accepted one is dropped, unless an external reset came since. A stored
+  /// frame is dropped if a newer frame or a reset status (frame_id < 0) comes before its status.
   void on_frame(const FrameEstimate & frame);
 
   /// Publish ~/status and /diagnostics, and the pending frame if the status is for it (frame_id >=
-  /// 0 and the same stamp). A status that is not for a frame (frame_id < 0, as emitted when a reset
-  /// is applied, or LOST when the initial pose search then rejects the pose) carries stamp = the
-  /// reset's min_stamp, which may be 0. It is stamped with the last accepted frame stamp, or with
-  /// the current time if there is none, and never used as a pose time. Such a status drops the
-  /// pending frame, which is from before the reset. An external reset re-anchors odom->base at the
-  /// next frame.
+  /// 0, the same stamp, and the same frame id unless the frame has none). A status of another
+  /// frame at the same stamp drops the pending frame (counted in unpaired_frames()). A status that
+  /// is not for a frame (frame_id < 0, as emitted when a reset is applied, or LOST when the initial
+  /// pose search then rejects the pose) carries stamp = the reset's min_stamp, which may be 0. It
+  /// is stamped with the last accepted frame stamp, or with the current time if there is none, and
+  /// never used as a pose time. Such a status drops the pending frame, which is from before the
+  /// reset. An external reset re-anchors odom->base at the next frame.
   void on_status(const glim_localization::LocalizationStatus & status);
 
   /// Frames for which external odom->base was not available, so no map->odom was published (for
