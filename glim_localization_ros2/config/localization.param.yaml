@@ -20,7 +20,7 @@
     max_init_pose_delay: 0.2
 
     # A stamped initial pose more than this [s] ahead of the newest point cloud is rejected: the pose and the
-    # sensors use different clocks (use_sim_time, or a bag played without --clock), or no point cloud arrived for
+    # sensors use different clocks (use_sim_time, or a bag played without --clock), or no point cloud was accepted for
     # that long. Stamp 0 applies at the next frame and is always accepted. Finite and not negative.
     max_init_pose_lead: 10.0
 

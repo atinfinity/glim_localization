@@ -714,7 +714,7 @@ private:
         buf, sizeof(buf),
         "the pose stamp is %.3f s ahead of the newest point cloud (max_init_pose_lead %.3f s): "
         "the pose and sensor clocks differ (use_sim_time, or a bag played without --clock?), or "
-        "no point cloud arrived for that long; stamp 0 applies at the next frame",
+        "no point cloud was accepted for that long; stamp 0 applies at the next frame",
         *delay.ahead_by, max_init_pose_lead_);
       return buf;
     }

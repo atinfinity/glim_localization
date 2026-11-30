@@ -31,7 +31,7 @@ struct InitPoseDelay
   std::optional<double> late_by;
   /// How far the pose stamp is ahead of the newest point cloud [s]; set only when it is more than
   /// the allowed lead (the pose is then rejected). A stamp that far ahead means the pose and the
-  /// sensors use different clocks, for example a stamp from the past clock after a bag restart.
+  /// sensors use different clocks, or that no cloud was accepted for that long.
   std::optional<double> ahead_by;
   /// True when late_by is so large (more than max_lead) that a clock step is the likelier cause
   /// than a slow node: the caller adds a clock hint to its message
@@ -44,8 +44,8 @@ struct InitPoseDelay
 /// @param last_frame_stamp  stamp of the last frame the odometry took off its input queue,
 ///                          estimated or dropped
 /// @param max_delay         max_init_pose_delay [s]
-/// @param newest_points_stamp  stamp of the newest point cloud received (after the offset), empty
-///                          when none came yet or it is not finite
+/// @param newest_points_stamp  stamp of the newest point cloud TimeKeeper accepted (after its
+///                          rewrite), empty when none came yet or it is not finite
 /// @param max_lead          max_init_pose_lead [s]: a stamped pose further ahead of the newest
 ///                          point cloud than this is rejected (clock mismatch); a pose already
 ///                          late by more than this gets a clock hint in the message
