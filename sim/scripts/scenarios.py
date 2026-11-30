@@ -377,7 +377,7 @@ TIMING_SUMMARY = ("map_load_seconds", "wall_seconds")  # summary.json keys that 
 
 def one_thread_config(base, dest):
     """Copy the config directory `base` to `dest` with every key whose name ends in `num_threads` set to 1 (layout kept).
-    Returns the rewritten keys [{file, key, old}]. A run with 2 threads is not byte-deterministic (review of 6c), so the
+    Returns the rewritten keys [{file, key, old}]. A run with 2 threads is not byte-deterministic, so the
     scenarios that compare against an exact baseline use this. It is an error if no key was rewritten or if one remains
     other than 1. Which thread setting causes the scatter is not isolated."""
     shutil.rmtree(dest, ignore_errors=True)

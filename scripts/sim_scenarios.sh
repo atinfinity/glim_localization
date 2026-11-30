@@ -35,7 +35,7 @@ done
 # so they are passed in as arguments and exported there for mapchange.py.
 commit_env=(
   "SIM_SCENARIOS_COMMIT=$(git -C "${repo_root}" rev-parse HEAD 2>/dev/null || true)"
-  "SIM_SCENARIOS_DIRTY=$(git -C "${repo_root}" status --porcelain 2>/dev/null | grep -qv '^??' && echo yes || echo no)"
+  "SIM_SCENARIOS_DIRTY=$(if state=$(git -C "${repo_root}" status --porcelain 2>/dev/null); then [[ -n "${state}" ]] && echo yes || echo no; else echo unknown; fi)"
   "SIM_SCENARIOS_BASE=$(git -C "${repo_root}" merge-base HEAD origin/main 2>/dev/null || echo unknown)"
   "SIM_SCENARIOS_CORE_TREE=$(git -C "${repo_root}" rev-parse HEAD:glim_localization 2>/dev/null || true)"
   "SIM_SCENARIOS_IMAGE=$(docker image inspect --format '{{.Id}}' "${GLIM_LOC_IMAGE:-glim_localization:dev}" 2>/dev/null || true)"

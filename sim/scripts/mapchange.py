@@ -21,8 +21,9 @@ Pass conditions (exit 1 otherwise):
     or a short replay fails the suite and never counts as a result;
   - every run uses a derived config with every `*num_threads` key set to 1 (a run with 2 threads is not byte-deterministic);
     the recording's own map is replayed twice (base_a, base_b) and the suite ends in error if they differ;
-  - the suite compiles its own reference map `ref` from the recording's map.pcd with the binary and arguments it uses for the
-    variants; base_a and base_b replay against `ref` (not the recording's map/). `ref` against the recording's map/: the same
+  - the baseline is base_a, the first of two replays (base_a, base_b) of the recording on `ref`, the map that the suite
+    compiles in the run from the recording's map.pcd with the binary and arguments it uses for the variants (not the
+    recording's own map/). The two replays must be byte-identical. `ref` against the recording's map/: the same
     tile ids and the same number of points per tile (gated, else an error); recorded: tiles whose rows (point with covariance)
     are bit-equal after a joint sort, the number of rows that are not, the largest distance from such a point to the nearest
     point of the other tile. The map_compiler is not reproducible (#106), so nothing more is gated on it;
@@ -36,6 +37,10 @@ Pass conditions (exit 1 otherwise):
     RECORDED_BELOW_GATE are listed with their effect and not gated by it; in an added variant every added box has map
     points at z >= 0.1 m; in a removal variant, for every removed model, the `same` map has points inside its volume (not
     inside another model kept in that variant) and the variant map has none, else "error: model not removed";
+  - every variant measured the shares over all the frames of the replay (frames_used equals the expected frames);
+  - the models removed and the boxes added by a variant are those of world_variant.VARIANTS, and variants.json agrees
+    with them and with the sha256 of every PCD and world file (else a setup error, exit 2); a missing trajectory of `same`
+    is an error: results.json and results.md are still written and the exit is 1;
   - `no_island` passes (replay exit 0, within 0.1 m and 1 deg after 3 s). The other variants are recorded, not pinned.
 
 Outputs: <out>/scenarios/mapchange/results.json, results.md, variants/<name>/ (compiled map, logs), runs/<name>.
@@ -57,6 +62,7 @@ import scenarios as sc  # noqa: E402
 import world_variant as wv  # noqa: E402
 
 MAPS_DIR = os.path.join("scenarios", "mapchange_maps")
+NO_DETAIL = {"relation": "different", "tiles": 0, "tiles_equal_rows": 0, "unmatched_rows": None, "max_unmatched_distance_m": None}
 MIN_EFFECT = 0.02  # a variant must change its share by this much over `same`
 SAME_PIERCED_MAX = 0.005  # `same` has no box in its map: more than this is a broken measure
 PIERCE_MIN_Z = 0.1  # added-box map points below this (the ground, the bottom face) are not counted as pierced
@@ -74,11 +80,11 @@ DIRECTIONS = {
     "no_objects_added6": ("removed", "added"), "no_east_wall": ("removed",), "walls_only_two": ("removed",),
 }
 SHARE_OF = {"removed": "changed_share", "added": "pierced_share"}
-# Recorded, below the effect gate (T6b amendment 2, 2026-11-30): variants that stay in the suite and the tables but whose
-# 0.02 effect condition does not count toward the exit code. The list is not edited without an amendment; a later run that puts
-# one of them at or above the gate is reported and the variant stays here. The removal check below still applies to them.
+# Recorded, below the effect gate (2026-11-30, after run 1): variants that stay in the suite and the tables but whose 0.02
+# effect condition does not count toward the exit code. A later run that puts one of them at or above the gate is reported and
+# the variant stays here. The removal check below still applies to them.
 RECORDED_BELOW_GATE = {
-    "no_east_wall": {"date": "2026-11-30", "run1_changed_share": 0.0132, "reference": "T6b amendment 2"},
+    "no_east_wall": {"date": "2026-11-30", "run1_changed_share": 0.0132, "reference": "its effect gate was dropped after run 1"},
 }
 
 
@@ -291,9 +297,9 @@ def _unmatched_distance(rows_a, rows_b):
 def map_detail(dir_a, dir_b):
     """How two compiled maps relate. relation: "identical" (every file byte equal); "reordered" (the same files, tile ids and
     point counts, every tile holds bit-equal rows of point with covariance after a joint sort); "rows_differ" (the same files,
-    tile ids and counts, some row is not in the other tile); "different" (other files, tile ids or counts, or an unreadable
-    map). Also: tiles, tiles_equal_rows, unmatched_rows (rows of a that are not in b) and max_unmatched_distance_m."""
-    detail = {"relation": "different", "tiles": 0, "tiles_equal_rows": 0, "unmatched_rows": None, "max_unmatched_distance_m": None}
+    tile ids, paths and counts, some row is not in the other tile); "different" (other files, tile ids, paths or counts, no
+    tile, or an unreadable map). Also: tiles, tiles_equal_rows, unmatched_rows (rows of a that are not in b) and max_unmatched_distance_m."""
+    detail = dict(NO_DETAIL)
     if not sc.compare_trees(dir_a, dir_b):
         return dict(detail, relation="identical", unmatched_rows=0, max_unmatched_distance_m=0.0)
     try:
@@ -303,8 +309,8 @@ def map_detail(dir_a, dir_b):
             return detail
         index_a = json.load(open(os.path.join(dir_a, "map_index.json")))
         index_b = json.load(open(os.path.join(dir_b, "map_index.json")))
-        tiles_a = [(e["path"], e["num_points"]) for e in index_a["submaps"]]
-        if tiles_a != [(e["path"], e["num_points"]) for e in index_b["submaps"]]:
+        tiles_a = [(e.get("id"), e["path"], e["num_points"]) for e in index_a["submaps"]]
+        if not tiles_a or tiles_a != [(e.get("id"), e["path"], e["num_points"]) for e in index_b["submaps"]]:
             return detail
         equal = unmatched = 0
         worst = 0.0
@@ -354,7 +360,8 @@ def inside_volume(points, volume, margin):
 def removal_check(maps, built, margin=0.02):
     """For every removal variant and every removed model: the `same` map has points of the model (z >= PIERCE_MIN_Z, inside
     its volume grown by `margin`, and inside no model that the variant keeps, so that a touching wall does not count) and the
-    variant map has none. Returns (counts {variant: {model: [same, variant]}}, failures)."""
+    variant map has none. The removed models are those of world_variant.VARIANTS, not those that variants.json says (`built`
+    is kept in the signature and not read). Returns (counts {variant: {model: [same, variant]}}, failures)."""
     counts, failures = {}, []
 
     def points(name):
@@ -368,15 +375,15 @@ def removal_check(maps, built, margin=0.02):
         base, same = volumes("same"), points("same")
     except (OSError, ValueError) as error:
         return counts, [f"same: error: {error}"]
-    for name, entry in built["variants"].items():
-        if not entry.get("removed"):
+    for name, (removed, _) in wv.VARIANTS.items():
+        if not removed:
             continue
         try:
             kept, mine = volumes(name), points(name)
         except (OSError, ValueError) as error:
             failures.append(f"{name}: error: {error}")
             continue
-        for model in entry["removed"]:
+        for model in removed:
             if model not in base:
                 failures.append(f"{name}: error: model {model} has no volume in the world of `same`")
                 continue
@@ -416,6 +423,9 @@ def analyze(records, baseline, relation, built, same_diffs=None, same_map="ident
         if name not in by_name:
             failures.append(f"{name}: no record")
     for r in records:
+        used, expected = r.get("frames_used"), r.get("expected_frames")
+        if used is not None and expected is not None and used != expected:
+            failures.append(f"{r['name']}: error: the shares were measured over {used} of {expected} frames")
         if r["outcome"] not in RESULT_OUTCOMES or sc.no_result(r):
             failures.append(f"{r['name']}: {r['outcome']}" + (f" ({r['error'].splitlines()[-1]})" if r.get("error") else ""))
     if baseline is None or baseline.get("outcome") != "pass" or baseline.get("ate_trans_max_m") is None:
@@ -466,7 +476,7 @@ def analyze(records, baseline, relation, built, same_diffs=None, same_map="ident
 
     for name, record in by_name.items():
         if "added" in DIRECTIONS.get(name, ()):
-            for box in built["variants"].get(name, {}).get("added", []):
+            for box in (b[0] for b in wv.VARIANTS[name][1]):
                 if not (record.get("box_points") or {}).get(box):
                     failures.append(f"{name}: error: box not in the map, {box} has no map point at z >= {PIERCE_MIN_Z} m")
 
@@ -489,10 +499,13 @@ def analyze(records, baseline, relation, built, same_diffs=None, same_map="ident
 # Running
 # ---------------------------------------------------------------------------------------------------------
 
+COMPILE_ARGS = ("--grid-size", "50", "--voxel-size", "0.1")
+
+
 def compile_map(ctx, pcd, map_dir, log):
     """map_compiler with the arguments of sim/scripts/localize.sh (without --export-pcd); raises RuntimeError on failure."""
     shutil.rmtree(map_dir, ignore_errors=True)
-    rc = sc.rr.run_logged([ctx["map_compiler"], pcd, map_dir, "--grid-size", "50", "--voxel-size", "0.1"], log, ctx["timeout"])
+    rc = sc.rr.run_logged([ctx["map_compiler"], pcd, map_dir, *COMPILE_ARGS], log, ctx["timeout"])
     if rc != 0 or not os.path.isdir(map_dir):
         raise RuntimeError(f"map_compiler exit {rc} for {pcd} ({log})")
 
@@ -558,7 +571,11 @@ def _not_shown_lines(summary):
     ate = both.get("ate_trans_max_m") or [None, None]
     states = both.get("states") or [None, None]
     diff = both.get("position_diff_max_m")
-    return ["NOT SHOWN: same is not identical to the baseline (map_compiler output is not reproducible, #106)", "",
+    same_map = summary.get("same_map")
+    cause = ("The compiled map of `same` is not identical to `ref`: map_compiler output is not reproducible (#106)."
+             if same_map != "identical" else
+             "The compiled map of `same` is identical to `ref`: the difference is not explained by the map.")
+    return ["NOT SHOWN: same is not identical to the baseline", "", cause, "",
             "Recorded, none of it gated:",
             f"- PCD of `same` against the recording's: {summary.get('same_pcd')} (gated: must be identical)",
             f"- compiled map of `same` against `ref`: {_detail_text(details.get('same'))}",
@@ -618,9 +635,16 @@ def run(args):
         if sorted(built["variants"]) != sorted(wv.VARIANTS):
             raise RuntimeError(f"variants.json has {sorted(built['variants'])}, expected {sorted(wv.VARIANTS)}")
         for name, entry in built["variants"].items():
+            removed, added = list(wv.VARIANTS[name][0]), [b[0] for b in wv.VARIANTS[name][1]]
+            if list(entry["removed"]) != removed or list(entry["added"]) != added:
+                raise RuntimeError(f"variants.json says {name}: remove {entry['removed']}, add {entry['added']}; "
+                                   f"world_variant.VARIANTS has remove {removed}, add {added}")
             pcd = os.path.join(maps, name, "map.pcd")
             if not os.path.isfile(pcd) or sc.file_sha256(pcd) != entry["map_sha256"]:
                 raise RuntimeError(f"{pcd} is missing or does not match variants.json (sha256)")
+            world = os.path.join(maps, name, "world.sdf")
+            if not os.path.isfile(world) or sc.file_sha256(world) != entry["world_sha256"]:
+                raise RuntimeError(f"{world} is missing or does not match variants.json (sha256)")
         out = os.path.join(rec, "scenarios", "mapchange")
         shutil.rmtree(out, ignore_errors=True)
         os.makedirs(out)
@@ -631,7 +655,7 @@ def run(args):
         ctx = {"stamps_ns": stamps, "out": out, "replay": replay, "data": data, "map": None, "config": os.path.join(rec, "config"),
                "config_search": {}, "timeout": args.timeout, "maps": maps, "map_compiler": compiler,
                "gt": load_gt(os.path.join(data, "traj_gt.txt")), "t_imu_lidar": lidar_in_imu(os.path.join(rec, "config")),
-               "added": {n: tuple(e["added"]) for n, e in built["variants"].items()}}
+               "added": {n: tuple(b[0] for b in add) for n, (_, add) in wv.VARIANTS.items()}}
     except (RuntimeError, ValueError, KeyError, OSError) as error:
         sys.stderr.write(f"error: {error}\n")
         return 2
@@ -660,17 +684,21 @@ def run(args):
             print("  " + str(r["error"]).replace("\n", "\n  "))
 
     same_diffs = position_diff = None
+    same_missing = []
     same_run = os.path.join(out, "runs", "same")
     same_map_dir = os.path.join(out, "variants", "same", "map")
-    same_detail = map_detail(ref_dir, same_map_dir) if os.path.isdir(same_map_dir) else dict(ref_detail, relation="different")
+    same_detail = map_detail(ref_dir, same_map_dir) if os.path.isdir(same_map_dir) else dict(NO_DETAIL)
     relation = pcd_relation(os.path.join(maps, "same", "map.pcd"), os.path.join(rec, "map.pcd"))
-    if os.path.isdir(same_run):
+    if not os.path.isfile(os.path.join(same_run, "traj_localization.txt")):
+        same_missing.append("same: error: the run of `same` has no traj_localization.txt, it cannot be compared with the baseline")
+    else:
         same_diffs = sc.compare_runs(os.path.join(out, "runs", "base_a"), same_run)
         position_diff = traj_max_difference(os.path.join(out, "runs", "base_a", "traj_localization.txt"),
                                             os.path.join(same_run, "traj_localization.txt"))
     removal = removal_check(maps, built)
     summary, failures = analyze(records, baseline, relation, built, same_diffs, same_detail["relation"], ref_detail["relation"],
                                 position_diff, removal, {"ref": ref_detail, "same": same_detail})
+    failures.extend(same_missing)
     summary.update(same_diffs=same_diffs, ref_map_sha256=ref_sha)
     report = {
         "suite": "mapchange", "machine": sc.platform.machine(), "dataset_sha256": sc.tree_sha256(data),
