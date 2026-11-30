@@ -1,0 +1,34 @@
+# Drop a first frame whose own scan has an IMU gap ([#96](https://github.com/atinfinity/glim_localization/issues/96))
+
+- **Change**: before the first pose, `OdometryEstimationLocalization::insert_frame` (`on_imu_gap: reset`) drops a frame when `check_imu_coverage`, called as if the frame were the last pose (`last_stamp` = its own stamp), reports a GAP over its own scan. Before, such a frame got a pose and the next frame was dropped and followed by a self-reset (or LOST for a hole above `imu_gap_reset_max`). Only GAP drops; a start without any IMU data, an INCOMPLETE frame and a hole of at most `max_imu_gap` behave as before. `first_pose_imu_drops()` counts the drops. The wait is logged (a warning per 1.0 s of frame time, one error per span above `imu_gap_reset_max`, an info line at the first pose). A frame with IMU cover ends the span, also when no pose comes from it. A `relocalize()` request is not applied at a frame whose own scan has such a gap ("ignoring a relocalization", not retried): the normal gap policy acts, as without the request. An external `reset()` still applies at the entry of `insert_frame` and clears the wait state. Section 6.5 of `docs/DESIGN.md` has the rule.
+- **Decisions**:
+  - The drop uses the same function as the check of later frames, so the two cannot disagree on what a gap is. A separate "first frame" rule was rejected for that reason.
+  - An external reset pose can now be stale by the whole dropped span; before, a hole above `imu_gap_reset_max` went LOST.
+  - No LOST for a long leading hole: LOST means "until initialized again", which would not help here. The frames stay dropped and the error says to check that the LiDAR and IMU stamps share a clock.
+  - Two existing tests that codified the old behaviour were rewritten, nothing else was changed in existing tests:
+    - `AFirstFrameOlderThanTheRestartedImuIsNotIntegratedAcrossTheHole`: old, the frame at 3.0 s is estimated and `reset_count` is 1 (`IMU_GAP`); new, it is not estimated, `reset_count` is 0, and the first pose is at 3.1 s (restart at 3.09 s, 1 drop) or 3.4 s (restart at 3.44 s, 4 drops).
+    - `AnExternalResetBeforeTheRestartedImuIsNotIntegratedAcrossTheHole`: old, `reset_count` 2 (`EXTERNAL`, then `IMU_GAP`); new, `reset_count` 1 (`EXTERNAL`) and the same first poses and drop counts.
+  - The design note expected 3.5 s for the 3.44 s restart; the hole to the frame at 3.4 s is 0.04 s, within `max_imu_gap` (0.05 s), so 3.4 s is correct and the test says 3.4 s.
+  - The sentence in `docs/PROGRESS.md` "the first frame itself does not integrate an IMU interval, so it is not checked" no longer holds for the online module (the frozen file is not edited).
+- **Verification** (Docker, `glim_localization:main-4f81643`, own build volume):
+  - Before the fix (accessor stubbed to 0, source otherwise unchanged), 7 of the 10 selected tests fail: the two rewritten ones and five new ones; the three pins (no IMU at all, `on_imu_gap: off`, replay input) pass. After the fix all 10 pass.
+  - Mutants on the final tests, each rebuilt, run and restored (the binary hashes are in the logs of the run):
+    - `>` to `>=` in `check_imu_coverage`: the exact-limit test fails.
+    - check removed: 7 tests fail.
+    - `kind == GAP` replaced by `is_gap()`: 10 of the 12 selected tests fail.
+    - `last_stamp` replaced by `nullopt`: 4 tests fail.
+    - `DROP` replaced by `DROP_KEEP`: first survived, so the interior-gap test now also asserts that the IMU window is trimmed; it then fails.
+    - counter not incremented: 7 tests fail.
+    - wait state not cleared on an external reset: the reset test fails.
+    - the GAP check of a relocalization removed: both relocalization tests fail.
+    - the span not ended by a frame with IMU cover: the two-hiccups test fails.
+  - Replay equality: the synthetic dataset of `scripts/test_replay_e2e.sh` (12 s, 121 poses, same init pose) replayed with the library built from the base and from the fixed source. `traj_localization.txt` is byte-identical (same sha256), and `frames.csv` is identical outside the timing columns (`t_*_ms`).
+  - The behaviour on the bag of [#96](https://github.com/atinfinity/glim_localization/issues/96) is arithmetic from the numbers in the issue and was not run.
+  - Assumptions: CPU and GPU classes share `insert_frame` (no override in either, grep); the launch tests do not depend on a leading hole (`test_r2_imu_gap.py` puts the hole 6 s after the first frame, the synthetic bags have IMU from t=0). Read in the GLIM source of the image: the first-frame branch of `odometry_estimation_imu.cpp` builds the frame from `init_state` without IMU integration, and `async_odometry_estimation.cpp:115` holds a frame until an IMU sample reaches its scan end (except at the end of a sequence).
+  - The last tested tree had an older base: 415 of 415 core tests and 31 of 31 colcon tests; the base on main has changed map and tile code since, which CI covers.
+- **Open**:
+  - The clearing of the wait state in the fault branch of `insert_imu` has no test.
+  - The warning limit restarts at every frame with IMU cover, so alternating gap and clean frames without a pose warn at every second frame.
+  - While waiting, no status is published, so a client cannot tell the wait from silence; follow-up under [#8](https://github.com/atinfinity/glim_localization/issues/8).
+  - Why R2 was unaffected on the bag is unknown.
+  - The `predecessor` argument of `check_imu_coverage` was not mutated; it may be equivalent on this path.
