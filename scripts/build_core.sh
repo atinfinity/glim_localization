@@ -20,7 +20,7 @@ with_cuda="${GLIM_LOC_BUILD_WITH_CUDA:-OFF}"
 
 # CI sharding (scripts/ci.sh --part): GLIM_LOC_CTEST_SHARD=K/N runs every N-th test starting at the
 # K-th (ctest -I K,,N), so the N shards together run each test once. GLIM_LOC_CORE_TESTS=skip builds
-# the tests but does not run them (the part that runs everything else). An empty shard still fails.
+# the tests but does not run them (the parts rest and tools). An empty shard still fails.
 shard="${GLIM_LOC_CTEST_SHARD:-}"
 core_tests="${GLIM_LOC_CORE_TESTS:-run}"
 [[ "${core_tests}" == run || "${core_tests}" == skip ]] || { echo "FAIL: GLIM_LOC_CORE_TESTS must be run or skip, got ${core_tests}" >&2; exit 1; }
