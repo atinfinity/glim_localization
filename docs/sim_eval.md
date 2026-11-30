@@ -323,7 +323,7 @@ Replays derived datasets of the finished recording over its whole length, from t
 
 #### Result on the Gazebo recording (2026-11-30)
 
-One recording (dataset sha256 `f5419d41...`), 601 frames, aarch64, one-thread config, three runs of the whole suite (two on the same code and binary, one on the final code with the LOST rule and the later core, plus two earlier runs on the previous revision with the same records). Exit 0 every time: baseline equal, control equal in all five items, 29 `pass` and 9 `recorded` in each run, and every record except `wall_s` is equal in all runs (all numbers below are the same in all). In the third run 16 of 40 trajectories differ from the first in 18 of 18622 rows by one unit of the last printed digit (1e-9). The progress entry has the details.
+One recording (dataset sha256 `f5419d41...`), 601 frames, aarch64, one-thread config, four runs of the whole suite (two on the same code and binary, one on the final code with the LOST rule and the later core, one after [#112](https://github.com/atinfinity/glim_localization/pull/112), plus two earlier runs on the previous revision with the same records). Exit 0 every time: baseline equal, control equal in all five items, 29 `pass` and 9 `recorded` in each run, and every record except `wall_s` is equal in all runs (all numbers below are the same in all). In the third run 16 of 40 trajectories differ from the first in 18 of 18622 rows by one unit of the last printed digit (1e-9); the cause was not checked. The fourth run is byte-identical to the third in all 40 trajectories. The progress entry has the details.
 
 | Case group | Result |
 | --- | --- |
