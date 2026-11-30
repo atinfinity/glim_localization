@@ -52,8 +52,13 @@ run "${ros_env[@]}" -e SIM_VIZ_SETTLE loc sim/scripts/ros_localize.sh "${out}" "
 
 # The playback is over: the capture needs its recording time and the encoding, not the /clock wait.
 # Without a limit, a capture that never saw /clock (no discovery) would block for SIM_VIZ_WAIT.
-status="$(timeout "$(python3 -c 'import sys; print(int(float(sys.argv[1])) + 300)' "${seconds}")" \
-  docker wait "${capture}")" || { echo "FAIL: the capture did not finish (out/${name}/viz/logs)" >&2; exit 1; }
+# (`timeout` is not on a macOS host, so the wait is a loop.)
+deadline=$((SECONDS + $(python3 -c 'import sys; print(int(float(sys.argv[1])) + 300)' "${seconds}")))
+while [[ "$(docker inspect -f '{{.State.Running}}' "${capture}")" == true ]]; do
+  (( SECONDS < deadline )) || { echo "FAIL: the capture did not finish (out/${name}/viz/logs)" >&2; exit 1; }
+  sleep 2
+done
+status="$(docker inspect -f '{{.State.ExitCode}}' "${capture}")"
 docker logs "${capture}" 2>&1 | tail -n 5
 [[ "${status}" == 0 ]] || { echo "FAIL: the capture exited with ${status} (out/${name}/viz/logs)" >&2; exit 1; }
 echo "sim_viz: done in $((SECONDS - start)) s; out/${name}/viz/sim_viz.webp"
