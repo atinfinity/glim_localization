@@ -323,7 +323,7 @@ def frames_of(solids, n=10):
 
 def test_a_scan_on_its_map_has_no_changed_share(tmp_path):
     shares = mapchange.scan_shares(frames_of(()), gt_tuple(tmp_path), world_map(), [], T_IMU_LIDAR)
-    assert shares["frames_used"] == 10 and shares["changed_share"] < 0.001 and shares["added_share"] == 0.0
+    assert shares["frames_used"] == 10 and shares["changed_share"] < 0.001 and shares["added_seen_through_share"] == 0.0 and shares["pierced_share"] == 0.0
 
 
 def test_the_changed_share_is_the_share_of_the_scan_that_the_map_lost(tmp_path):
@@ -355,8 +355,11 @@ def test_an_added_box_that_the_scan_does_not_have_is_seen_through(tmp_path):
     missing = mapchange.scan_shares(frames_of(()), gt, world_map(boxes=("added_1", "added_5")), boxes, T_IMU_LIDAR)
     present = mapchange.scan_shares(frames_of(("added_1", "added_5")), gt, world_map(boxes=("added_1", "added_5")), boxes,
                                     T_IMU_LIDAR)
-    assert missing["added_in_view"] > 1000 and missing["added_share"] > 0.05
-    assert present["added_share"] < 0.005 < missing["added_share"]
+    assert missing["added_in_view"] > 1000 and missing["added_seen_through_share"] > 0.05
+    assert present["added_seen_through_share"] < 0.005 < missing["added_seen_through_share"]
+    # a box that the scan has still pierces the rays within 0.75 deg outside its silhouette (the known bias of the measure:
+    # 0.0103 against 0.1006 for the missing boxes in this scene)
+    assert present["pierced_share"] < missing["pierced_share"] / 5 and missing["pierced_share"] > 0.05
     assert missing["changed_share"] < 0.001  # a map with more than the world has no scan point away from it
 
 
@@ -377,16 +380,16 @@ def test_added_points_behind_the_wall_or_out_of_the_field_of_view_do_not_count()
 # --- analysis ------------------------------------------------------------------------------------------------------
 
 BASELINE = {"outcome": "pass", "ate_trans_max_m": 0.0074, "states": "INITIALIZING x5 -> TRACKING x596"}
-RECORDING_SHA = "a" * 64
 
 
-def built(same_sha=RECORDING_SHA):
-    return {"variants": {n: {"map_sha256": same_sha if n == "same" else f"{i:064x}"} for i, n in enumerate(wv.VARIANTS)}}
+def built():
+    return {"variants": {n: {"added": [b[0] for b in add]} for n, (_, add) in wv.VARIANTS.items()}}
 
 
 def vrec(name, outcome="pass", ate=0.0074, changed=0.0, added=0.0, states=BASELINE["states"], **extra):
-    return {"name": name, "outcome": outcome, "ate_trans_max_m": ate, "changed_share": changed, "added_share": added,
-            "states": states, "error": None, **extra}
+    boxes = {b[0]: 10 for b in wv.VARIANTS[name][1]}
+    return {"name": name, "outcome": outcome, "ate_trans_max_m": ate, "changed_share": changed, "pierced_share": added,
+            "added_seen_through_share": 0.5, "box_points": boxes, "states": states, "error": None, **extra}
 
 
 def good_records():
@@ -395,19 +398,19 @@ def good_records():
             vrec("no_east_wall", changed=0.1), vrec("walls_only_two", "lost", None, changed=0.5)]
 
 
-def check(records, baseline=BASELINE, sha=RECORDING_SHA, b=None):
-    return mapchange.analyze(records, baseline, sha, b or built())
+def check(records, baseline=BASELINE, relation="identical", b=None, same_diffs=(), map_diffs=None):
+    return mapchange.analyze(records, baseline, relation, b or built(), None if same_diffs is None else list(same_diffs), map_diffs)
 
 
 def test_a_good_run_passes_and_heavy_variants_may_be_lost_or_inaccurate():
     summary, failures = check(good_records())
     assert failures == []
-    assert summary["same_pcd_identical"] is True
+    assert summary["same_pcd"] == "identical"
     assert summary["outcomes"]["no_objects"] == "lost" and summary["outcomes"]["added6"] == "inaccurate"
     assert summary["effects"]["no_island.changed_share"] == pytest.approx(0.06)
 
 
-ALIASES = {"ate": "ate_trans_max_m", "changed": "changed_share", "added": "added_share"}
+ALIASES = {"ate": "ate_trans_max_m", "changed": "changed_share", "added": "pierced_share"}
 
 
 def replace(records, name, **fields):
@@ -415,24 +418,58 @@ def replace(records, name, **fields):
     return [dict(r, **fields) if r["name"] == name else r for r in records]
 
 
-def test_the_pcd_of_same_must_be_the_pcd_of_the_recording():
-    _, failures = check(good_records(), b=built(same_sha="b" * 64))
-    assert any("same: the PCD differs" in f for f in failures)
-
-
-def test_same_must_pass_with_the_numbers_of_the_recordings_own_run():
-    _, failures = check(replace(good_records(), "same", ate=0.0090))
+def test_a_same_pcd_with_other_points_fails_and_a_reordered_one_is_compared_by_tolerance():
+    _, failures = check(good_records(), relation="different")
+    assert any("same: sdf2map is not reproducible through the variant path" in f for f in failures)
+    summary, failures = check(good_records(), relation="reordered", same_diffs=["traj_localization.txt: bytes differ"])
+    assert failures == [] and summary["same_pcd"] == "reordered"  # the exact comparison is not applied
+    _, failures = check(replace(good_records(), "same", ate=0.0090), relation="reordered")
     assert any("same: ATE max 0.009 m differs" in f for f in failures)
-    _, failures = check(replace(good_records(), "same", ate=0.0083))
+    _, failures = check(replace(good_records(), "same", ate=0.0083), relation="reordered")
     assert failures == []  # within 0.001 m
-    _, failures = check(replace(good_records(), "same", states="INITIALIZING x5 -> TRACKING x590 -> DEGRADED x6"))
+    _, failures = check(replace(good_records(), "same", states="INITIALIZING x5 -> TRACKING x590 -> DEGRADED x6"), relation="reordered")
     assert any("same: states" in f for f in failures)
-    _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.2))
+    _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.0074), relation="reordered")
     assert any("same: expected pass" in f for f in failures)
 
 
-@pytest.mark.parametrize("name,key", [("no_island", "changed_share"), ("no_objects", "changed_share"), ("added6", "added_share"),
-                                      ("no_objects_added6", "changed_share"), ("no_objects_added6", "added_share"),
+def test_same_must_have_no_pierced_share_and_added_boxes_must_be_in_the_map():
+    _, failures = check(replace(good_records(), "same", added=0.0051))
+    assert any("same: error: measure" in f for f in failures)
+    _, failures = check(replace(good_records(), "same", added=0.005))
+    assert not any("error: measure" in f for f in failures)
+    _, failures = check(replace(good_records(), "same", added=None))
+    assert any("same: pierced_share was not measured" in f for f in failures)
+    for name in ("added6", "no_objects_added6"):
+        records = replace(good_records(), name, box_points={"added_1": 10, "added_2": 10, "added_3": 10, "added_4": 10,
+                                                            "added_5": 10, "added_6": 0})
+        _, failures = check(records)
+        assert any(f"{name}: error: box not in the map, added_6" in f for f in failures)
+        _, failures = check(replace(good_records(), name, box_points=None))
+        assert sum("error: box not in the map" in f for f in failures) == 6
+    _, failures = check(replace(good_records(), "no_island", box_points={}))
+    assert failures == []  # a removal variant adds no box
+
+
+def test_same_must_pass_and_equal_the_baseline_run_without_tolerance():
+    _, failures = check(replace(good_records(), "same", outcome="inaccurate", ate=0.2))
+    assert any("same: expected pass" in f for f in failures)
+    _, failures = check(good_records(), same_diffs=["traj_localization.txt: bytes differ"], map_diffs=[])
+    assert any("same: differs from the baseline run" in f and "bytes differ" in f for f in failures)
+    assert any("compiled maps are identical" in f for f in failures)
+    _, failures = check(good_records(), same_diffs=["frames.csv: column residual differs in 3 rows"], map_diffs=["000000/x.bin"])
+    assert any("compiled map files differ" in f and "000000/x.bin" in f for f in failures)
+    _, failures = check(good_records(), same_diffs=["x"], map_diffs=None)
+    assert any("compiled maps were not compared" in f for f in failures)
+    _, failures = check(good_records(), same_diffs=None)
+    assert any("same: not compared" in f for f in failures)
+    # an ATE of 1 micrometre away is no longer "the same numbers" for the record, equality is the comparison of the runs
+    _, failures = check(replace(good_records(), "same", ate=0.0083))
+    assert failures == []
+
+
+@pytest.mark.parametrize("name,key", [("no_island", "changed_share"), ("no_objects", "changed_share"), ("added6", "pierced_share"),
+                                      ("no_objects_added6", "changed_share"), ("no_objects_added6", "pierced_share"),
                                       ("no_east_wall", "changed_share"), ("walls_only_two", "changed_share")])
 def test_a_variant_without_an_effect_fails(name, key):
     _, failures = check(replace(good_records(), name, **{key: 0.0199}))
@@ -447,9 +484,9 @@ def test_the_effect_is_taken_over_the_share_of_the_same_run():
     assert any("no_island: no effect" in f for f in failures)  # 0.06 is only 0.01 above same
 
 
-def test_an_added_variant_is_judged_by_the_added_share_and_a_removed_one_by_the_changed_share():
+def test_an_added_variant_is_judged_by_the_pierced_share_and_a_removed_one_by_the_changed_share():
     _, failures = check(replace(good_records(), "added6", added=0.0, changed=0.9))
-    assert any("added6: no effect, added_share" in f for f in failures)
+    assert any("added6: no effect, pierced_share" in f for f in failures)
     _, failures = check(replace(good_records(), "no_island", changed=0.0, added=0.9))
     assert any("no_island: no effect, changed_share" in f for f in failures)
 
@@ -505,6 +542,10 @@ FAKE_REPLAY = textwrap.dedent('''\
         print("the odometry is LOST")
         sys.exit(1)
     shift = 0.5 if os.environ.get("FAKE_SHIFT") == name else 0.0
+    if os.environ.get("FAKE_TINY") == name:
+        shift = 1e-6
+    if os.environ.get("FAKE_NONDET") and os.path.basename(out) == "base_b":
+        shift = 1e-6
     gt = [l.split() for l in open(os.path.join(data, "traj_gt.txt")) if l.strip() and not l.startswith("#")]
     stamps = sorted(int(f[:-4]) for f in os.listdir(os.path.join(data, "points")))
     rows = [r for r in gt if round(float(r[0]) * 1e9) in set(stamps)]
@@ -530,6 +571,8 @@ FAKE_COMPILER = textwrap.dedent('''\
         print("map_compiler failed"); sys.exit(1)
     os.makedirs(out)
     shutil.copy(pcd, os.path.join(out, "map.pcd"))
+    if os.environ.get("FAKE_COMPILER_NOISE") and os.environ["FAKE_COMPILER_NOISE"] in pcd:
+        open(os.path.join(out, "extra.bin"), "w").write("x")
 ''')
 
 
@@ -569,7 +612,9 @@ def write_recording(tmp_path):
     (rec / "config").mkdir()
     (rec / ".sim_eval_out").write_text("marker\n")
     (data / "meta.json").write_text("{}")
-    (rec / "map" / "map_index.json").write_text("{}")
+    (rec / "config" / "config_odometry_localization_cpu.json").write_text(
+        '{\n  "odometry_estimation": {\n    "init_yaw_search_num_threads": 0,\n    "num_threads": 2\n  }\n}\n')
+    (rec / "config" / "config_preprocess.json").write_text('{\n  "preprocess": {\n    "num_threads": 2\n  }\n}\n')
     (rec / "config" / "config_sensors.json").write_text(
         '// Derived from koide3/glim config/config_sensors.json at commit abc\n'
         '{"sensors": {"T_lidar_imu": [-0.1, 0.0, -0.2, 0.0, 0.0, 0.0, 1.0]}}\n')
@@ -603,6 +648,7 @@ def write_recording(tmp_path):
                                   "map_points": 1}
     (maps / "variants.json").write_text(json.dumps(info))
     (rec / "map.pcd").write_bytes((maps / "same" / "map.pcd").read_bytes())
+    (rec / "map" / "map.pcd").write_bytes((maps / "same" / "map.pcd").read_bytes())  # what the fake compiler gives
     build = tmp_path / "build"
     (build / "tools").mkdir(parents=True)
     for tool, body in (("glim_localization_replay", FAKE_REPLAY), ("map_compiler", FAKE_COMPILER)):
@@ -618,7 +664,8 @@ def run_suite(rec, build):
 
 @pytest.fixture
 def suite_env(monkeypatch):
-    for key in ("FAKE_CRASH", "FAKE_LOST", "FAKE_SHIFT", "FAKE_TRUNCATE", "FAKE_COMPILER_FAIL"):
+    for key in ("FAKE_CRASH", "FAKE_LOST", "FAKE_SHIFT", "FAKE_TRUNCATE", "FAKE_COMPILER_FAIL", "FAKE_TINY", "FAKE_NONDET",
+                "FAKE_COMPILER_NOISE"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("SIM_SCENARIOS_COMMIT", "feedbeef")
     monkeypatch.setenv("SIM_SCENARIOS_DIRTY", "no")
@@ -646,22 +693,37 @@ def test_the_mapchange_suite_end_to_end(tmp_path, suite_env, capsys):
     for key in ("replay_sha256", "map_compiler_sha256", "dataset_sha256", "map_sha256", "config_sha256", "recording_pcd_sha256"):
         assert re.fullmatch("[0-9a-f]{64}", report[key]), key
     assert report["variants_build"]["variants"]["same"]["map_sha256"] == report["recording_pcd_sha256"]
-    assert report["summary"]["same_pcd_identical"] is True
+    assert report["summary"]["same_pcd"] == "identical" and report["summary"]["same_diffs"] == []
+    # one thread: every num_threads key of the recording's config was rewritten to 1, the recording's config is untouched
+    assert sorted((k["file"], k["key"], k["old"]) for k in report["threads"]["rewritten"]) == [
+        ("config_odometry_localization_cpu.json", "init_yaw_search_num_threads", 0),
+        ("config_odometry_localization_cpu.json", "num_threads", 2), ("config_preprocess.json", "num_threads", 2)]
+    derived = rec / "scenarios" / "mapchange" / "config"
+    assert '"num_threads": 1' in (derived / "config_preprocess.json").read_text()
+    assert '"num_threads": 2' in (rec / "config" / "config_preprocess.json").read_text()
+    # the recording's own map was replayed twice, from the exact pose, with the derived config
+    assert [b["name"] for b in report["baselines"]] == ["base_a", "base_b"]
+    for name in ("base_a", "base_b"):
+        argv = json.load(open(rec / "scenarios" / "mapchange" / "runs" / name / "argv.json"))
+        assert argv[argv.index("--map") + 1] == str(rec / "map") and argv[argv.index("--config") + 1] == str(derived)
     # each variant ran against its own compiled map, the whole recording (no --end), from the exact pose
     for name in wv.VARIANTS:
         argv = json.load(open(rec / "scenarios" / "mapchange" / "runs" / name / "argv.json"))
         assert argv[argv.index("--map") + 1] == str(rec / "scenarios" / "mapchange" / "variants" / name / "map")
-        assert "--end" not in argv and argv[argv.index("--config") + 1] == str(rec / "config")
+        assert "--end" not in argv and argv[argv.index("--config") + 1] == str(rec / "scenarios" / "mapchange" / "config")
         assert argv[argv.index("--init-pose") + 1] == "3"  # the first ground truth pose
         assert by_name[name]["frames"] == 51 and by_name[name]["expected_frames"] == 51
     # the shares: `same` has none, every other variant its effect, in its own direction
-    assert by_name["same"]["changed_share"] < 0.001 and by_name["same"]["added_share"] == 0.0
+    assert by_name["same"]["changed_share"] < 0.001 and by_name["same"]["pierced_share"] == 0.0
     for name in ("no_island", "no_objects", "no_objects_added6", "no_east_wall", "walls_only_two"):
         assert by_name[name]["changed_share"] > 0.02, name
     assert by_name["no_island"]["changed_share"] < by_name["no_east_wall"]["changed_share"]
     for name in ("added6", "no_objects_added6"):
-        assert by_name[name]["added_share"] > 0.02 and by_name[name]["added_in_view"] > 0, name
+        assert by_name[name]["pierced_share"] > 0.02 and by_name[name]["added_in_view"] > 0, name
+        assert by_name[name]["added_seen_through_share"] > 0.02 and all(by_name[name]["box_points"].values()), name
     assert by_name["added6"]["changed_share"] < 0.001
+    for name in ("same", "no_island", "no_objects", "no_east_wall", "walls_only_two"):
+        assert by_name[name]["pierced_share"] == 0.0, name
     assert by_name["same"]["inlier_min"] == pytest.approx(0.9) and by_name["same"]["inlier_median"] == pytest.approx(0.925)
     assert by_name["same"]["states"] == "INITIALIZING x2 -> TRACKING x49"
     assert (rec / "scenarios" / "mapchange" / "results.md").read_text().count("| same |") == 1
@@ -694,12 +756,47 @@ def test_no_island_inaccurate_fails_the_suite(tmp_path, suite_env, capsys):
     assert "FAIL: no_island: expected pass" in capsys.readouterr().err
 
 
-def test_a_same_that_is_not_the_recording_fails_the_suite(tmp_path, suite_env, capsys):
+def test_a_same_that_is_not_the_baseline_run_fails_the_suite(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
-    suite_env.setenv("FAKE_SHIFT", "same")  # ATE 0.5 m against 0.001 m of the recording's run
+    suite_env.setenv("FAKE_SHIFT", "same")
     assert run_suite(rec, build) == 1
     err = capsys.readouterr().err
-    assert "same: expected pass" in err and "same: ATE max" in err
+    assert "same: expected pass" in err and "same: differs from the baseline run" in err and "compiled maps are identical" in err
+
+
+def test_a_same_that_differs_by_a_micrometre_fails_the_suite(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    suite_env.setenv("FAKE_TINY", "same")  # passes every accuracy check, but not byte for byte
+    assert run_suite(rec, build) == 1
+    err = capsys.readouterr().err
+    assert "traj_localization.txt: bytes differ" in err and "expected pass" not in err
+
+
+def test_a_same_that_differs_with_other_compiled_maps_reports_the_files(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    suite_env.setenv("FAKE_TINY", "same")
+    suite_env.setenv("FAKE_COMPILER_NOISE", "same")
+    assert run_suite(rec, build) == 1
+    assert "compiled map files differ from those of the recording: extra.bin" in capsys.readouterr().err
+    assert load_report(rec)["summary"]["same_map_diffs"] == ["extra.bin"]
+
+
+def test_a_baseline_that_is_not_deterministic_ends_the_suite_in_error(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    suite_env.setenv("FAKE_NONDET", "1")
+    assert run_suite(rec, build) == 1
+    captured = capsys.readouterr()
+    assert "baseline not deterministic" in captured.err and "traj_localization.txt: bytes differ" in captured.err
+    assert "PASS" not in captured.out and "FAIL:" not in captured.err
+    assert not (rec / "scenarios" / "mapchange" / "results.json").exists()
+
+
+def test_the_config_without_a_thread_key_is_an_error(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    (rec / "config" / "config_preprocess.json").write_text("{}")
+    (rec / "config" / "config_odometry_localization_cpu.json").write_text("{}")
+    assert run_suite(rec, build) == 1
+    assert "no key ending in num_threads" in capsys.readouterr().err
 
 
 def test_a_variant_map_that_does_not_change_the_map_has_no_effect(tmp_path, suite_env, capsys):
@@ -713,11 +810,44 @@ def test_a_variant_map_that_does_not_change_the_map_has_no_effect(tmp_path, suit
     assert "no_east_wall: no effect, changed_share" in capsys.readouterr().err
 
 
-def test_a_different_pcd_for_same_fails_the_suite(tmp_path, suite_env, capsys):
+def recording_points(rec):
+    return mapchange.check_data.read_pcd_xyz(str(rec / "map.pcd"))
+
+
+def test_a_reordered_pcd_for_same_is_compared_by_tolerance_and_says_so(tmp_path, suite_env, capsys):
     rec, build = write_recording(tmp_path)
-    (rec / "map.pcd").write_bytes((rec / "map.pcd").read_bytes() + b"\0")
+    points = np.array(recording_points(rec))
+    write_pcd(rec / "map.pcd", points[np.random.default_rng(1).permutation(len(points))])
+    suite_env.setenv("FAKE_TINY", "same")  # not byte equal to base_a: the exact comparison would fail, the tolerance does not
+    assert run_suite(rec, build) == 0, capsys.readouterr().err
+    report = load_report(rec)
+    assert report["summary"]["same_pcd"] == "reordered" and report["failures"] == []
+    text = (rec / "scenarios" / "mapchange" / "results.md").read_text()
+    assert text.startswith("# Scenarios: mapchange\n\nsame: PCD reordered, compared by tolerance")
+    assert text.count("sampler whose point order is not reproducible") == 7
+
+
+def test_a_pcd_with_one_point_moved_fails_the_suite(tmp_path, suite_env, capsys):
+    rec, build = write_recording(tmp_path)
+    points = np.array(recording_points(rec))
+    points[5, 2] += 0.01
+    write_pcd(rec / "map.pcd", points)
     assert run_suite(rec, build) == 1
-    assert "same: the PCD differs" in capsys.readouterr().err
+    assert "same: sdf2map is not reproducible through the variant path" in capsys.readouterr().err
+    assert load_report(rec)["summary"]["same_pcd"] == "different"
+
+
+def test_pcd_relation_tells_equal_reordered_and_different_files(tmp_path):
+    pts = np.random.default_rng(0).random((50, 3)).astype(np.float32)
+    write_pcd(tmp_path / "a.pcd", pts)
+    write_pcd(tmp_path / "b.pcd", pts)
+    write_pcd(tmp_path / "c.pcd", pts[::-1])
+    write_pcd(tmp_path / "d.pcd", pts[:-1])
+    moved = pts.copy()
+    moved[3, 0] += 1e-3
+    write_pcd(tmp_path / "e.pcd", moved)
+    rel = lambda x: mapchange.pcd_relation(str(tmp_path / "a.pcd"), str(tmp_path / x))  # noqa: E731
+    assert (rel("b.pcd"), rel("c.pcd"), rel("d.pcd"), rel("e.pcd")) == ("identical", "reordered", "different", "different")
 
 
 def test_a_variant_map_that_changed_since_the_build_is_refused(tmp_path, suite_env, capsys):
@@ -757,3 +887,109 @@ def test_the_inlier_statistics_and_state_sequence_read_frames_csv(tmp_path):
     assert stats["inlier_min"] == pytest.approx(0.5) and stats["inlier_median"] == pytest.approx(0.75)
     assert stats["inlier_p5"] == pytest.approx(0.5 + 0.5 * 0.05)  # the skipped row does not count
     assert mapchange.state_sequence(str(path)) == "INITIALIZING x3 -> TRACKING x19"
+
+
+# --- the shared helpers of scenarios.py (one thread, comparison of runs) ----------------------------------------------
+
+def write_run(path, traj="0 1 2 3 0 0 0 1\n", residual="0.1", timing="1.0", wall=9.0):
+    path.mkdir(parents=True)
+    (path / "traj_localization.txt").write_text(traj)
+    (path / "frames.csv").write_text("stamp_ns,result,inlier_ratio,residual,t_load_ms,t_preprocess_ms,t_odometry_ms\n"
+                                    f"0,estimated,0.9,{residual},{timing},{timing},{timing}\n")
+    (path / "summary.json").write_text(json.dumps({"num_frames": 1, "map_load_seconds": wall, "wall_seconds": wall,
+                                                   "init_search": {"result": "ok", "seconds": wall}}))
+    return path
+
+
+def test_compare_runs_ignores_only_the_timing_columns_and_keys(tmp_path):
+    a = write_run(tmp_path / "a")
+    assert scenarios.compare_runs(str(a), str(write_run(tmp_path / "b", timing="7.5", wall=1.0))) == []
+    assert scenarios.compare_runs(str(a), str(write_run(tmp_path / "c", residual="0.2"))) == \
+        ["frames.csv: column residual differs in 1 rows"]
+    assert scenarios.compare_runs(str(a), str(write_run(tmp_path / "d", traj="0 1 2 3.000001 0 0 0 1\n"))) == \
+        ["traj_localization.txt: bytes differ"]
+    assert scenarios.compare_runs(str(a), str(a)) == []
+    e = write_run(tmp_path / "e")
+    (e / "summary.json").write_text(json.dumps({"num_frames": 2, "map_load_seconds": 9.0, "wall_seconds": 9.0}))
+    assert scenarios.compare_runs(str(a), str(e)) == ["summary.json: differs in init_search, num_frames"]
+    (e / "frames.csv").write_text("stamp_ns,result\n0,estimated\n")
+    assert "frames.csv: header differs" in scenarios.compare_runs(str(a), str(e))
+    os.remove(e / "frames.csv")
+    assert any("frames.csv: missing" in d for d in scenarios.compare_runs(str(a), str(e)))
+
+
+def test_compare_trees_lists_differing_and_one_sided_files(tmp_path):
+    for d in ("a", "b"):
+        (tmp_path / d / "sub").mkdir(parents=True)
+        (tmp_path / d / "sub" / "same.bin").write_text("x")
+    (tmp_path / "a" / "diff.bin").write_text("1")
+    (tmp_path / "b" / "diff.bin").write_text("2")
+    (tmp_path / "b" / "only_b.bin").write_text("3")
+    assert scenarios.compare_trees(str(tmp_path / "a"), str(tmp_path / "b")) == ["only_b.bin", "diff.bin"]
+
+
+def test_one_thread_config_rewrites_every_key_ending_in_num_threads(tmp_path):
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "a.json").write_text('// c\n{"x": {"num_threads": 4, "init_yaw_search_num_threads": 0, "threads": 5, "num_threads_x": 7}}\n')
+    (base / "note.txt").write_text('"num_threads": 3')
+    keys = scenarios.one_thread_config(str(base), str(tmp_path / "out"))
+    assert keys == [{"file": "a.json", "key": "init_yaw_search_num_threads", "old": 0}, {"file": "a.json", "key": "num_threads", "old": 4}] \
+        or sorted(k["key"] for k in keys) == ["init_yaw_search_num_threads", "num_threads"]
+    text = (tmp_path / "out" / "a.json").read_text()
+    assert '"num_threads": 1' in text and '"init_yaw_search_num_threads": 1' in text and '"threads": 5' in text
+    assert '"num_threads_x": 7' in text and text.startswith("// c")
+    assert (tmp_path / "out" / "note.txt").read_text() == '"num_threads": 3'
+    assert '"num_threads": 4' in (base / "a.json").read_text()  # the source stays
+    (base / "a.json").write_text("{}")
+    with pytest.raises(RuntimeError, match="no key ending in num_threads"):
+        scenarios.one_thread_config(str(base), str(tmp_path / "out2"))
+
+
+# --- pierced_share --------------------------------------------------------------------------------------------------
+
+def wall_scan(r=10.0):
+    """Rays in a +/- 20 deg by +/- 10 deg sector, all returning at range r (a wall)."""
+    az, el = np.meshgrid(np.radians(np.arange(-20, 20.01, 0.25)), np.radians(np.arange(-10, 10.01, 0.25)))
+    d = np.stack([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)], -1).reshape(-1, 3)
+    return (d * r).astype(np.float32)
+
+
+def test_a_box_that_covers_a_sector_pierces_that_share_of_the_rays():
+    scan = wall_scan()
+    # a flat patch of added points at x = 5 spanning y -1..1, z -1..1: the angular box of atan(1/5) = 11.3 deg to each side
+    patch = plane(5.0, 5.0, -1.0, 1.0, -1.0, 1.0, 0.02)
+    expected = int(((np.abs(np.degrees(np.arctan2(scan[:, 1], scan[:, 0]))) <= 11.31) & (np.abs(np.degrees(np.arctan2(scan[:, 2], scan[:, 0]))) <= 11.31)).sum())
+    inside = int(((np.abs(np.degrees(np.arctan2(scan[:, 1], scan[:, 0]))) <= 11.31) & (np.abs(scan[:, 2] / scan[:, 0]) <= 0.2)).sum())
+    count = mapchange.pierced(scan, patch.astype(np.float32))
+    assert inside <= count <= expected * 1.1 and count > 0.2 * len(scan) * 0 + 1000
+    assert mapchange.pierced(scan, patch, once_per_ray=False) > 3 * count  # many map points per ray: counted once per ray
+
+
+def test_a_surface_less_than_two_decimetres_behind_or_a_nearer_return_does_not_pierce():
+    scan = wall_scan(10.0)
+    assert mapchange.pierced(scan, np.array([[9.85, 0.0, 0.0]])) == 0  # the wall is 0.15 m behind: the same surface
+    assert mapchange.pierced(scan, np.array([[9.7, 0.0, 0.0]])) > 0
+    assert mapchange.pierced(scan, np.array([[10.5, 0.0, 0.0]])) == 0  # the box is behind the return: occluded
+    assert mapchange.pierced(scan, np.zeros((0, 3))) == 0 and mapchange.pierced(scan[:0], np.array([[1.0, 0, 0]])) == 0
+
+
+def test_the_ground_and_bottom_face_of_a_box_are_not_pierced_points(tmp_path):
+    frames = frames_of(())
+    gt = gt_tuple(tmp_path)
+    box = wv.ADDED_BOXES[0]
+    ground_only = np.concatenate([world_map(), plane(box[1] - 1, box[1] + 1, box[2] - 1, box[2] + 1, 0.0, 0.05, 0.05)])
+    shares = mapchange.scan_shares(frames, gt, ground_only, [], T_IMU_LIDAR, pierce_boxes=[box])
+    assert shares["pierced_share"] == 0.0 and shares["box_points"] == {"added_1": 0}
+    full = np.concatenate([world_map(), box_surface(*box[1:])])
+    shares = mapchange.scan_shares(frames, gt, full, [], T_IMU_LIDAR, pierce_boxes=[box])
+    assert shares["pierced_share"] > 0.01 and shares["box_points"]["added_1"] > 100
+    assert shares["pierced_points"] == pytest.approx(shares["pierced_share"] * shares["scan_points"])
+
+
+def test_the_pierced_share_is_over_the_scan_not_over_the_box_surface(tmp_path):
+    frames = frames_of(())
+    gt = gt_tuple(tmp_path)
+    one = mapchange.scan_shares(frames, gt, np.concatenate([world_map(), box_surface(*wv.ADDED_BOXES[0][1:])]), [], T_IMU_LIDAR,
+                                pierce_boxes=wv.ADDED_BOXES[:1])
+    assert one["pierced_share"] < 0.3 and one["pierced_points"] < one["scan_points"] * 0.3  # a box covers a part of the scan
