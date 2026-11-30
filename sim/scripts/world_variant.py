@@ -98,6 +98,32 @@ def apply_variant(text, remove, add):
     return ET.tostring(root, encoding="unicode") + "\n", removed, added
 
 
+def model_volumes(text):
+    """The solid models of a world SDF as {name: {"kind": "box"|"cylinder", "centre": [x, y, z], "yaw": rad,
+    "dims": [sx, sy, sz] | [radius, length]}}, from the <pose> of the model and the first visual geometry of its link.
+    Models without a box or cylinder (the ground plane, the rig include) are left out. Roll and pitch must be 0."""
+    world = ET.fromstring(text).find("world")
+    if world is None:
+        raise ValueError("the SDF has no <world>")
+    volumes = {}
+    for model in world.findall("model"):
+        geometry = model.find("link/visual/geometry")
+        if geometry is None:
+            continue
+        pose = [float(v) for v in (model.findtext("pose") or "0 0 0 0 0 0").split()]
+        if len(pose) != 6 or pose[3] or pose[4]:
+            raise ValueError(f"model {model.get('name')!r}: only a pose with roll = pitch = 0 is supported")
+        if geometry.find("box") is not None:
+            kind, dims = "box", [float(v) for v in geometry.findtext("box/size").split()]
+        elif geometry.find("cylinder") is not None:
+            kind = "cylinder"
+            dims = [float(geometry.findtext("cylinder/radius")), float(geometry.findtext("cylinder/length"))]
+        else:
+            continue
+        volumes[model.get("name")] = {"kind": kind, "centre": pose[:3], "yaw": pose[5], "dims": dims}
+    return volumes
+
+
 def sha256_file(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:

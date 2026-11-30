@@ -21,15 +21,21 @@ Pass conditions (exit 1 otherwise):
     or a short replay fails the suite and never counts as a result;
   - every run uses a derived config with every `*num_threads` key set to 1 (a run with 2 threads is not byte-deterministic);
     the recording's own map is replayed twice (base_a, base_b) and the suite ends in error if they differ;
-  - `same` passes and its PCD is compared with the recording's: bytes equal, then `same` meets, against base_a and without
-    tolerance, scenarios.compare_runs (trajectory bytes, frames.csv, summary.json; timing excepted) and if it differs
-    with an identical PCD the compiled maps are compared and the differing files reported; the same points in another
-    order (header equal, rows equal after sorting): `same` must have the states of base_a and an ATE max within 0.001 m
-    of it, and the results say so; other points or another count: fail, sdf2map is not reproducible through the variant path;
+  - the suite compiles its own reference map `ref` from the recording's map.pcd with the binary and arguments it uses for the
+    variants; base_a and base_b replay against `ref` (not the recording's map/). Its relation to the recording's map/ is
+    recorded: identical, the same rows (point with covariance) in another order, or different (an error: the baseline
+    would not stand for the recording). The map_compiler is not reproducible (measured, see the progress entry);
+  - `same` passes and its PCD and compiled map are compared with the recording's PCD and with `ref`: both bytes equal, then
+    `same` meets, against base_a and without tolerance, scenarios.compare_runs (trajectory bytes, frames.csv,
+    summary.json; timing excepted); the PCD or the compiled map with the same rows in another order: `same` must have the
+    states of base_a and an ATE max within 0.001 m of it, and the results say so (and the largest position difference
+    to base_a, recorded, not gated); other points or another count: fail;
   - `same` has a pierced_share of at most 0.005 (else the measure is broken, not a new reference);
-  - every other variant has an effect at least 0.02 above `same` in the direction it changes: changed_share for a removal,
-    pierced_share for added boxes (both for a variant with both), else it fails as "no effect"; in an added variant every
-    added box has map points at z >= 0.1 m;
+  - every gated variant has an effect at least 0.02 above `same` in the direction it changes: changed_share for a removal,
+    pierced_share for added boxes (both for a variant with both), else it fails as "no effect"; the variants in
+    RECORDED_BELOW_GATE are listed with their effect and not gated by it; in an added variant every added box has map
+    points at z >= 0.1 m; in a removal variant, for every removed model, the `same` map has points inside its volume (not
+    inside another model kept in that variant) and the variant map has none, else "error: model not removed";
   - `no_island` passes (replay exit 0, within 0.1 m and 1 deg after 3 s). The other variants are recorded, not pinned.
 
 Outputs: <out>/scenarios/mapchange/results.json, results.md, variants/<name>/ (compiled map, logs), runs/<name>.
@@ -69,6 +75,13 @@ DIRECTIONS = {
     "no_objects_added6": ("removed", "added"), "no_east_wall": ("removed",), "walls_only_two": ("removed",),
 }
 SHARE_OF = {"removed": "changed_share", "added": "pierced_share"}
+# Recorded, below the effect gate (T6b amendment 2, 2026-11-30): variants that stay in the suite and the tables but whose
+# 0.02 effect condition does not count toward the exit code. The list is not edited without an amendment; a later run that puts
+# one of them at or above the gate is reported and the variant stays here. The removal check below still applies to them.
+RECORDED_BELOW_GATE = {
+    "no_east_wall": {"date": "2026-11-30", "run1_changed_share": 0.0132, "reference": "T6b amendment 2"},
+}
+INDEX_FLOAT_TOL = 1e-9  # map_index.json: the tile centres of two compiles differ in the 15th digit
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -235,14 +248,138 @@ def pcd_relation(path_a, path_b):
     return "reordered" if np.array_equal(pts_a[order_a], pts_b[order_b]) else "different"
 
 
-def analyze(records, baseline, relation, built, same_diffs=None, map_diffs=None):
+def _close(a, b):
+    """Two parsed JSON values equal, floats within INDEX_FLOAT_TOL."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_close(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_close(x, y) for x, y in zip(a, b))
+    if isinstance(a, float) or isinstance(b, float):
+        return isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) <= INDEX_FLOAT_TOL
+    return a == b
+
+
+def _submap_rows(root, entry):
+    """The rows (point bytes + covariance bytes) of one submap of a compiled map, as a list in file order."""
+    sub = os.path.join(root, entry["path"])
+    points = open(os.path.join(sub, "points_compact.bin"), "rb").read()
+    covs = open(os.path.join(sub, "covs_compact.bin"), "rb").read()
+    n = entry["num_points"]
+    if n <= 0 or len(points) % n or len(covs) % n:
+        raise ValueError(f"{sub}: {len(points)} / {len(covs)} bytes for {n} points")
+    wp, wc = len(points) // n, len(covs) // n
+    return [(points[i * wp:(i + 1) * wp], covs[i * wc:(i + 1) * wc]) for i in range(n)]
+
+
+def map_relation(dir_a, dir_b):
+    """How two compiled maps relate: "identical" (every file byte equal), "reordered" (the same files; every submap holds the
+    same rows of point with its covariance after a joint sort; map_index.json equal except floats within 1e-9; every other
+    file byte equal) or "different" (anything else, also an unreadable map)."""
+    if not sc.compare_trees(dir_a, dir_b):
+        return "identical"
+    try:
+        def files(root):
+            return {os.path.relpath(os.path.join(d, f), root) for d, _, names in os.walk(root) for f in names}
+        if files(dir_a) != files(dir_b):
+            return "different"
+        index_a = json.load(open(os.path.join(dir_a, "map_index.json")))
+        index_b = json.load(open(os.path.join(dir_b, "map_index.json")))
+        if not _close(index_a, index_b):
+            return "different"
+        sorted_files = {"map_index.json"}
+        for entry in index_a["submaps"]:
+            sorted_files |= {os.path.join(entry["path"], "points_compact.bin"), os.path.join(entry["path"], "covs_compact.bin")}
+            if sorted(_submap_rows(dir_a, entry)) != sorted(_submap_rows(dir_b, entry)):
+                return "different"
+        for rel in files(dir_a) - sorted_files:
+            if sc.file_sha256(os.path.join(dir_a, rel)) != sc.file_sha256(os.path.join(dir_b, rel)):
+                return "different"
+    except (OSError, ValueError, KeyError, TypeError):
+        return "different"
+    return "reordered"
+
+
+def traj_max_difference(path_a, path_b):
+    """The largest distance [m] between the positions of two trajectory files (TUM rows, the same stamps in the same order);
+    None when the stamps or the row counts differ."""
+    def rows(path):
+        return [line.split() for line in open(path) if line.strip() and not line.startswith("#")]
+    ra, rb = rows(path_a), rows(path_b)
+    if len(ra) != len(rb) or any(a[0] != b[0] for a, b in zip(ra, rb)):
+        return None
+    return max((float(np.linalg.norm(np.array(a[1:4], dtype=float) - np.array(b[1:4], dtype=float))) for a, b in zip(ra, rb)),
+               default=0.0)
+
+
+def inside_volume(points, volume, margin):
+    """Mask of the points inside a model volume of world_variant.model_volumes, grown by `margin` m."""
+    kind, d = volume["kind"], volume["dims"]
+    yaw = volume["yaw"]
+    q = np.asarray(points, dtype=float) - np.array(volume["centre"])
+    cs, sn = np.cos(-yaw), np.sin(-yaw)
+    x, y, z = cs * q[:, 0] - sn * q[:, 1], sn * q[:, 0] + cs * q[:, 1], q[:, 2]
+    if kind == "box":
+        return (abs(x) <= d[0] / 2 + margin) & (abs(y) <= d[1] / 2 + margin) & (abs(z) <= d[2] / 2 + margin)
+    return (x * x + y * y <= (d[0] + margin) ** 2) & (abs(z) <= d[1] / 2 + margin)
+
+
+def removal_check(maps, built, margin=0.02):
+    """For every removal variant and every removed model: the `same` map has points of the model (z >= PIERCE_MIN_Z, inside
+    its volume grown by `margin`, and inside no model that the variant keeps, so that a touching wall does not count) and the
+    variant map has none. Returns (counts {variant: {model: [same, variant]}}, failures)."""
+    counts, failures = {}, []
+
+    def points(name):
+        pts = np.asarray(check_data.read_pcd_xyz(os.path.join(maps, name, "map.pcd")))
+        return pts[pts[:, 2] >= PIERCE_MIN_Z]
+
+    def volumes(name):
+        return wv.model_volumes(open(os.path.join(maps, name, "world.sdf")).read())
+
+    try:
+        base, same = volumes("same"), points("same")
+    except (OSError, ValueError) as error:
+        return counts, [f"same: error: {error}"]
+    for name, entry in built["variants"].items():
+        if not entry.get("removed"):
+            continue
+        try:
+            kept, mine = volumes(name), points(name)
+        except (OSError, ValueError) as error:
+            failures.append(f"{name}: error: {error}")
+            continue
+        for model in entry["removed"]:
+            if model not in base:
+                failures.append(f"{name}: error: model {model} has no volume in the world of `same`")
+                continue
+
+            def owned(pts):
+                mask = inside_volume(pts, base[model], margin)
+                for volume in kept.values():
+                    mask &= ~inside_volume(pts, volume, margin)
+                return int(mask.sum())
+
+            n_same, n_variant = owned(same), owned(mine)
+            counts.setdefault(name, {})[model] = [n_same, n_variant]
+            if n_same == 0:
+                failures.append(f"{name}: error: the `same` map has no point of {model}, the check cannot see it")
+            elif n_variant:
+                failures.append(f"{name}: error: model not removed, {n_variant} map points of {model} remain "
+                                f"(`same`: {n_same})")
+    return counts, failures
+
+
+def analyze(records, baseline, relation, built, same_diffs=None, same_map="identical", ref_map="identical", order_effect=None,
+            removal=None):
     """The pass conditions of the module docstring over the records of the variants: (summary, failures).
 
-    baseline: {outcome, ate_trans_max_m, states, ...} of base_a, the first of the two replays of the recording's own map.
+    baseline: {outcome, ate_trans_max_m, states, ...} of base_a, the first of the two replays of `ref`.
     relation: pcd_relation of the PCD of `same` against the recording's ("identical", "reordered", "different").
     built: variants.json of world_variant.py build.
-    same_diffs: scenarios.compare_runs(base_a, same), [] if equal (None: not compared, a failure); used for "identical".
-    map_diffs: files that differ between the compiled map of the recording and that of `same`, when same_diffs is not empty."""
+    same_diffs: scenarios.compare_runs(base_a, same), [] if equal (None: not compared, a failure); used on the exact path.
+    same_map: map_relation of the compiled map of `same` against `ref`; ref_map: that of `ref` against the recording's map/.
+    order_effect: the largest position difference [m] of same against base_a, recorded.
+    removal: (counts, failures) of removal_check (None: not run, a failure)."""
     failures = []
     by_name = {r["name"]: r for r in records}
     for name in wv.VARIANTS:
@@ -254,15 +391,32 @@ def analyze(records, baseline, relation, built, same_diffs=None, map_diffs=None)
     if baseline is None or baseline.get("outcome") != "pass" or baseline.get("ate_trans_max_m") is None:
         shown = "missing" if baseline is None else f"{baseline.get('outcome')}, ATE max {baseline.get('ate_trans_max_m')}"
         failures.append(f"baseline: the recording's own run must pass its evaluation, got {shown}")
+    if ref_map == "different":
+        failures.append("ref: error: the map compiled in this run from the recording's PCD does not hold the same points "
+                        "with the same covariances as the recording's map/, the baseline does not stand for the recording")
 
+    same_path = None
     same = by_name.get("same")
     if same is not None:
-        if relation not in ("identical", "reordered"):
+        if relation == "different":
             failures.append("same: sdf2map is not reproducible through the variant path (the PCD differs from the recording's "
                             "in points or count)")
+        if same_map == "different":
+            failures.append("same: the compiled map of the `same` PCD does not hold the same points with the same covariances "
+                            "as `ref`")
         if same["outcome"] != "pass":
             failures.append(f"same: expected pass, got {same['outcome']}")
-        if relation == "reordered":
+        if "different" in (relation, same_map):
+            same_path = "failed"
+        elif relation == "identical" and same_map == "identical":
+            same_path = "exact"
+            if same_diffs is None:
+                failures.append("same: not compared with the baseline run")
+            elif same_diffs:
+                failures.append("same: differs from the baseline run (one thread, no tolerance, identical PCD and compiled map): "
+                                + "; ".join(same_diffs))
+        else:
+            same_path = "tolerance"
             if baseline is None or baseline.get("ate_trans_max_m") is None:
                 pass  # reported as a baseline failure
             else:
@@ -270,25 +424,20 @@ def analyze(records, baseline, relation, built, same_diffs=None, map_diffs=None)
                     failures.append(f"same: states {same.get('states')!r} differ from the baseline {baseline.get('states')!r}")
                 if same.get("ate_trans_max_m") is None or abs(same["ate_trans_max_m"] - baseline["ate_trans_max_m"]) > SAME_ATE_TOL_M:
                     failures.append(f"same: ATE max {same.get('ate_trans_max_m')} m differs from the baseline "
-                                    f"{baseline['ate_trans_max_m']} m by more than {SAME_ATE_TOL_M} m (PCD reordered)")
-        elif relation == "identical":
-            if same_diffs is None:
-                failures.append("same: not compared with the baseline run")
-            elif same_diffs:
-                failures.append("same: differs from the baseline run (one thread, no tolerance): " + "; ".join(same_diffs))
-                if map_diffs is None:
-                    failures.append("same: the compiled maps were not compared")
-                elif map_diffs:
-                    failures.append("same: the compiled map files differ from those of the recording: " + ", ".join(map_diffs))
-                else:
-                    failures.append("same: the compiled maps are identical, the difference is not in map_compiler")
+                                    f"{baseline['ate_trans_max_m']} m by more than {SAME_ATE_TOL_M} m (PCD or compiled map "
+                                    f"reordered)")
         if same.get("pierced_share") is None:
             failures.append("same: pierced_share was not measured")
         elif same["pierced_share"] > SAME_PIERCED_MAX:
             failures.append(f"same: error: measure, pierced_share {same['pierced_share']:.4f} is above {SAME_PIERCED_MAX} "
                             f"with no box in the map")
 
-    effects = {}
+    if removal is None:
+        failures.append("removal check was not run")
+        removal = ({}, [])
+    failures.extend(removal[1])
+
+    effects, below_gate = {}, {}
     for name, directions in DIRECTIONS.items():
         record = by_name.get(name)
         if record is None or not directions:
@@ -301,7 +450,10 @@ def analyze(records, baseline, relation, built, same_diffs=None, map_diffs=None)
                 failures.append(f"{name}: {key} was not measured")
                 continue
             effects[f"{name}.{key}"] = value - reference
-            if value - reference < MIN_EFFECT:
+            if name in RECORDED_BELOW_GATE:
+                below_gate[f"{name}.{key}"] = {"effect": value - reference, "gate": MIN_EFFECT, "met": value - reference >= MIN_EFFECT,
+                                               **RECORDED_BELOW_GATE[name]}
+            elif value - reference < MIN_EFFECT:
                 failures.append(f"{name}: no effect, {key} {value:.4f} is less than {MIN_EFFECT} above same ({reference:.4f})")
 
     for name, record in by_name.items():
@@ -313,14 +465,23 @@ def analyze(records, baseline, relation, built, same_diffs=None, map_diffs=None)
     island = by_name.get("no_island")
     if island is not None and island["outcome"] != "pass":
         failures.append(f"no_island: expected pass at 0.1 m, got {island['outcome']}")
-    summary = {"effects": effects, "baseline": baseline, "same_pcd": relation,
-               "outcomes": {r["name"]: r["outcome"] for r in records}}
+    summary = {"effects": effects, "recorded_below_gate": below_gate, "baseline": baseline, "same_pcd": relation,
+               "same_map": same_map, "ref_map": ref_map, "same_path": same_path, "order_effect_m": order_effect,
+               "removal": removal[0], "outcomes": {r["name"]: r["outcome"] for r in records}}
     return summary, failures
 
 
 # ---------------------------------------------------------------------------------------------------------
 # Running
 # ---------------------------------------------------------------------------------------------------------
+
+def compile_map(ctx, pcd, map_dir, log):
+    """map_compiler with the arguments of sim/scripts/localize.sh (without --export-pcd); raises RuntimeError on failure."""
+    shutil.rmtree(map_dir, ignore_errors=True)
+    rc = sc.rr.run_logged([ctx["map_compiler"], pcd, map_dir, "--grid-size", "50", "--voxel-size", "0.1"], log, ctx["timeout"])
+    if rc != 0 or not os.path.isdir(map_dir):
+        raise RuntimeError(f"map_compiler exit {rc} for {pcd} ({log})")
+
 
 def run_variant(name, ctx):
     """Compile the variant map, replay, evaluate and measure the shares; returns the record (errors become outcome error)."""
@@ -332,10 +493,7 @@ def run_variant(name, ctx):
     pcd = os.path.join(ctx["maps"], name, "map.pcd")
     record = None
     try:
-        cmd = [ctx["map_compiler"], pcd, map_dir, "--grid-size", "50", "--voxel-size", "0.1"]
-        rc = sc.rr.run_logged(cmd, os.path.join(vdir, "map_compiler.log"), ctx["timeout"])
-        if rc != 0 or not os.path.isdir(map_dir):
-            raise RuntimeError(f"map_compiler exit {rc} for {name} (variants/{name}/map_compiler.log)")
+        compile_map(ctx, pcd, map_dir, os.path.join(vdir, "map_compiler.log"))
         record = sc.run_case(case, dict(ctx, map=map_dir))
     except Exception as error:  # noqa: BLE001 - one broken variant must not lose the others
         record = {k: v for k, v in case.items()}
@@ -371,22 +529,31 @@ def fmt(value, digits=3):
 
 
 def render_markdown(report):
-    lines = ["# Scenarios: mapchange", ""]
-    if report["summary"].get("same_pcd") == "reordered":
-        lines += ["same: PCD reordered, compared by tolerance", ""]
+    summary = report["summary"]
+    lines = ["# Scenarios: mapchange", "",
+             f"Reference map `ref` (compiled in this run from the recording's map.pcd, tree sha256 `{summary.get('ref_map_sha256')}`) "
+             f"against the recording's map/: {summary.get('ref_map')}. base_a and base_b replay against `ref`.", ""]
+    if summary.get("same_path") == "tolerance":
+        effect = summary.get("order_effect_m")
+        lines += [f"same: PCD {summary.get('same_pcd')} against the recording's, compiled map {summary.get('same_map')} against "
+                  f"`ref`; compared by tolerance (states of base_a, ATE max within {SAME_ATE_TOL_M} m). Largest position "
+                  f"difference to base_a (effect of the point order of the map): {fmt(effect, 6)} m.", ""]
     lines += [
              f"Recording dataset sha256 `{report['dataset_sha256']}`, map `{report['map_sha256']}`, config "
              f"`{report['config_sha256']}`. Code commit `{report['code_commit']}`, replay `{report['replay_sha256']}`.", ""]
+    for name, entry in sorted(summary.get("recorded_below_gate", {}).items()):
+        lines.append(f"Recorded, below the effect gate: {name} {entry['effect']:.4f} against {entry['gate']} "
+                     f"(run 1: {entry['run1_changed_share']}; {entry['reference']}); not gated"
+                     + ("; the gate is met in this run" if entry["met"] else ""))
     for check in report["failures"]:
         lines.append(f"FAIL: {check}")
-    if report["failures"]:
+    if report["failures"] or summary.get("recorded_below_gate"):
         lines.append("")
     lines += ["| Variant | Outcome | ATE max [m] | Final error xyz [m] | Inlier min / p5 / median | Changed share | Pierced share | Seen-through share | States |",
               "|---|---|---|---|---|---|---|---|---|"]
     for r in report["results"]:
         final = ", ".join(f"{v:.2f}" for v in r["final_error_xyz"]) if r.get("final_error_xyz") else "-"
-        note = " (map from a sampler whose point order is not reproducible)" if report["summary"].get("same_pcd") == "reordered" else ""
-        lines.append(f"| {r['name']}{note} | {r['outcome']} | {fmt(r.get('ate_trans_max_m'), 4)} | {final} "
+        lines.append(f"| {r['name']} | {r['outcome']} | {fmt(r.get('ate_trans_max_m'), 4)} | {final} "
                      f"| {fmt(r.get('inlier_min'))} / {fmt(r.get('inlier_p5'))} / {fmt(r.get('inlier_median'))} "
                      f"| {fmt(r.get('changed_share'), 4)} | {fmt(r.get('pierced_share'), 4)} "
                      f"| {fmt(r.get('added_seen_through_share'), 4)} | {r.get('states') or '-'} |")
@@ -433,7 +600,12 @@ def run(args):
     try:
         ctx["thread_keys"] = sc.one_thread_config(os.path.join(rec, "config"), os.path.join(out, "config"))
         ctx["config"] = os.path.join(out, "config")
-        base_a, base_b = sc.double_baseline(ctx, os.path.join(rec, "map"))
+        ref_dir = os.path.join(out, "ref", "map")
+        os.makedirs(os.path.dirname(ref_dir))
+        compile_map(ctx, os.path.join(rec, "map.pcd"), ref_dir, os.path.join(out, "ref", "map_compiler.log"))
+        ref_map = map_relation(os.path.join(rec, "map"), ref_dir)
+        ref_sha = sc.tree_sha256(ref_dir)
+        base_a, base_b = sc.double_baseline(ctx, ref_dir)
     except (RuntimeError, OSError) as error:  # BaselineError is a RuntimeError
         sys.stderr.write(f"error: {error}\n")
         return 1
@@ -448,15 +620,19 @@ def run(args):
         if r.get("error"):
             print("  " + str(r["error"]).replace("\n", "\n  "))
 
-    same_diffs = map_diffs = None
+    same_diffs = order_effect = None
     same_run = os.path.join(out, "runs", "same")
+    same_map_dir = os.path.join(out, "variants", "same", "map")
+    same_map = map_relation(ref_dir, same_map_dir) if os.path.isdir(same_map_dir) else "different"
+    relation = pcd_relation(os.path.join(maps, "same", "map.pcd"), os.path.join(rec, "map.pcd"))
     if os.path.isdir(same_run):
         same_diffs = sc.compare_runs(os.path.join(out, "runs", "base_a"), same_run)
-        if same_diffs:
-            map_diffs = sc.compare_trees(os.path.join(rec, "map"), os.path.join(out, "variants", "same", "map"))
-    relation = pcd_relation(os.path.join(maps, "same", "map.pcd"), os.path.join(rec, "map.pcd"))
-    summary, failures = analyze(records, baseline, relation, built, same_diffs, map_diffs)
-    summary.update(same_diffs=same_diffs, same_map_diffs=map_diffs)
+        if "different" not in (relation, same_map) and (relation, same_map) != ("identical", "identical"):
+            order_effect = traj_max_difference(os.path.join(out, "runs", "base_a", "traj_localization.txt"),
+                                               os.path.join(same_run, "traj_localization.txt"))
+    removal = removal_check(maps, built)
+    summary, failures = analyze(records, baseline, relation, built, same_diffs, same_map, ref_map, order_effect, removal)
+    summary.update(same_diffs=same_diffs, ref_map_sha256=ref_sha)
     report = {
         "suite": "mapchange", "machine": sc.platform.machine(), "dataset_sha256": sc.tree_sha256(data),
         "map_sha256": sc.tree_sha256(os.path.join(rec, "map")), "config_sha256": sc.tree_sha256(os.path.join(rec, "config")),

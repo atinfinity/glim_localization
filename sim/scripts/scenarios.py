@@ -472,10 +472,13 @@ class BaselineError(RuntimeError):
     pass
 
 
-def double_baseline(ctx, map_dir):
+def double_baseline(ctx, map_dir=None):
     """Replay the original dataset twice (cases base_a, base_b) with ctx["config"], ctx["replay"], the exact first pose and
-    `map_dir`; raises BaselineError if the two runs differ (compare_runs) or either has no result. Returns (record_a,
-    record_b); the run directories are ctx["out"]/runs/base_a and base_b."""
+    `map_dir` (default: the recording's compiled map, ctx["map"]); raises BaselineError if the two runs differ
+    (compare_runs) or either has no result. Returns (record_a, record_b); the run directories are
+    ctx["out"]/runs/base_a and base_b."""
+    if map_dir is None:
+        map_dir = ctx["map"]
     records = []
     for name in ("base_a", "base_b"):
         case = _case("baseline", name, None, None, end_s=None)
