@@ -65,3 +65,57 @@ TEST(InitPoseDelay, ZeroMaxDelayAcceptsOnlyFuturePoses) {
 TEST(InitPoseDelay, NonFiniteLastFrameIsIgnored) {
   EXPECT_TRUE(check_init_pose_delay(kT, std::numeric_limits<double>::quiet_NaN(), kMax).accept);
 }
+
+namespace
+{
+constexpr double kLead = 10.0;  // max_init_pose_lead default
+}  // namespace
+
+TEST(InitPoseLead, AheadByMoreThanTheLeadIsRejected) {
+  const auto r = check_init_pose_delay(kT + 11.0, kT, kMax, kT, kLead);
+  EXPECT_FALSE(r.accept);
+  ASSERT_TRUE(r.ahead_by.has_value());
+  EXPECT_NEAR(*r.ahead_by, 11.0, 1e-6);
+  EXPECT_FALSE(r.late_by.has_value());
+}
+
+TEST(InitPoseLead, AheadByExactlyTheLeadIsAccepted) {
+  const auto r = check_init_pose_delay(kT + 10.0, kT, kMax, kT, kLead);
+  EXPECT_TRUE(r.accept);
+  EXPECT_FALSE(r.ahead_by.has_value());
+}
+
+TEST(InitPoseLead, AheadWithNoCloudYetIsAccepted) {
+  const auto r = check_init_pose_delay(kT + 100.0, std::nullopt, kMax, std::nullopt, kLead);
+  EXPECT_TRUE(r.accept);
+  EXPECT_FALSE(r.ahead_by.has_value());
+}
+
+TEST(InitPoseLead, NonFiniteNewestStampCountsAsAbsent) {
+  const auto r = check_init_pose_delay(
+    kT + 100.0, std::nullopt, kMax, std::numeric_limits<double>::quiet_NaN(), kLead);
+  EXPECT_TRUE(r.accept);
+  EXPECT_FALSE(r.ahead_by.has_value());
+}
+
+TEST(InitPoseLead, UnstampedIsAcceptedWithAnyClock) {
+  const auto r = check_init_pose_delay(0.0, kT, kMax, kT + 1000.0, kLead);
+  EXPECT_TRUE(r.accept);
+  EXPECT_FALSE(r.ahead_by.has_value());
+  EXPECT_FALSE(r.clock_hint);
+}
+
+TEST(InitPoseLead, VeryLateIsStillRejectedWithTheClockHint) {
+  const auto r = check_init_pose_delay(kT, kT + 12.0, kMax, kT + 12.0, kLead);
+  EXPECT_FALSE(r.accept);
+  ASSERT_TRUE(r.late_by.has_value());
+  EXPECT_NEAR(*r.late_by, 12.0, 1e-6);
+  EXPECT_FALSE(r.ahead_by.has_value());
+  EXPECT_TRUE(r.clock_hint);
+}
+
+TEST(InitPoseLead, ModeratelyLateHasNoClockHint) {
+  const auto r = check_init_pose_delay(kT, kT + 1.0, kMax, kT + 1.0, kLead);
+  EXPECT_FALSE(r.accept);
+  EXPECT_FALSE(r.clock_hint);
+}
