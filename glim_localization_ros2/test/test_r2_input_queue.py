@@ -21,7 +21,9 @@ cloud (another clock) is rejected by ~/initialize. Assertions are on counts, bou
 not on timing.
 """
 import os
+import re
 import sys
+import time
 import unittest
 
 from geometry_msgs.msg import PoseWithCovarianceStamped
@@ -95,11 +97,11 @@ class TestR2InputQueue(unittest.TestCase):
         """Spin until no pose came for QUIET_S, after at least one."""
         c = self.client
         c.wait_until(lambda: len(c.poses) > 0, 'no pose')
-        count, since = len(c.poses), r2_helpers.time.monotonic()
-        while r2_helpers.time.monotonic() - since < QUIET_S:
+        count, since = len(c.poses), time.monotonic()
+        while time.monotonic() - since < QUIET_S:
             c.spin_for(0.2)
             if len(c.poses) != count:
-                count, since = len(c.poses), r2_helpers.time.monotonic()
+                count, since = len(c.poses), time.monotonic()
 
     def test_bounded_queue_and_clock_check(self, proc_info, proc_output, proc):
         c = self.client
@@ -144,7 +146,7 @@ class TestR2InputQueue(unittest.TestCase):
         n_poses = len(c.poses)
         self.assertTrue(c.transition(Transition.TRANSITION_DEACTIVATE))
         proc_output.assertWaitFor(
-            expected_output=r2_helpers.re.compile(r'stale, [1-9]\d* by the input backlog'),
+            expected_output=re.compile(r'stale, [1-9]\d* by the input backlog'),
             process=proc, timeout=10, stream='stderr')
         print(f'R2 input queue: {n_poses} poses, worst error {worst_trans:.3f} m '
               f'{worst_rot:.3f} deg over {checked} poses')
