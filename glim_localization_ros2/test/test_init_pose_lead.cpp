@@ -184,6 +184,7 @@ TEST(InitPoseLead, AnUnstampedPoseDropsAnOlderDeferredOne) {
 // The same when the newer pose is decided with a fresh reference: the sample that made the
 // reference fresh has already settled the older pose (re-issued it or found it fine), so nothing
 // is left to come back later.
+// This documents the behaviour; none of the mutations of the guard that were tried fails it.
 TEST(InitPoseLead, ADecidedPoseLeavesNothingDeferred) {
   InitPoseLeadGuard guard(60.0);
   ASSERT_TRUE(guard.on_pose(kStart + 1e9, pose(1.0), 0).deferred);
@@ -191,4 +192,54 @@ TEST(InitPoseLead, ADecidedPoseLeavesNothingDeferred) {
   const auto decision = guard.on_pose(kStart + 5.0, pose(9.0), 2);
   EXPECT_FALSE(decision.deferred);
   EXPECT_FALSE(guard.on_imu(kStart + 0.005, 3).has_value());
+}
+
+// Each sample refreshes the age of the reference, not only the first one
+TEST(InitPoseLead, EachSampleRefreshesTheReference) {
+  InitPoseLeadGuard guard(60.0);
+  guard.on_imu(0.0, 0);
+  guard.on_imu(2.0, kSecond * 9 / 10);
+  const auto decision = guard.on_pose(2.5, pose(1.0), kSecond * 3 / 2);
+  EXPECT_FALSE(decision.deferred);
+  EXPECT_EQ(decision.stamp, 2.5);
+}
+
+// 1 us of tolerance on the limit, for a pose and for a held pose
+TEST(InitPoseLead, TheLimitHasAMicrosecondOfTolerance) {
+  InitPoseLeadGuard guard(60.0);
+  guard.on_imu(100.0, 0);
+  EXPECT_FALSE(guard.on_pose(160.0 + 5e-7, pose(1.0), 0).ahead_by.has_value());
+  EXPECT_TRUE(guard.on_pose(160.0 + 2e-6, pose(1.0), 0).ahead_by.has_value());
+
+  InitPoseLeadGuard held(60.0);
+  ASSERT_TRUE(held.on_pose(160.0 + 5e-7, pose(1.0), 0).deferred);
+  EXPECT_FALSE(held.on_imu(100.0, 1).has_value());
+  // the reference is stale again 3 s later
+  ASSERT_TRUE(held.on_pose(160.0 + 2e-6, pose(1.0), 3 * kSecond).deferred);
+  EXPECT_TRUE(held.on_imu(100.0, 3 * kSecond + 1).has_value());
+}
+
+// The re-issue threshold is the same as for a pose: not at the limit, yes just beyond it
+TEST(InitPoseLead, ReissueThreshold) {
+  InitPoseLeadGuard guard(60.0);
+  ASSERT_TRUE(guard.on_pose(160.0, pose(1.0), 0).deferred);
+  EXPECT_FALSE(guard.on_imu(100.0, 1).has_value());
+  ASSERT_TRUE(guard.on_pose(160.001, pose(1.0), 3 * kSecond).deferred);
+  const auto reissue = guard.on_imu(100.0, 3 * kSecond + 1);
+  ASSERT_TRUE(reissue.has_value());
+  EXPECT_NEAR(reissue->ahead_by, 60.001, 1e-6);
+}
+
+// The constructor sanitizes the lead: not finite or negative gives 60, 0 is kept
+TEST(InitPoseLead, ConstructorSanitizesTheLead) {
+  for (const double bad : {std::nan(""), -1.0, std::numeric_limits<double>::infinity()}) {
+    InitPoseLeadGuard guard(bad);
+    guard.on_imu(0.0, 0);
+    EXPECT_FALSE(guard.on_pose(60.0, pose(1.0), 0).ahead_by.has_value());
+    EXPECT_TRUE(guard.on_pose(61.0, pose(1.0), 0).ahead_by.has_value());
+  }
+  InitPoseLeadGuard zero(0.0);
+  zero.on_imu(0.0, 0);
+  EXPECT_FALSE(zero.on_pose(1e-7, pose(1.0), 0).ahead_by.has_value());
+  EXPECT_TRUE(zero.on_pose(1e-3, pose(1.0), 0).ahead_by.has_value());
 }

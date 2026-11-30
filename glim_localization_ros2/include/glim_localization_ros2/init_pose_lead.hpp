@@ -43,8 +43,11 @@ inline double sanitize_max_init_pose_lead(double value)
 /// no sample yet, or when the data stopped (the end of a run, a pause), the pose is passed
 /// unchanged and checked at the next sample.
 ///
-/// Plain C++. on_pose() and on_imu() may run on different threads (a multi-threaded executor), so
-/// both take one mutex; the state is a few values and nothing is called while it is held.
+/// Plain C++. Both calls take one mutex, so the state stays consistent if they run on different
+/// threads. That alone does not make the use correct: the caller calls request_reset() after the
+/// mutex is released, so a concurrent on_pose() could be overtaken by the re-issue of an older
+/// pose. The extension relies on its callbacks sharing the node's default mutually exclusive
+/// callback group, so that they never run concurrently.
 class InitPoseLeadGuard
 {
 public:

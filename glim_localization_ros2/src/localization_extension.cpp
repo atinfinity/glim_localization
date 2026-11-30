@@ -54,11 +54,19 @@ int64_t steady_now_ns()
     std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+/// Depth of the IMU subscription of the initial pose check. Only the newest stamp is used, and a
+/// deep queue makes the extension serve old samples while a newer /initialpose is already waiting:
+/// the reference then lags the pose (measured under glim_rosnode on one CPU at 40x playback: about
+/// 10 s of data at depth 1000, at most 0.09 s at depth 10; see the progress entry
+/// 2026-11-30-r1-initialpose-lead).
+constexpr size_t kImuQosDepth = 10;
+
 /// GLIM's TopicSubscription subscribes with a reliable QoS of depth 100, which does not match a
 /// best-effort IMU publisher (the usual sensor QoS). The IMU reference of the initial pose check
-/// subscribes best effort with depth 1000 instead, which matches both kinds of publisher. Under
-/// glim_rosbag no ROS subscription is made at all: create_subscriber is not called and the bag
-/// messages come through insert_message_instance, which this class inherits.
+/// subscribes best effort with a small depth instead, which matches both kinds of publisher. The
+/// subscription is also created under glim_rosbag (GlimROS creates the extension subscriptions
+/// there too), where no publisher feeds it: the bag messages come through
+/// insert_message_instance, which this class inherits.
 class ImuSubscription : public glim::TopicSubscription<sensor_msgs::msg::Imu>
 {
 public:
@@ -69,7 +77,7 @@ public:
 
   void create_subscriber(rclcpp::Node & node) override
   {
-    sub = node.create_subscription<Msg>(topic, rclcpp::SensorDataQoS().keep_last(1000),
+    sub = node.create_subscription<Msg>(topic, rclcpp::SensorDataQoS().keep_last(kImuQosDepth),
         [this](const std::shared_ptr<Msg> msg) {callback(msg);});
   }
 };
