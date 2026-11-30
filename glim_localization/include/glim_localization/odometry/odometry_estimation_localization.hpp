@@ -15,6 +15,7 @@
 #include <glim/util/callback_slot.hpp>
 
 #include <glim_localization/map/map_manager.hpp>
+#include <glim_localization/odometry/gyro_bridge.hpp>
 #include <glim_localization/odometry/imu_gap.hpp>
 #include <glim_localization/odometry/map_factor_builder.hpp>
 #include <glim_localization/odometry/quality_monitor.hpp>
@@ -33,7 +34,8 @@ enum class ResetReason : uint8_t {
 };
 
 /// How the last IMU gap self-reset extrapolated the pose (wheel_odom_reset_extrapolation). Every value but WHEEL used
-/// the constant velocity with the orientation held; the others than NONE name why the wheels were not used.
+/// the gyro, or the constant velocity with the orientation held if the gyro does not cover the interval; the others
+/// than NONE name why the wheels were not used.
 enum class ResetExtrapolation : uint8_t {
   NONE = 0,          ///< Not an IMU gap reset, or the wheels were not tried (key off or wheel odometry disabled)
   WHEEL = 1,         ///< The wheel motion and twist
@@ -350,6 +352,7 @@ private:
   /// Forget the frames dropped while waiting for the first pose (a reset starts a new wait; the counter stays)
   void clear_first_pose_wait();
   void trim_imu_stamps(double keep_from);
+  void trim_gyro_history(double keep_from);
   void publish_lost();
   void trim_imu_queue(double stamp);
   void update_status(const glim::EstimationFrame::ConstPtr& frame, double processing_time);
@@ -367,6 +370,7 @@ private:
   // IMU gap handling. imu_stamps_ is every IMU stamp since the last sample at or before the last frame,
   // because the upstream queue drops the samples that the last frame consumed.
   std::deque<double> imu_stamps_;
+  std::deque<GyroSample> gyro_history_;  ///< Gyro since the last pose, for the self-reset; kept at dropped frames, limited in span
   std::optional<double> newest_frame_stamp_;  ///< The newest frame stamp seen in this IMU epoch; not cleared by a reset, cleared by an IMU fault
   std::optional<double> imu_trimmed_stamp_;  ///< The newest stamp trimmed off the front of imu_stamps_; empty after a fault
   std::optional<double> last_imu_stamp_;  ///< Stamp of the last IMU sample that was forwarded (on_imu_gap: reset)

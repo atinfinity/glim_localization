@@ -96,6 +96,9 @@ InitSearchReason to_init_search_reason(CandidateSearchOutcome outcome) {
 // IMU history kept before the first estimated frame, for the scan that starts it.
 constexpr double kImuHistoryWhileWaiting = 1.0;
 
+/// The gyro history spans at most imu_gap_reset_max and this [s]
+constexpr double kGyroHistoryMargin = 2.0;
+
 // This many rejected IMU samples in a row (not finite, or not newer than the last accepted one) are a fault of the stream
 constexpr int kImuFaultRejects = 5;
 
@@ -383,6 +386,7 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalization::insert_frame(
     }
     update_status(result, std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
     trim_imu_stamps(result->stamp);
+    trim_gyro_history(result->stamp);
   } else if (frames.empty()) {
     trim_imu_queue(frame->stamp);
     trim_imu_stamps(frame->stamp - kImuHistoryWhileWaiting);
@@ -417,6 +421,7 @@ void OdometryEstimationLocalization::insert_imu(const double stamp, const Eigen:
     }
     imu_integration->erase_imu_data(static_cast<int>(imu_integration->imu_data_in_queue().size()));
     imu_stamps_.clear();
+    gyro_history_.clear();
     imu_trimmed_stamp_.reset();  // The restart sample has no predecessor
     newest_frame_stamp_.reset();  // The IMU clock restarted: the frame clock may have too
     clear_first_pose_wait();
@@ -433,6 +438,16 @@ void OdometryEstimationLocalization::insert_imu(const double stamp, const Eigen:
   glim::OdometryEstimationIMU::insert_imu(stamp, linear_acc, angular_vel);
   imu_stamps_.push_back(stamp);
   last_imu_stamp_ = stamp;
+  gyro_history_.push_back({stamp, angular_vel});
+  while (stamp - gyro_history_.front().stamp > localization_params().imu_gap_reset_max + kGyroHistoryMargin) {
+    gyro_history_.pop_front();  // No pose for too long (or none yet): the bridge falls back
+  }
+}
+
+void OdometryEstimationLocalization::trim_gyro_history(const double keep_from) {
+  while (gyro_history_.size() >= 2 && gyro_history_[1].stamp <= keep_from) {
+    gyro_history_.pop_front();
+  }
 }
 
 void OdometryEstimationLocalization::trim_imu_stamps(const double keep_from) {
@@ -512,6 +527,7 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handl
     spdlog::error("IMU gap of {:.3f} s exceeds {:.3f} s: the localization is lost until it is initialized again", gap_longest_, p.imu_gap_reset_max);
     imu_lost_ = true;
     gap_pending_ = false;
+    gyro_history_.clear();
     publish_lost();
   };
   const double gap_since_last_pose = since_last_pose.is_gap() ? since_last_pose.gap_seconds : 0.0;
@@ -551,7 +567,8 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handl
   }
 
   // The first clean frame after a gap: restart from the last pose moved by the wheel motion (when enabled and
-  // available), else by the last velocity with the orientation held.
+  // available), else by the gyro with the last velocity held in the body frame, else by the last velocity with the
+  // orientation held.
   const double gap = gap_longest_;
   gap_pending_ = false;
   gap_longest_ = 0.0;
@@ -562,7 +579,15 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handl
                                              : ResetExtrapolation::NONE;
   const bool from_wheel = extrapolation == ResetExtrapolation::WHEEL;
   if (!from_wheel) {
-    T.translation() += v * (frame->stamp - frames.back()->stamp);
+    const auto bridged = bridge_with_gyro(
+      gyro_history_.size(), [&](size_t k) { return gyro_history_[k]; }, frames.back()->imu_bias.tail<3>(), frames.back()->stamp, frame->stamp, T, v);
+    if (bridged) {
+      T = bridged->T_world_imu;
+      v = bridged->v_world_imu;
+    } else {
+      spdlog::warn("the gyro does not bridge [{:.3f}, {:.3f}] s: holding the orientation and the last velocity", frames.back()->stamp, frame->stamp);
+      T.translation() += v * (frame->stamp - frames.back()->stamp);
+    }
   }
   spdlog::warn("resetting the pose after an IMU gap of {:.3f} s{}", gap, from_wheel ? " with the wheel odometry motion" : "");
   if (!queue_reset(T, v, frame->stamp, ResetReason::IMU_GAP, extrapolation)) {
@@ -995,6 +1020,7 @@ void OdometryEstimationLocalization::apply_pending_reset(const glim::Preprocesse
   } else {
     // Samples of the old run may be stamped after the new one (a bag loop): they would block the new samples
     wheel_.clear();
+    gyro_history_.clear();
   }
   wheel_gated_streak_ = 0;
   reset_backend();
