@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -40,6 +41,9 @@
 #include "Eigen/Geometry"
 
 #include "ament_index_cpp/get_package_share_directory.hpp"
+#include "diagnostic_msgs/msg/diagnostic_array.hpp"
+#include "diagnostic_msgs/msg/diagnostic_status.hpp"
+#include "diagnostic_msgs/msg/key_value.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
@@ -65,6 +69,7 @@
 #include "glim_localization_ros2/init_pose_delay.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
 #include "glim_localization_ros2/map_publisher.hpp"
+#include "glim_localization_ros2/relocalize_report.hpp"
 #include "glim_localization_ros2/wheel_odom_input.hpp"
 
 namespace glim_localization_ros2
@@ -77,6 +82,7 @@ using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface
 using PoseMsg = geometry_msgs::msg::PoseWithCovarianceStamped;
 using ImuMsg = sensor_msgs::msg::Imu;
 using OdometryMsg = nav_msgs::msg::Odometry;
+using DiagnosticArray = diagnostic_msgs::msg::DiagnosticArray;
 using PointsMsg = sensor_msgs::msg::PointCloud2;
 using InitializeSrv = glim_localization_msgs::srv::Initialize;
 using TriggerSrv = std_srvs::srv::Trigger;
@@ -459,6 +465,25 @@ private:
     newest_points_stamp_ = std::nan("");
     pending_pose_stamp_ = 0.0;
     num_points_dropped_backlog_ = 0;
+    {
+      std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
+      relocalize_report_.on_activate(steady_now_ns());
+      // Logs each change of its matched subscribers, as subscribe() does: a reliable publisher
+      // sends nothing to a reader it has not matched, so the launch tests wait for this line
+      rclcpp::PublisherOptions options;
+      options.event_callbacks.matched_callback = [logger = get_logger()](
+        const rclcpp::MatchedInfo & info) {
+          RCLCPP_INFO(logger, "matched subscribers on the relocalize entry of /diagnostics: %zu",
+            info.current_count);
+        };
+      try {
+        relocalize_diag_pub_ = rclcpp::create_publisher<DiagnosticArray>(
+          *this, "/diagnostics", rclcpp::QoS(10), options);
+      } catch (const rclcpp::UnsupportedEventTypeException &) {
+        relocalize_diag_pub_ = rclcpp::create_publisher<DiagnosticArray>(
+          *this, "/diagnostics", rclcpp::QoS(10));
+      }
+    }
 
     odometry_ = glim_localization::make_localization_odometry(*odometry_params_, map_);
     bridge_->attach(
@@ -494,6 +519,7 @@ private:
           if (async_odometry_) {
             async_odometry_->get_results(results, marginalized);
           }
+          report_relocalize_state(false);
     });
   }
 
@@ -531,6 +557,13 @@ private:
     imu_sub_.reset();
     // stops and joins the odometry thread, so no callback comes after this
     async_odometry_.reset();
+    // The thread may have dropped a request after the last tick of the timer: report it before the
+    // entry goes away
+    report_relocalize_state(true);
+    {
+      std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
+      relocalize_diag_pub_.reset();
+    }
     odometry_.reset();
     if (bridge_->attached()) {
       // One line per active period, so that a test log tells which path lost frames. After the
@@ -790,10 +823,75 @@ private:
         res.success = true;
         res.message = "accepted: restarting from the newest estimate at the next frame";
         RCLCPP_INFO(get_logger(), "~/relocalize: reset requested from the newest estimate");
+        report_relocalize_requested();
       }
     }
     if (!res.success) {
       RCLCPP_WARN(get_logger(), "~/relocalize rejected: %s", res.message.c_str());
+    }
+  }
+
+  int64_t steady_now_ns() {return steady_clock_.now().nanoseconds();}
+
+  /// Publish one entry of ~/relocalize on /diagnostics, a second entry next to the one of the
+  /// LocalizationPublisher (no message change). The caller holds relocalize_diag_mutex_.
+  void publish_relocalize_report_locked(int64_t now_ns)
+  {
+    if (!relocalize_diag_pub_) {
+      return;
+    }
+    const auto snapshot = relocalize_report_.snapshot(now_ns);
+    const auto key_value = [](const std::string & key, size_t value) {
+        diagnostic_msgs::msg::KeyValue kv;
+        kv.key = key;
+        kv.value = std::to_string(value);
+        return kv;
+      };
+    diagnostic_msgs::msg::DiagnosticStatus status;
+    status.level = snapshot.level;
+    status.name = "glim_localization: relocalize";
+    status.hardware_id = publisher_params_.diagnostics_hardware_id;
+    status.message = snapshot.message;
+    status.values.push_back(key_value("requested", snapshot.requested));
+    status.values.push_back(key_value("ignored", snapshot.ignored));
+    DiagnosticArray array;
+    array.header.stamp = get_clock()->now();  // may step with the sim time; the schedule does not
+    array.status.push_back(status);
+    relocalize_diag_pub_->publish(array);
+    relocalize_report_.mark_published(now_ns);
+  }
+
+  /// An accepted request: published at once
+  void report_relocalize_requested()
+  {
+    std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
+    const int64_t now_ns = steady_now_ns();
+    relocalize_report_.on_requested(now_ns);
+    publish_relocalize_report_locked(now_ns);
+  }
+
+  /// Called by the drain timer (and once at stop, with `last`): take the count of requests the
+  /// core dropped when they were to be applied, and publish when the state is due
+  void report_relocalize_state(bool last)
+  {
+    std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
+    if (!relocalize_diag_pub_) {
+      return;
+    }
+    const int64_t now_ns = steady_now_ns();
+    bool grew = false;
+    if (const auto odometry = odometry_) {
+      const size_t total = odometry->relocalizations_ignored();
+      grew = relocalize_report_.on_ignored_total(total, now_ns);
+      if (grew) {
+        RCLCPP_ERROR(get_logger(),
+            "~/relocalize: %zu of %zu accepted requests were ignored when they were to be applied "
+            "(the reason is in the log of the odometry)%s", total,
+            relocalize_report_.snapshot(now_ns).requested, last ? " (found at deactivate)" : "");
+      }
+    }
+    if (last ? grew : relocalize_report_.due(now_ns, publisher_params_.diagnostics_period)) {
+      publish_relocalize_report_locked(now_ns);
     }
   }
 
@@ -838,6 +936,9 @@ private:
   rclcpp::Subscription<PoseMsg>::SharedPtr initial_pose_sub_;
   rclcpp::Subscription<OdometryMsg>::SharedPtr wheel_odom_sub_;
   rclcpp::TimerBase::SharedPtr drain_timer_;
+  std::mutex relocalize_diag_mutex_;  ///< Guards the next two
+  rclcpp::Publisher<DiagnosticArray>::SharedPtr relocalize_diag_pub_;
+  RelocalizeReport relocalize_report_;
   rclcpp::TimerBase::SharedPtr autostart_timer_;
 };
 

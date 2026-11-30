@@ -138,6 +138,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_init_pose_lead Eigen3::Eigen)
   target_include_directories(test_init_pose_lead PRIVATE include)
 
+  # No ROS: the state of the /diagnostics entry of ~/relocalize (R2)
+  ament_add_gtest(test_relocalize_report test/test_relocalize_report.cpp)
+  target_include_directories(test_relocalize_report PRIVATE include)
+
   # No ROS graph: nav_msgs/Odometry to a wheel odometry sample (R1, R2)
   ament_add_gtest(test_wheel_odom_input test/test_wheel_odom_input.cpp)
   target_link_libraries(test_wheel_odom_input Eigen3::Eigen ${nav_msgs_TARGETS})
@@ -148,7 +152,8 @@ if(BUILD_TESTING)
   find_package(launch_testing_ament_cmake REQUIRED)
   # test_launch_*: the installed launch files (launch/), headless (rviz:=false)
   foreach(launch_test test_r1_extension test_r1_initialpose_lead test_r2_node test_r2_imu_gap test_r2_wheel_odom
-      test_r2_time_offset test_r2_input_queue test_r2_single_instance test_launch_r1 test_launch_r1_live test_launch_r2
+      test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_single_instance
+      test_launch_r1 test_launch_r1_live test_launch_r2
       test_launch_r2_component)
     add_launch_test(test/${launch_test}.py TIMEOUT 300 RUNNER "${ros_isolated_runner}"
       ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)

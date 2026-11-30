@@ -93,6 +93,7 @@ case "${part}" in
     ;;
 esac
 if [[ "${part}" == all || "${part}" == rest ]]; then
+  "${script_dir}/check_forbidden_slots.sh"
   "${script_dir}/build_colcon.sh"
   "${script_dir}/test_colcon.sh"
   "${script_dir}/test_interfaces.sh"

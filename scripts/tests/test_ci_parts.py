@@ -15,6 +15,7 @@ BUILD_CORE = REPO / "scripts" / "build_core.sh"
 STEPS = [
     "check_deps.sh",
     "build_core.sh",
+    "check_forbidden_slots.sh",
     "build_colcon.sh",
     "test_colcon.sh",
     "test_interfaces.sh",
