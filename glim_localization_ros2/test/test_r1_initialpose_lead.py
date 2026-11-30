@@ -94,7 +94,7 @@ def read_bag(path):
 
 
 def reset_history(statuses):
-    """The status stamps (data time) at which reset_count grew, with the reason."""
+    """Return the status stamps (data time) at which reset_count grew, with the reason."""
     history, count = [], 0
     for status in statuses:
         if status.reset_count != count:
