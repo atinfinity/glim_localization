@@ -308,8 +308,8 @@ def map_detail(dir_a, dir_b):
             return detail
         equal = unmatched = 0
         worst = 0.0
-        for entry in index_a["submaps"]:
-            rows_a, rows_b = _submap_rows(dir_a, entry), _submap_rows(dir_b, entry)
+        for entry, entry_b in zip(index_a["submaps"], index_b["submaps"]):
+            rows_a, rows_b = _submap_rows(dir_a, entry), _submap_rows(dir_b, entry_b)
             if sorted(rows_a) == sorted(rows_b):
                 equal += 1
                 continue
