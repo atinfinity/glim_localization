@@ -19,6 +19,17 @@
     # odometry took, and the largest age of the estimate that ~/relocalize restarts from. Not negative.
     max_init_pose_delay: 0.2
 
+    # A stamped initial pose more than this [s] ahead of the newest point cloud is rejected: the pose and the
+    # sensors use different clocks (use_sim_time, or a bag played without --clock), or no point cloud was accepted for
+    # that long. Stamp 0 applies at the next frame and is always accepted. Finite and not negative.
+    max_init_pose_lead: 10.0
+
+    # Bound on the frames waiting for the odometry (its input queue plus the frame in progress). A new frame is
+    # dropped when the bound is reached; IMU samples are never dropped. Frames waiting for IMU data count. When
+    # saturated the latency is about the bound times the processing time of a frame. 0: no bound (a warning appears
+    # at 10 queued frames). Set 5 for live use. Not negative.
+    max_queued_frames: 0
+
     # Configure and activate the node once it spins. false: drive the lifecycle by hand (ros2 lifecycle set).
     autostart: true
 
