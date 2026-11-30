@@ -776,6 +776,62 @@ TEST(LocalizationPublisher, FrameReplacedBeforeItsStatusIsDroppedAndCounted) {
   EXPECT_EQ(fixture.publisher->unpaired_frames(), 1u);
 }
 
+// Two frames at one stamp: the second is dropped as stale, so the pending frame is the first. The
+// status of the second must not publish it with a state that is not its own.
+TEST(LocalizationPublisher, StatusOfAnotherFrameAtTheSameStampDoesNotPublishThePendingFrame) {
+  Fixture fixture(LocalizationPublisherParams(), "publisher_other_frame");
+  fixture.wait_for_discovery(1);
+  FrameEstimate first = make_frame(0, 0.0);
+  first.frame_id = 5;
+  FrameEstimate second = make_frame(0, 0.0);
+  second.frame_id = 6;
+  fixture.publisher->on_frame(first);
+  fixture.publisher->on_frame(second);
+  glim_localization::LocalizationStatus status = frame_status(0, LocalizationState::DEGRADED);
+  status.frame_id = 6;
+  fixture.publisher->on_status(status);
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 1;}));
+  fixture.spin_for(300ms);
+  EXPECT_TRUE(fixture.poses.empty());
+  EXPECT_TRUE(fixture.odometries.empty());
+  EXPECT_TRUE(fixture.transforms.empty());
+  EXPECT_EQ(fixture.publisher->unpaired_frames(), 1u);
+  EXPECT_EQ(fixture.publisher->stale_frames(), 1u);
+  ASSERT_EQ(fixture.statuses.size(), 1u);
+  EXPECT_EQ(fixture.statuses[0].state, StatusMsg::DEGRADED);
+}
+
+// A frame without an id (-1) pairs by stamp only, whatever the id of the status
+TEST(LocalizationPublisher, FrameWithoutAnIdPairsByStamp) {
+  Fixture fixture(LocalizationPublisherParams(), "publisher_no_frame_id");
+  fixture.wait_for_discovery(1);
+  const FrameEstimate frame = make_frame(0, 0.0);
+  ASSERT_EQ(frame.frame_id, -1);
+  fixture.publisher->on_frame(frame);
+  glim_localization::LocalizationStatus status = frame_status(0, LocalizationState::TRACKING);
+  status.frame_id = 3;
+  fixture.publisher->on_status(status);
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.poses.size() >= 1;}));
+  EXPECT_EQ(fixture.publisher->unpaired_frames(), 0u);
+}
+
+// A reset status carries stamp = min_stamp, which is not a time of the clock. With no frame and no
+// clock yet (use_sim_time without /clock) it is published with stamp 0: that is the time we know.
+TEST(LocalizationPublisher, ResetStatusBeforeAnyTimeIsKnownIsStampedZero) {
+  Fixture fixture(LocalizationPublisherParams(), "publisher_reset_no_time",
+    rclcpp::NodeOptions().parameter_overrides({rclcpp::Parameter("use_sim_time", true)}));
+  fixture.wait_for_discovery(1);
+  glim_localization::LocalizationStatus status;
+  status.stamp = 12.5;
+  status.reset_count = 1;
+  status.last_reset_reason = ResetReason::EXTERNAL;
+  fixture.publisher->on_status(status);
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 1;}));
+  ASSERT_EQ(fixture.statuses.size(), 1u);
+  EXPECT_EQ(key(fixture.statuses[0].header.stamp), 0);
+  EXPECT_EQ(fixture.statuses[0].reset_count, 1);
+}
+
 // A frame whose status comes after an external reset status is from before the reset. It is
 // dropped, so odom->base is re-anchored at the first frame after the reset and does not step.
 TEST(LocalizationPublisher, PendingFrameIsDroppedAtAResetStatus) {

@@ -494,7 +494,12 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
   if (for_frame && pending_ && pending_->stamp == status.stamp) {
     const FrameEstimate frame = *pending_;
     pending_.reset();
-    publish_frame(frame, msg.state);
+    if (frame.frame_id < 0 || frame.frame_id == status.frame_id) {
+      publish_frame(frame, msg.state);
+    } else {
+      // The status of another frame at the same stamp: the state is not this frame's
+      ++unpaired_frames_;
+    }
   }
   status_pub_->publish(msg);
   publish_diagnostics(msg);
