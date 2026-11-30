@@ -12,7 +12,9 @@ traj.txt and resources.json of sim/scripts/bench_recorder.py). For every run:
 - poses: the fraction of the clouds that got a pose, and the poses that match no cloud;
 - CPU: utime + stime of the node between the first and the last cloud, per scan and as a mean percentage
   of one core;
-- memory: VmHWM (peak RSS) at the end, and the largest VmRSS sample.
+- memory: VmHWM (peak RSS) at the end, and the largest VmRSS sample;
+- GPU memory, only for a run with the "gpu" record of sim/scripts/bench_gpu.py: the device memory, peak minus
+  before. A run of the method glim_gpu without that record is an error.
 Every run also gets an outcome (error, no_pose, diverged, stopped, incomplete, inaccurate, pass; first match
 wins, limits in the constants below) and a tracked share: the clouds in the window with a pose within
 0.1 m and 1 deg, over ALL clouds in the window, so a missing pose cannot improve it. ATE and RPE are shown
@@ -46,10 +48,11 @@ import evaluate  # noqa: E402
 
 LABELS = {
     "glim": "glim_localization",
+    "glim_gpu": "glim_localization (GPU)",
     "lidarloc": "lidar_localization_ros2 NDT (IMU, default)",
     "lidarloc_noimu": "lidar_localization_ros2 NDT, no IMU",
 }
-ORDER = ["glim", "lidarloc", "lidarloc_noimu"]
+ORDER = ["glim", "glim_gpu", "lidarloc", "lidarloc_noimu"]
 
 # Limits of the outcome, fixed before any run (docs/benchmark.md); not tuned after results.
 DIVERGED_M, DIVERGED_DEG = 1.0, 10.0
@@ -78,6 +81,7 @@ COLUMNS = [
     ("peak_rss_mib", "Peak RSS [MiB]", "{:.0f}"),
     ("pose_fraction", "Scans with a pose", "{:.3f}"),
 ]
+GPU_COLUMN = ("peak_gpu_mib", "Peak GPU memory [MiB]", "{:.0f}")  # only when a method has it
 
 
 def read_csv(path):
@@ -270,7 +274,7 @@ def check_traj(run_dir, pose_rows):
     return None
 
 
-def run_metrics(run_dir, gt, settle_s, stamp_tol_ns):
+def run_metrics(run_dir, gt, settle_s, stamp_tol_ns, method=None):
     clouds = [(int(r["stamp_ns"]), int(r["recv_ns"])) for r in read_csv(os.path.join(run_dir, "clouds.csv"))]
     pose_rows = read_csv(os.path.join(run_dir, "poses.csv"))
     poses = [(int(r["stamp_ns"]), int(r["recv_ns"])) for r in pose_rows]
@@ -279,6 +283,9 @@ def run_metrics(run_dir, gt, settle_s, stamp_tol_ns):
     problem = check_traj(run_dir, pose_rows)
     if problem:
         return {"outcome": "error", "error": problem}
+    gpu = resources.get("gpu")
+    if method == "glim_gpu" and (not isinstance(gpu, dict) or gpu.get("backend") != "gpu"):
+        return {"outcome": "error", "error": "resources.json has no GPU record (bench_gpu.py): not a GPU run"}
     lat, missing, unmatched = latency(clouds, poses, stamp_tol_ns)
     num_clouds = len({s for s, _ in clouds})
     cpu_per_scan, cpu_percent = cpu_usage(resources, num_clouds)
@@ -298,6 +305,8 @@ def run_metrics(run_dir, gt, settle_s, stamp_tol_ns):
         "peak_rss_mib": resources["vm_hwm_kb"] / 1024.0 if resources.get("vm_hwm_kb") else None,
         "max_sampled_rss_mib": max(rss) / 1024.0 if rss else None,
     }
+    if gpu:
+        result["peak_gpu_mib"] = gpu["peak_delta_mib"]
     for key in ("ate_trans_rmse_mm", "ate_trans_max_mm", "ate_rot_rmse_deg", "rpe_trans_rmse_mm", "rpe_rot_rmse_deg"):
         result[key] = None
     result.update(classify([c for c, _ in clouds], pose_rows, gt_arrays(gt), settle_s, stamp_tol_ns,
@@ -379,11 +388,12 @@ def cell_for(summary, key, fmt):
 
 def format_table(summaries, num_runs):
     """A Markdown table, one row per method: the median over the runs and the range in brackets."""
-    header = ["Method", "Runs", "Outcomes"] + [title for _, title, _ in COLUMNS]
+    columns = COLUMNS + ([GPU_COLUMN] if any(GPU_COLUMN[0] in s for s in summaries.values()) else [])
+    header = ["Method", "Runs", "Outcomes"] + [title for _, title, _ in columns]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for method, summary in summaries.items():
         row = [LABELS.get(method, method), str(num_runs[method]), counts_text(summary.get("outcomes", {}))]
-        row += [cell_for(summary, key, fmt) for key, _, fmt in COLUMNS]
+        row += [cell_for(summary, key, fmt) for key, _, fmt in columns]
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines) + "\n"
 
@@ -396,7 +406,7 @@ def nice_step(top, ticks=4):
 
 def plot_svg(summaries, path):
     """Plain SVG bars, in the style of docs/media/gpu_profile_*.svg: latency (median, p95 whisker) and ATE."""
-    colors = {"glim": "#2a78d6", "lidarloc": "#eb6834", "lidarloc_noimu": "#f2a57f"}
+    colors = {"glim": "#2a78d6", "glim_gpu": "#8ab4ea", "lidarloc": "#eb6834", "lidarloc_noimu": "#f2a57f"}
     methods = list(summaries)
     width, left, right, row_h = 760, 300, 680, 22
     panels = [("latency_median_ms", "latency_p95_ms", "Latency, scan in to pose out [ms]: median, whisker to p95"),
@@ -461,7 +471,7 @@ def read_json_dict(path):
     return data
 
 
-def safe_run(run_dir, gt, settle_s, stamp_tol_ns, expect=None):
+def safe_run(run_dir, gt, settle_s, stamp_tol_ns, expect=None, method=None):
     """run_metrics, or a run with outcome "error" when the run is missing or incomplete, its files are
     unreadable, or its map_ref.json does not agree with the map.json of the variant (expect)."""
     if not os.path.isfile(os.path.join(run_dir, "resources.json")):
@@ -475,7 +485,7 @@ def safe_run(run_dir, gt, settle_s, stamp_tol_ns, expect=None):
         if wrong:
             return {"outcome": "error", "error": "map_ref.json disagrees with map.json: " + ", ".join(wrong)}
     try:
-        return run_metrics(run_dir, gt, settle_s, stamp_tol_ns)
+        return run_metrics(run_dir, gt, settle_s, stamp_tol_ns, method)
     except Exception as error:  # a missing or malformed file of the run
         return {"outcome": "error", "error": f"{type(error).__name__}: {error}"}
 
@@ -603,7 +613,7 @@ def main_maps(args, gt):
                 if "error" in map_json[v]:
                     cells[(v, m)][r] = {"outcome": "error", "error": map_json[v]["error"]}
                 else:
-                    cells[(v, m)][r] = safe_run(os.path.join(root, v, m, r), gt, args.settle, tol, map_json[v])
+                    cells[(v, m)][r] = safe_run(os.path.join(root, v, m, r), gt, args.settle, tol, map_json[v], m)
     check_same_clouds([x for runs in cells.values() for x in runs.values()])
     reasons = session_check(cells)
     glim_same = sorted(cells.get(("same", "glim"), {}))
@@ -667,7 +677,7 @@ def main(argv=None):
         return 2
     report = {"settle_s": args.settle, "stamp_tol_s": args.stamp_tol, "alignment": "none", "methods": {},
               "expected_recorded": sorted(host)}
-    runs_of = {m: {r: safe_run(os.path.join(args.bench, m, r), gt, args.settle, tol) for r in run_names} for m in methods}
+    runs_of = {m: {r: safe_run(os.path.join(args.bench, m, r), gt, args.settle, tol, method=m) for r in run_names} for m in methods}
     check_same_clouds([x for runs in runs_of.values() for x in runs.values()])
     summaries, num_runs = {}, {}
     for method, runs in runs_of.items():

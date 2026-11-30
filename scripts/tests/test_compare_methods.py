@@ -634,3 +634,53 @@ def test_accuracy_failure_on_a_tracked_run_is_an_error(tmp_path, monkeypatch):
     assert run["outcome"] == "error" and "evo cannot read it" in run["error"]
     # a diverged run keeps its outcome: the failure is the method's
     assert outcome_of(tmp_path, pose=lambda i: (0.1 * i + 5, 0, 1, 0, 0, 0, 1))["outcome"] == "diverged"
+
+
+# ---- glim_gpu: the opt-in GPU method ----
+HEADER = ("| Method | Runs | Outcomes | Tracked share | ATE trans RMSE [mm] | ATE rot RMSE [deg] | RPE trans RMSE [mm/m] | "
+          "RPE rot RMSE [deg/m] | Latency median [ms] | Latency p95 [ms] | Latency max [ms] | CPU per scan [ms] | "
+          "CPU [% of a core] | Peak RSS [MiB] | Scans with a pose |")
+ROW = ("| 1 | 1 pass | 1.000 | 0.0 | 0.000 | 0.0 | 0.000 | 10.0 | 10.0 | 10.0 | 10.0 | 10 | 2 | 1.000 |")
+
+
+def gpu_bench(tmp_path, record):
+    write_gt(tmp_path / "gt.txt", 70)
+    bench = tmp_path / "bench"
+    for method in ("glim", "lidarloc", "glim_gpu")[:3 if record is not False else 2]:
+        make_run(bench / method / "run1")
+    if record:
+        path = bench / "glim_gpu" / "run1" / "resources.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), gpu=record)))
+    code = compare_methods.main(["--bench", str(bench), "--gt", str(tmp_path / "gt.txt"), "--svg", str(bench / "b.svg")])
+    return code, (bench / "benchmark.md").read_text().splitlines(), json.loads((bench / "benchmark.json").read_text())
+
+
+def test_without_glim_gpu_the_table_is_the_one_before(tmp_path):
+    code, lines, report = gpu_bench(tmp_path, False)
+    assert code == 0
+    assert lines[:4] == [HEADER, "|" + "---|" * 15, "| glim_localization " + ROW,
+                         "| lidar_localization_ros2 NDT (IMU, default) " + ROW]
+    assert "gpu" not in json.dumps(report).lower()
+
+
+def test_glim_gpu_adds_a_row_and_the_memory_column(tmp_path):
+    code, lines, report = gpu_bench(tmp_path, {"backend": "gpu", "before_mib": 500, "peak_mib": 900, "peak_delta_mib": 400})
+    assert code == 0
+    assert lines[:5] == [HEADER + " Peak GPU memory [MiB] |", "|" + "---|" * 16, "| glim_localization " + ROW + " n/a |",
+                         "| glim_localization (GPU) " + ROW + " 400 |",
+                         "| lidar_localization_ros2 NDT (IMU, default) " + ROW + " n/a |"]
+    assert "peak_gpu_mib" not in report["methods"]["glim"]["runs"]["run1"]
+    assert "glim_localization (GPU)" in (tmp_path / "bench" / "b.svg").read_text()
+
+
+@pytest.mark.parametrize("record", [None, {"peak_delta_mib": 400}, {"backend": "cpu", "peak_delta_mib": 400}, "gpu"])
+def test_glim_gpu_without_the_gpu_record_is_an_error(tmp_path, record):
+    code, _, report = gpu_bench(tmp_path, record)
+    assert code == 1 and report["methods"]["glim_gpu"]["runs"]["run1"]["outcome"] == "error"
+
+
+def test_maps_glim_gpu_without_the_gpu_record_is_an_error(tmp_path, capsys):
+    make_maps(tmp_path, methods=("glim", "glim_gpu"))
+    args = ["--maps", "--bench", str(tmp_path / "bench"), "--gt", str(tmp_path / "gt.txt")]
+    assert compare_methods.main(args) == 1
+    assert "walls/glim_gpu/run1: resources.json has no GPU record" in capsys.readouterr().out

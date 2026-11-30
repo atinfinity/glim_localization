@@ -33,6 +33,7 @@ scripts/sim_benchmark.sh       # out/sim_eval/bench/benchmark.md, benchmark.json
 scripts/sim_benchmark.sh my_run 5   # another sim_eval.sh output, 5 runs per method
 scripts/sim_scenarios.sh my_run mapchange                         # once: the changed maps of this recording
 scripts/sim_benchmark.sh my_run 3 added6,no_objects_added6        # the same methods on changed maps
+SIM_BENCH_GPU=1 scripts/sim_benchmark.sh my_run 3                 # with the GPU odometry as one more method
 ```
 
 | Step | Image | What |
@@ -56,6 +57,23 @@ The third argument is a comma list of the variants of [`sim/scripts/world_varian
 
 The rule below holds for every run, with or without maps, and is a change of the plain benchmark: a run exists (`resources.json`) only when the recorder got as many clouds as the bag has and the run finished; `"node_exited": true` is added when the node died during the playback. A run that fails or is stopped half-way leaves no `resources.json`. `bench/host.json` also lists `methods` and, with maps, `variants`.
 
+### GPU odometry
+
+`SIM_BENCH_GPU=1` adds the method `glim_gpu` (glim_localization with the [GPU odometry](https://github.com/atinfinity/glim_localization/blob/main/glim_localization/config/gpu/config.json)), with or without changed maps. Unset or `0`, nothing changes: the same docker calls and the same files. Any other value exits 2. It needs an amd64 host with an NVIDIA GPU, the NVIDIA Container Toolkit, and the CUDA image, which the script does not build:
+
+```bash
+docker compose -f docker/sim/compose.yaml build loc-cuda   # glim_localization:dev-cuda, or GLIM_LOC_CUDA_IMAGE
+```
+
+- **Service:** `loc-cuda` of `docker/sim/compose.yaml` (profile `cuda`) has its own build volume, `build_cuda`, so the CPU method keeps its CPU build. Step 3 also builds there, with the GPU tests required (`bench/build_cuda.log`). `glim_gpu` runs last in every round, so the CPU methods keep their order. It loads the map that the CPU image compiled.
+- **Config:** `ros_config.py --gpu` writes the config of `glim` and adds the shipped `gpu/config.json`; the map path and the initial pose go to `config_odometry_localization_gpu.json`. A recording without that file must be made again with `scripts/sim_eval.sh`.
+- **Evidence:** `sim/scripts/bench_gpu.py` samples the device memory and utilization (`nvidia-smi`, the sum over the GPUs) before the node starts, at 1 Hz, and after the node is gone (`gpu_samples.jsonl`). A run exists only when `node.log` says `odometry backend: gpu`, the memory rose by at least 64 MiB, there are at least 10 samples, the memory after the run is within 64 MiB of before, and the utilization before the run is a number of at most 5 %. `resources.json` then has `gpu` (`backend`, `before_mib`, `peak_mib`, `after_mib`, `peak_delta_mib`, `utilization_before`); `compare_methods.py` calls a `glim_gpu` run without it an `error`.
+- **Host:** `bench/host.json` gets `gpu`: name, driver, memory and utilization per GPU, the CUDA release, the tag and ID of the CUDA image, and the allowed processes (below; name, seen at the session start or not, memory).
+- **Allowed processes:** `SIM_BENCH_GPU_ALLOW=<name,name>` lists process names (exact basenames, without a path) that may be on the GPU, for example a desktop daemon that cannot be stopped. Empty by default, ignored without `SIM_BENCH_GPU=1`; a malformed list exits 2. A name that `nvidia-smi` does not show, or that has a space or a comma, never matches. An allowed process can add memory and noise to the timings.
+
+> [!WARNING]
+> The GPU must be free. The script stops at the start ("the GPU is in use by ...") when `nvidia-smi` on the host lists a compute process that is not allowed, and a `glim_gpu` run fails when one appears before it. A job of somebody else that is still there at the end of a run changes the memory and fails the run if it uses more than 64 MiB. The utilization limit catches a GPU that is busy when a run starts. **A short foreign GPU job, or activity of an allowed process, that starts and ends inside one run is not detected.**
+
 ### One run
 
 `bench_run.sh` runs the node, a recorder and the player in one container (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`), so the node and the recorder share `/proc`:
@@ -73,7 +91,8 @@ The output is in `bench/<method>/run<k>`: `launch.txt` (the exact command), `nod
 - **Latency:** the time the recorder receives the pose minus the time it receives the cloud with the same header stamp (within 1 ms), on its monotonic clock. Both methods stamp the pose with the stamp of the cloud. It includes the transport to the recorder, the same for both.
 - **Scans with a pose:** the share of the clouds that the recorder received (all 601 in every run: its subscription is reliable) that got a pose.
 - **CPU:** `utime + stime` of the node process (`/proc/<pid>/stat`) at the first and the last cloud, divided by the number of scan periods, and as a mean percentage of one core.
-- **Memory:** `VmHWM` (peak RSS) of the node process at the end, which depends on the length of the bag (see the results). The recorder also samples `VmRSS` at 1 Hz (`rss_kb` in `resources.json`).
+- **Memory:** `VmHWM` (peak RSS) of the node process at the end, which depends on the length of the bag (see the results). The recorder also samples `VmRSS` at 1 Hz (`rss_kb` in `resources.json`). For `glim_gpu` this is not the whole footprint, as the host RSS does not count the device memory.
+- **Peak GPU memory** (a column only when `glim_gpu` ran, `n/a` for the other methods): the device memory, peak minus before the run, sampled at 1 Hz.
 
 ## Fairness
 

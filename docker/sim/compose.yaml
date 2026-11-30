@@ -43,6 +43,34 @@ services:
       - build:/ws/build
       - ../../out:/ws/out
 
+  # The GPU method of the benchmark (SIM_BENCH_GPU=1 scripts/sim_benchmark.sh): the CUDA image of docker/compose.yaml
+  # (dev-cuda; amd64, NVIDIA GPU, NVIDIA Container Toolkit), with its own build volume. Only used when named.
+  loc-cuda:
+    profiles: [cuda]
+    image: ${GLIM_LOC_CUDA_IMAGE:-glim_localization:dev-cuda}
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile.cuda
+      args:
+        JOBS: ${JOBS:-4}
+        CUDA_ARCHITECTURES: ${CUDA_ARCHITECTURES:-75}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    working_dir: /ws/src/glim_localization
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}
+      - ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    volumes:
+      - ../..:/ws/src/glim_localization
+      - build_cuda:/ws/build
+      - ../../out:/ws/out
+
   # The baseline of the benchmark (scripts/sim_benchmark.sh, docs/benchmark.md): lidar_localization_ros2 (NDT)
   # at a pinned commit (docker/baseline/Dockerfile). Only scripts/sim_benchmark.sh uses it.
   baseline:
@@ -62,4 +90,5 @@ services:
 
 volumes:
   build:
+  build_cuda:
   sim_build:
