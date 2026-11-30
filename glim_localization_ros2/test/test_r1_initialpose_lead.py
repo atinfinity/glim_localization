@@ -12,7 +12,8 @@ Headless; no display.
 Inputs come from scripts/test_colcon.sh (see test_r1_extension.py): GLIM_R1_BAG, GLIM_R1_DATA and
 GLIM_R1_MAP. The /imu and /points messages of the bag are published by the test itself, in real
 time, once every subscriber has matched the test's publishers (counted on the publishers, so
-nothing at the start is lost: `ros2 bag play` against a node that matches it late lost the first
+GLIM's reliable readers lose nothing at the start; the extension's best-effort /imu reader still
+may: `ros2 bag play` against a node that matches it late lost the first
 second of the bag, and with it the first frames). The test also sends the /initialpose messages:
   1. before the first IMU sample, a pose stamped with a clock that is years ahead of the data (as
      RViz stamps with the wall clock under a bag played without --clock). The extension cannot
@@ -70,8 +71,9 @@ WARNING = 'ahead of the newest received IMU sample'
 # GLIM subscribes to /imu itself and the extension subscribes to it for the reference
 IMU_SUBSCRIBERS = 2
 # A frame period is 0.1 s (10 Hz). The frames the test drops on purpose: the correct pose of 2.
-# is stamped SECOND_POSE_LEAD_S ahead of the newest pose, so the frames in between are dropped;
-# one more for the frame that is being processed at each of the three resets
+# is stamped SECOND_POSE_LEAD_S ahead of the newest pose, so the frames in between are dropped
+# (9 seen), and feeding stops once the newest pose is near the end, so the last 2 frames are not
+# published. That makes 11; 2 are spare
 FRAME_PERIOD_S = 0.1
 DROPPED_FRAMES = round(SECOND_POSE_LEAD_S / FRAME_PERIOD_S) + 3
 # The first pose is the first frame the odometry can take: its IMU data have arrived. A frame is
@@ -189,7 +191,8 @@ class TestR1InitialposeLead(unittest.TestCase):
             PointCloud2, '/points', QoSProfile(depth=1000, reliability=ReliabilityPolicy.RELIABLE))
         publishers = {'/imu': imu_pub, '/points': points_pub}
         # Counted on the publishers: a reliable publisher sends to the readers it has matched, so
-        # with these counts nothing at the start of the bag is lost
+        # with these counts GLIM's reliable subscriptions lose nothing at the start of the bag.
+        # The extension's best-effort /imu subscription may still miss the first samples
         c.wait_until(
             lambda: imu_pub.get_subscription_count() >= IMU_SUBSCRIBERS and
             points_pub.get_subscription_count() >= 1,
