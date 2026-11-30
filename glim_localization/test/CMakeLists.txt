@@ -51,6 +51,13 @@ target_compile_definitions(test_localization_odometry PRIVATE
 target_link_libraries(test_localization_odometry PRIVATE glim_localization_synthetic GTest::gtest_main)
 gtest_discover_tests(test_localization_odometry PROPERTIES TIMEOUT 120)
 
+add_executable(test_bias_observability test_bias_observability.cpp)
+target_compile_definitions(test_bias_observability PRIVATE
+  GLIM_LOCALIZATION_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config"
+)
+target_link_libraries(test_bias_observability PRIVATE glim_localization_synthetic GTest::gtest_main)
+gtest_discover_tests(test_bias_observability PROPERTIES TIMEOUT 120)
+
 add_executable(test_wheel_odometry test_wheel_odometry.cpp)
 target_compile_definitions(test_wheel_odometry PRIVATE
   GLIM_LOCALIZATION_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config"
