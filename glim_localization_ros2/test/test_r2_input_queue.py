@@ -34,8 +34,8 @@ import launch_testing.actions
 import launch_testing.asserts
 import launch_testing.markers
 from lifecycle_msgs.msg import State, Transition
-from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 import pytest
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import SetParameters
 import rclpy
 
