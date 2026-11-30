@@ -1,0 +1,13 @@
+# External-odom lookup margin ([#10](https://github.com/atinfinity/glim_localization/issues/10))
+
+- **Change**: external_odom now looks up `odom->base` one resolution step of a double before the frame stamp (`margin = ceil((nextafter(s, inf) - s) * 1e9)` ns, 239 ns at 1.7e9 s), only when `ns > margin`, instead of flooring the stamp to 1 us. The flooring still missed odom samples at the true stamp when it was within about 120 ns below a microsecond boundary. When the lookup before the stamp extrapolates (for example the oldest sample is at the frame stamp), it is repeated at the stamp itself.
+- **Decisions**:
+  - No config key; the margin follows from the double's resolution.
+  - The fallback to the stamp itself keeps the behaviour of main for a first odom sample at the frame stamp, so `ExternalOdomUsesTheGivenOdomBase` is unchanged. A failure of both lookups is one count and one warning per frame.
+  - The R1 `/initialpose` with a wall-clock stamp (the other box of #10) is not in this change. A first version compared the stamp with the newest IMU sample seen by the odometry thread (`GyroBuffer`), which lags the data when the odometry has a backlog (reproduced in review with `glim_rosnode` on one CPU, `ros2 bag play -r 40` and a 3 s lead), so it clamped a valid pose. It was dropped; it stays open in #10, to be redone with a reference taken where the IMU data are received.
+- **Verification** (Docker, arm64 image, `scripts/build_colcon.sh` then `scripts/test_colcon.sh`):
+  - `ExternalOdomFindsSamplesAtEpochScaleStamps` is rewritten: odom stamps from integer nanoseconds (base 1.7e9 s, step 73 100 937 ns, so the residues modulo 1 us are spread over the whole range; at least 10 of 200 stamps are within 120 ns below a microsecond boundary), the frame stamp is the double of that integer, and the newest odom sample at each lookup is the one at the frame stamp. It also checks each published `map->odom` is (0, 0, 0.5) within 1e-5 m (the odom moves 1.4 m/s, so a lookup 1 ms early is 1.4 mm off).
+  - It passes with the change (200 of 200, no failure). With main's floor to 1 us it fails (196 published, 4 failures; the 3 of 200 in #10 was a probe with other stamps). With a margin of 1 ms or 50 ms it fails (the position check), and with a margin of 1 ns or 0 it fails (about 100 of 200 lookups fail).
+  - The whole `glim_localization_ros2` set passes (`scripts/test_colcon.sh`: gtests, launch tests and ament linters, 26 of 26 ctest entries), and `ExternalOdomUsesTheGivenOdomBase` passed in 10 of 10 repeats.
+  - Not run: the core tests, `test_python.sh`, `test_interfaces.sh`, the replay e2e, amd64 and CUDA.
+- **Open**: the R1 wall-time `/initialpose` in [#10](https://github.com/atinfinity/glim_localization/issues/10) (see Decisions).
