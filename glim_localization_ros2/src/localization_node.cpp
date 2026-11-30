@@ -644,14 +644,15 @@ private:
       first_points_stamp_ = raw_points->stamp;
       RCLCPP_INFO(get_logger(), "first point cloud (stamp %.3f)", raw_points->stamp);
     }
-    // process() can replace the stamp: keep the frame time the pose stamps are compared with
-    const double frame_stamp = raw_points->stamp;
     if (!time_keeper_->process(raw_points)) {
       RCLCPP_WARN(get_logger(), "skip an invalid point cloud (stamp=%f)", raw_points->stamp);
       return;
     }
+    // The stamp after process(): TimeKeeper rewrites it when the per-point times are negative or
+    // absolute, and the odometry (the frame is made from it) compares pose stamps with that one.
     // Only an accepted cloud counts as the newest: after a clock step back TimeKeeper rejects the
     // rewound data, and the newest stamp stays the last accepted one
+    const double frame_stamp = raw_points->stamp;
     const bool first_accepted = !std::isfinite(newest_points_stamp_.load());
     newest_points_stamp_ = frame_stamp;
     if (first_accepted) {
