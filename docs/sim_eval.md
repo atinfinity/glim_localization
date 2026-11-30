@@ -122,6 +122,8 @@ Docker on a Mac has no GPU, so `gpu_lidar` renders with Mesa llvmpipe through EG
 
 The trajectory is a function of simulation time only. With sensor noise set to 0, two recordings give bit-identical messages on all three topics. With the noise of the rig, the stamps, counts and ground truth are identical, but the noise samples differ between runs (the gz-sensors noise is not reproducible from `--seed`), so the errors change in the fourth decimal.
 
+The compiled map of a recording is itself not reproducible ([#106](https://github.com/atinfinity/glim_localization/issues/106)): two compiles of the same PCD differ in point order, and in one case in the last bits of one point of 167937 (9.1e-13 m). So two `sim_eval.sh` runs differ by the compiled map as well as by the sensor noise. The size of that effect is not known beyond the figures in [Map changes](#map-changes-mapchange).
+
 ## Scenarios
 
 [#9](https://github.com/atinfinity/glim_localization/issues/9) Step 2. Suites run on one finished recording of `sim_eval.sh`: nothing is re-recorded, so the cases of a suite compare with each other. The sensor noise differs between recordings (see Determinism), so cases from two recordings are not compared. Every result stores the sha256 of the dataset, the map and the config. Like the rest of this page, it does not run in CI.
@@ -195,3 +197,75 @@ Full length (`boundary_full`, exit 0, outcomes equal to the 25 s ones in all 12 
 | z_6, z_m4, roll_90 | LOST | LOST (roll_90 ATE max 108.80 and 109.41 m) |
 
 Not run in full: x_4, x_6, y_1p5 to y_6, yaw_m30, yaw_45 and more, all cross and search cases, and the yaw- series.
+
+### Map changes (`mapchange`)
+
+[#9](https://github.com/atinfinity/glim_localization/issues/9) Step 2, the second suite. The whole recording (60 s) is replayed from the exact initial pose against seven maps. The scans stay as recorded: a world with something removed from the map side, or with a box added to the map that the world does not have. `world_variant.py build` writes one world per variant from the recording's world (models removed by exact name, boxes appended from a table), samples each with `sdf2map` with the arguments of `sim_eval.sh`, and `map_compiler` compiles it. Evaluation as for the offsets (`--settle 3 --max-trans 0.1 --max-rot-deg 1`), one thread (every `*num_threads` key of a derived config is 1).
+
+```bash
+scripts/sim_scenarios.sh my_run mapchange     # out/my_run/scenarios/mapchange/results.json, results.md, ref/, variants/, runs/
+```
+
+The script needs the simulation image (`glim_localization:sim`, built by `sim_eval.sh`) for `sdf2map`, and refuses to run without it.
+
+| Variant | Map |
+| --- | --- |
+| `same` | nothing changed; its PCD must be byte-identical to the recording's |
+| `no_island` | the island removed |
+| `no_objects` | the island, three pillars, the rotated box, the low box and the corner block removed |
+| `added6` | six boxes of 1 to 3 m added on the sight lines of the path |
+| `no_objects_added6` | both of the above |
+| `no_east_wall` | the east wall removed (recorded, see below) |
+| `walls_only_two` | the north and east wall and all objects removed |
+
+Measured at the ground truth poses, without the localizer: `changed_share` (scan points further than 0.2 m from the map: what the map lost), `pierced_share` (scan points whose ray passes an added map point within 0.75 deg and returns more than 0.2 m beyond it: what the map gained that the world does not have) and `added_seen_through_share` (recorded only). The 0.75 deg is a little more than twice the horizontal beam spacing of the rig (1024 x 32 beams over 360 x 30 deg, so 0.35 x 0.97 deg).
+
+The suite exits 1 when:
+- a variant has no result (an error, a timeout, a crash, `low_tracking`, a failed evaluation or a short replay never counts as one; lost and inaccurate are results);
+- the baseline (the recording's own map, compiled in the run as `ref`, replayed twice) is not byte-identical in its two runs or does not pass;
+- `ref` has other tile ids or other point counts than the recording's `map/`;
+- `same` does not pass, or its PCD is not byte-identical to the recording's, or its `pierced_share` is above 0.005;
+- a gated variant changes its share by less than 0.02 over `same` (`changed_share` for a removal, `pierced_share` for added boxes), an added box has no map point at z >= 0.1 m, or a removed model still has points in the variant map (checked for every removal variant, and for `same` that the model had points to remove);
+- `no_island` does not pass at 0.1 m.
+
+#### Not shown: `same` against the baseline
+
+`same` is replayed against its own compile of the recording's PCD. Whether that run is identical to the baseline is **not shown**: the suite records it and does not gate on it. When it is not identical, `results.md` begins with "NOT SHOWN: same is not identical to the baseline (map_compiler output is not reproducible, #106)" and records the relation of the compiled maps, whether the trajectory bytes are equal, the largest position difference to the baseline, both ATE maxima and both state sequences. What is shown is the part that belongs to the variants: the PCD, which is gated, is byte-identical to the recording's, so rewriting the world file and `sdf2map` add no change. What is not shown is that compile and replay of identical bytes give an identical trajectory; that is a property of `map_compiler`, not of the variants. The suite's maps and the recording's own map are compiled by the same binary in the same way and not pinned to anything. The binary that compiled the recording's map is unknown, so `ref` is a map of this run, not the recording's map. A follow-up restores an exact comparison if [#106](https://github.com/atinfinity/glim_localization/issues/106) gives a reproducible compile; nothing says it will.
+
+What is known about the compiler, as measured (`map_compiler` 7b0af448..., the recording's PCD, `--grid-size 50 --voxel-size 0.1`): two compiles of the same PCD differ in point order, and in one case in the last bits of one point of 167937 (9.1e-13 m, covariance of that row equal). `OMP_NUM_THREADS=1` did not remove it. Under `taskset -c 0`, two compiles were byte-identical (2 of 2), but 15 of 20 were equal to the first (the other five differ from it and from each other), and a pinned `map_compiler` has 8 threads on one CPU. The thread count taken from `hardware_concurrency` is the suspected cause, not tested. I do not say that 9.1e-13 m does not matter: it was not passed on to a result by any test.
+
+#### Result on the Gazebo recording (2026-11-30)
+
+Run 3 (code `d416143`, base `10c6cf1`, `map_compiler` 7b0af448..., replay 200ddc43..., dataset `f5419d41...`), exit 0. One recording, one sample per variant. All seven variants pass at 0.1 m and 1 deg.
+
+| Variant | ATE max [m] | Inlier min | Changed share | Pierced share | Seen-through share |
+| --- | --- | --- | --- | --- | --- |
+| same | 0.0077 | 0.952 | 0.0000 | 0.0005 | 0.0000 |
+| no_island | 0.0072 | 0.937 | 0.0862 | 0.0000 | 0.0000 |
+| no_objects | 0.0148 | 0.744 | 0.1897 | 0.0000 | 0.0000 |
+| added6 | 0.0131 | 0.957 | 0.0000 | 0.1629 | 0.4319 |
+| no_objects_added6 | 0.0153 | 0.810 | 0.1869 | 0.1628 | 0.4327 |
+| no_east_wall | 0.0074 | 0.925 | 0.0132 | 0.0004 | 0.0000 |
+| walls_only_two | 0.0126 | 0.623 | 0.3430 | 0.0000 | 0.0000 |
+
+The maps change what the scan sees by up to 34 % of the points (`walls_only_two`) or 16 % piercing added boxes, and the localizer still ends within 0.015 m ATE max in every variant: this scene does not make the localizer lose its pose with these map changes. Every row uses the same recording, so the sensor noise is the same, but each row has its own compile (see Determinism); no repetition was made, so the differences between rows of a few thousandths of a metre are not separated from that. `no_east_wall` changes only 0.0132 of the scan and is recorded below the effect gate of 0.02. Removal check: the `same` map has points inside every removed model (768 for `low_box` to 78795 for `wall_north`) and no variant map has any (for `no_east_wall`, 36023 to 0).
+
+`same` against the baseline in this run: PCD identical; compiled map of `same` against `ref` 4 of 4 tiles with bit-equal rows after the joint sort, 0 rows not in the other tile; `ref` against the recording's `map/` the same; the trajectory bytes differ, the largest position difference to `base_a` is 1.0e-9 m, ATE max 0.007686 m for both, state sequences equal (`INITIALIZING x5 -> TRACKING x596`). That is what the run measured; the identity of `same` is not shown. In run 2 the same `same` map differed from `ref` in one point.
+
+#### Changed after results
+
+The suite as first designed was changed four times after results. Each change is dated and has its trigger. Thresholds and the pass conditions of the variants were not changed.
+
+1. **In-run reference map (2026-11-30, run 1).** The first design replayed the baseline on the recording's `map/` and required the compiled map of `same` to be byte-identical to it. Run 1 (code `775a0f9`) failed:
+   - `FAIL: same: differs from the baseline run (one thread, no tolerance): traj_localization.txt: bytes differ`
+   - `FAIL: same: the compiled map files differ from those of the recording: 000000/covs_compact.bin, 000000/points_compact.bin, 000001/covs_compact.bin, 000001/points_compact.bin, 000002/covs_compact.bin, 000002/points_compact.bin, 000003/covs_compact.bin, 000003/points_compact.bin, map_index.json`
+
+   `ref` is now compiled in the run from the recording's PCD and the baseline replays on it.
+2. **`no_east_wall` recorded below the gate (2026-11-30, run 1).** Run 1 also failed `FAIL: no_east_wall: no effect, changed_share 0.0132 is less than 0.02 above same (0.0000)`. The variant stays in the suite and in the tables; its 0.02 condition no longer counts toward the exit code. Its removal check still applies. The 0.02 was not changed.
+3. **One-CPU compile, decided after run 2 and withdrawn before use (2026-11-30).** Run 2 (code `635a143`) allowed the compiled map of `same` to hold the same rows in another order, with a tolerance of 0.001 m on the ATE for that case. It failed with
+   - ``FAIL: same: the compiled map of the `same` PCD does not hold the same points with the same covariances as `ref` ``
+
+   because one point of 167937 differed by 9.1e-13 m. That rule (rows equal in another order) is withdrawn: it assumed the compiler changes only the order, but it changes last bits too, so the relation held or failed by chance. Compiling every map on one CPU with an exact comparison was decided next and withdrawn before it was coded: 5 of 20 pinned compiles differed from the first.
+4. **`same` set to "identity not shown" (2026-11-30, after the pinning test).** `same` is gated on the byte-identical PCD and on pass; its comparison with the baseline is recorded (see above).
+
+The 0.001 m tolerance of amendment 2 is not used anywhere in the suite.
