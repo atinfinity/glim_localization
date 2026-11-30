@@ -79,7 +79,7 @@ The pages below are also published as a project site: <https://atinfinity.github
 
 ## Limitations
 
-- Real-time capability and accuracy on real data are not established; the GPU module is tested on synthetic data only.
+- Real-time capability is not established. Accuracy on real data is measured on one route only, and there the error of the GLIM map dominates ([entry](docs/progress/2026-11-30-odyssey-evaluation.md)); the GPU module is tested on synthetic data only.
 - No global relocalization ([#3](https://github.com/atinfinity/glim_localization/issues/3)). The [initial pose yaw search](docs/ros2.md#initial-pose-yaw-search) is off by default, needs a position close to the true one and is verified on synthetic data only.
 - An IMU-rate odometry is not published; pose covariance is not estimated.
 - Map input: `map_compiler` holds the whole cloud in memory and rejects more than 2^31 - 1 points after downsampling ([#12](https://github.com/atinfinity/glim_localization/issues/12)). The 2D occupancy grid uses one height band for the whole map, so it suits roughly flat sites; it is checked against map_server's loading rules in a test, but not with a running Nav2 stack.
