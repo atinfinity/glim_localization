@@ -237,8 +237,8 @@ public:
   /// at the rate between the last two estimates, with reason EXTERNAL. Thread-safe. Refused, keeping the current state, when the state
   /// is not TRACKING or DEGRADED, when a reset is pending (it would silently replace it), or when the newest estimate
   /// is more than max_age older than the last input frame (frames were dropped since, for example in an IMU gap).
-  /// The state and age are checked again when the reset is applied: if the odometry is LOST by then, or the frame is
-  /// more than max_age after the newest estimate (a stall), the request is dropped with a warning and the frame is
+  /// The state and age are checked again when the reset is applied: if the odometry is LOST by then, the frame is
+  /// more than max_age after the newest estimate (a stall), or its own scan has an IMU gap, the request is dropped with a warning and the frame is
   /// handled as without it (the IMU gap policy and LOST stay in force).
   /// @return an empty string if queued, otherwise why it was refused
   std::string relocalize(double max_age);
@@ -333,7 +333,7 @@ private:
   /// @return WHEEL, or why the wheels cannot be used (with a warning; T and v are then unchanged): the samples do not
   ///         cover [last.stamp, stamp] within max_gap, the result is not a valid reset, or a slip check fails
   ResetExtrapolation extrapolate_with_wheel(const glim::EstimationFrame& last, double stamp, Eigen::Isometry3d& T_world_imu, Eigen::Vector3d& v_world_imu) const;
-  /// @param frame_stamp  the frame the reset applies at
+  /// @param frame  the frame the reset applies at
   void apply_pending_reset(const glim::PreprocessedFrame::Ptr& frame);
   /// What insert_frame does with a frame after the IMU gap policy
   enum class GapVerdict {
@@ -381,8 +381,8 @@ private:
   std::optional<double> wait_span_start_;          ///< Stamp of the first drop since the last frame with IMU cover (warning and error span)
   std::optional<double> wait_first_drop_stamp_;    ///< Stamp of the first frame dropped in this wait
   std::optional<double> wait_last_drop_stamp_;     ///< Stamp of the last frame dropped in this wait
-  std::optional<double> wait_last_warn_stamp_;     ///< Frame stamp of the last warning of this wait
-  bool wait_error_logged_ = false;                 ///< The wait outlasted imu_gap_reset_max and was reported
+  std::optional<double> wait_last_warn_stamp_;     ///< Frame stamp of the last warning of this span
+  bool wait_error_logged_ = false;                 ///< The span outlasted imu_gap_reset_max and was reported
   size_t nonfinite_frame_drops_ = 0;  ///< See nonfinite_frame_drops()
   bool imu_lost_ = false;     ///< The gap was too long to recover; frames are dropped until reset()
   ResetExtrapolation last_reset_extrapolation_ = ResetExtrapolation::NONE;  ///< See last_reset_extrapolation()

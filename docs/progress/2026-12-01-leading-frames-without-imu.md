@@ -20,10 +20,15 @@
     - `DROP` replaced by `DROP_KEEP`: first survived, so the interior-gap test now also asserts that the IMU window is trimmed; it then fails.
     - counter not incremented: 7 tests fail.
     - wait state not cleared on an external reset: the reset test fails.
+    - the GAP check of a relocalization removed: both relocalization tests fail.
+    - the span not ended by a frame with IMU cover: the two-hiccups test fails.
   - Replay equality: the synthetic dataset of `scripts/test_replay_e2e.sh` (12 s, 121 poses, same init pose) replayed with the library built from the base and from the fixed source. `traj_localization.txt` is byte-identical (same sha256), and `frames.csv` is identical outside the timing columns (`t_*_ms`).
   - The behaviour on the bag of [#96](https://github.com/atinfinity/glim_localization/issues/96) is arithmetic from the numbers in the issue and was not run.
-  - Assumptions: CPU and GPU classes share `insert_frame` (no override in either, grep); the launch tests do not depend on a leading hole (`test_r2_imu_gap.py` puts the hole 6 s after the first frame, the synthetic bags have IMU from t=0). Not read in source: that upstream poses a first frame without IMU data, and that the async wrapper holds frames until IMU reaches the scan end (the latter only from the existing comment in `handle_imu_gap`).
+  - Assumptions: CPU and GPU classes share `insert_frame` (no override in either, grep); the launch tests do not depend on a leading hole (`test_r2_imu_gap.py` puts the hole 6 s after the first frame, the synthetic bags have IMU from t=0). Read in the GLIM source of the image: the first-frame branch of `odometry_estimation_imu.cpp` builds the frame from `init_state` without IMU integration, and `async_odometry_estimation.cpp:115` holds a frame until an IMU sample reaches its scan end (except at the end of a sequence).
+  - The last tested tree had an older base: 415 of 415 core tests and 31 of 31 colcon tests; the base on main has changed map and tile code since, which CI covers.
 - **Open**:
+  - The clearing of the wait state in the fault branch of `insert_imu` has no test.
+  - The warning limit restarts at every frame with IMU cover, so alternating gap and clean frames without a pose warn at every second frame.
   - While waiting, no status is published, so a client cannot tell the wait from silence; follow-up under [#8](https://github.com/atinfinity/glim_localization/issues/8).
   - Why R2 was unaffected on the bag is unknown.
   - The `predecessor` argument of `check_imu_coverage` was not mutated; it may be equivalent on this path.
