@@ -118,6 +118,7 @@ def main():
         yaml.safe_dump(data, handle, sort_keys=False)
     record = {
         "default_yaml": args.default_yaml,
+        "source_map": source_map,  # the export the node was given (as float32), read back by bench_maps.py ref
         "cloud_frame_id": first_cloud_frame(args.bag, args.cloud_topic),
         "overrides": {name: {"value": value, "reason": reason} for name, (value, reason) in overrides.items()},
     }

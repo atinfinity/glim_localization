@@ -4,7 +4,7 @@
   bench_maps.py check   <out> <variants>      validate the names and the PCDs; print `variants=<list>`
   bench_maps.py prepare <out> <variants> [--compiler <map_compiler>]
   bench_maps.py paths   <out> <method> <run> [variant]
-  bench_maps.py ref     <out> <variant> <run dir>
+  bench_maps.py ref     <variant> <run dir>
   bench_maps.py count   <bag> <cloud topic>
   bench_maps.py finish  <run dir> <expected clouds> <node exited: 0|1>
   bench_maps.py load    <out> <method> <run> <variant> <load before> <load after>
@@ -19,12 +19,14 @@ baseline image).
   and map_export.pcd (the baselines: the same points) and writes map.json last. Nothing from an earlier prepare
   stays: a failure removes bench/maps.
 - paths prints the map directory, the PCD and the run directory of a run: the recording's own without a variant.
-- ref writes map_ref.json into a run directory from the files as they are now (variant, export sha256, tree
-  sha256 of the map directory): scripts/compare_methods.py compares it with map.json.
+- ref writes map_ref.json into a run directory (variant, export sha256, tree sha256 of the map directory) from
+  the map the node was really given, read back from the run's launch.txt (glim: map_path:=<map dir>) or
+  params/overrides.json (baseline: source_map, the PCD); the other file is the sibling of the same variant
+  directory. scripts/compare_methods.py compares it with map.json.
 - count prints the number of messages of a topic in the bag (rosbag2_py, imported only here).
-- finish (a run on a variant) removes resources.json, which marks the run as existing, when clouds.csv does
-  not have the expected number of clouds (exit 1), and sets "node_exited" in it when the node died during
-  the playback (scripts/compare_methods.py: outcome `stopped`).
+- finish (every run) removes resources.json, which marks the run as existing, unless clouds.csv has exactly the
+  expected number of clouds (exit 1; any error does the same), and sets "node_exited" in it when the node died
+  during the playback (scripts/compare_methods.py: outcome `stopped`).
 - load appends the load averages before and after a run to bench/host.json.
 """
 import argparse
@@ -32,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -129,7 +132,10 @@ def prepare(out, text, compiler=COMPILER):
                 done = subprocess.run([compiler, source, os.path.join(base, "map")] + COMPILER_ARGS + [export],
                                       stdout=log, stderr=subprocess.STDOUT, check=False)
             if done.returncode != 0 or not os.path.isfile(export):
-                raise RuntimeError(f"map_compiler failed for {name} (exit {done.returncode}, {base}/map_compiler.log)")
+                with open(os.path.join(base, "map_compiler.log")) as log:
+                    tail = "".join(log.readlines()[-15:])
+                raise RuntimeError(f"map_compiler failed for {name} (exit {done.returncode}); its log "
+                                   f"(removed with bench/maps):\n{tail}")
             write_json(os.path.join(base, "map.json"), {
                 "variant": name, "removed": records[name]["removed"], "added": records[name]["added"],
                 "source_pcd_sha256": sha256_file(source), "export_sha256": sha256_file(export),
@@ -151,11 +157,26 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
-def write_ref(out, variant, run_dir):
-    where = paths(out, "glim", 1, variant)
+def written_map(run_dir):
+    """(map directory, export PCD) the node of a run was given, read back from what was launched."""
+    launch = os.path.join(run_dir, "launch.txt")
+    if os.path.isfile(launch):
+        with open(launch) as handle:
+            tokens = shlex.split(handle.read())
+        found = [t[len("map_path:="):] for t in tokens if t.startswith("map_path:=")]
+        if len(found) > 1:
+            raise RuntimeError(f"{launch}: more than one map_path:=")
+        if found:  # glim_localization; the baseline gets its map through the parameter file
+            return found[0], os.path.join(os.path.dirname(found[0]), "map_export.pcd")
+    with open(os.path.join(run_dir, "params", "overrides.json")) as handle:
+        source = json.load(handle)["source_map"]
+    return os.path.join(os.path.dirname(source), "map"), source
+
+
+def write_ref(variant, run_dir):
+    map_dir, export = written_map(run_dir)
     write_json(os.path.join(run_dir, "map_ref.json"), {
-        "variant": variant, "export_sha256": sha256_file(where["export"]),
-        "map_tree_sha256": tree_sha256(where["map"])})
+        "variant": variant, "export_sha256": sha256_file(export), "map_tree_sha256": tree_sha256(map_dir)})
 
 
 def count_messages(bag, topic):
@@ -172,17 +193,22 @@ def count_messages(bag, topic):
 
 
 def finish(run_dir, expected, node_exited):
+    """Keep resources.json (the run exists) only when every cloud of the bag was received."""
     resources = os.path.join(run_dir, "resources.json")
-    with open(os.path.join(run_dir, "clouds.csv")) as handle:
-        received = sum(1 for _ in handle) - 1
-    if received != int(expected):
-        os.remove(resources)
-        raise RuntimeError(f"{run_dir}: the recorder got {received} clouds, the bag has {expected}")
-    if node_exited == "1":
-        with open(resources) as handle:
-            data = json.load(handle)
-        data["node_exited"] = True
-        write_json(resources, data)
+    try:
+        with open(os.path.join(run_dir, "clouds.csv")) as handle:
+            received = sum(1 for _ in handle) - 1
+        if received != int(expected):
+            raise RuntimeError(f"{run_dir}: the recorder got {received} clouds, the bag has {expected}")
+        if node_exited == "1":
+            with open(resources) as handle:
+                data = json.load(handle)
+            data["node_exited"] = True
+            write_json(resources, data)
+    except BaseException:
+        if os.path.exists(resources):
+            os.remove(resources)
+        raise
 
 
 def add_load(out, method, run, variant, before, after):
@@ -209,7 +235,6 @@ def main(argv=None):
     cmd.add_argument("run")
     cmd.add_argument("variant", nargs="?")
     cmd = sub.add_parser("ref")
-    cmd.add_argument("out")
     cmd.add_argument("variant")
     cmd.add_argument("run_dir")
     cmd = sub.add_parser("count")
@@ -232,7 +257,7 @@ def main(argv=None):
             found = paths(args.out, args.method, args.run, args.variant)
             print(found["map"], found["export"], found["run_dir"], sep="\n")
         elif args.command == "ref":
-            write_ref(args.out, args.variant, args.run_dir)
+            write_ref(args.variant, args.run_dir)
         elif args.command == "count":
             print(count_messages(args.bag, args.topic))
         elif args.command == "finish":
@@ -242,7 +267,7 @@ def main(argv=None):
     except SetupError as error:
         print(f"bench_maps: {error}", file=sys.stderr)
         return 2
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
         print(f"bench_maps: FAIL: {error}", file=sys.stderr)
         return 1
     return 0
