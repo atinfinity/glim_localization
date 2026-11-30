@@ -97,7 +97,7 @@ Both are cloned at these commits when the image is built. They are not vendored,
 ## Not covered yet
 
 The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
-- other baselines (Autoware's `ndt_scan_matcher` with its pose predictor, hdl_localization);
+- other baselines (another NDT scan matcher, with a pose predictor, hdl_localization);
 - a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a map that differs from the scene, a wrong initial pose;
 - one tuned setting per method, throughput (playback as fast as possible) and the GPU mode;
 - whether the RSS of glim_localization is bounded on long runs, and what grows;

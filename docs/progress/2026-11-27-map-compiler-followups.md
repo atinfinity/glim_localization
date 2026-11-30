@@ -5,7 +5,7 @@
   - **`source` when a compiled map is compiled again.** `map_compiler` used to write `source: "glim_dump"` for any map directory, so a PCD map compiled again (for example with `--recompute-covariances`) lost its origin. `load_map` takes an optional `std::string* source` and reports `glim_dump` for a dump, or the value recorded in `map_index.json` (`unknown` if it is missing or not a string). `map_compiler` writes it back.
   - **Point limit.** `gtsam_points::estimate_covariances` takes the point count as an `int`. `build_pcd_submaps` and `recompute_covariances` now fail with a clear error above `INT_MAX` points instead of passing a wrapped count. Per-tile estimation is deferred (below).
 - **Decisions**:
-  - sdf2map at the pinned `66feb61` writes `savePCDFileBinary` or `savePCDFileASCII`, never `binary_compressed` ([#9](https://github.com/atinfinity/glim_localization/issues/9) did not need it). The format matters for PCL-based maps such as Autoware's.
+  - sdf2map at the pinned `66feb61` writes `savePCDFileBinary` or `savePCDFileASCII`, never `binary_compressed` ([#9](https://github.com/atinfinity/glim_localization/issues/9) did not need it). The format matters for maps written by PCL-based tools.
   - Compressed sizes are untrusted, so both are checked before anything is allocated:
     - the uncompressed size must equal POINTS times the packed point size (without padding); that limits the data to 4 GiB, as in PCL;
     - the compressed size must fit in the rest of the file;
