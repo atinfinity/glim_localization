@@ -34,8 +34,7 @@ enum class ResetReason : uint8_t {
 };
 
 /// How the last IMU gap self-reset extrapolated the pose (wheel_odom_reset_extrapolation). Every value but WHEEL used
-/// the gyro, or the constant velocity with the orientation held if the gyro does not cover the interval; the others
-/// than NONE name why the wheels were not used.
+/// the gyro; the others than NONE name why the wheels were not used.
 enum class ResetExtrapolation : uint8_t {
   NONE = 0,          ///< Not an IMU gap reset, or the wheels were not tried (key off or wheel odometry disabled)
   WHEEL = 1,         ///< The wheel motion and twist
@@ -137,7 +136,8 @@ struct OdometryEstimationLocalizationParams : public glim::OdometryEstimationIMU
 
   /// What to do when the IMU data has a gap (see imu_gap.hpp). "reset": drop the frames that span the gap,
   /// then reset the pose at the first clean frame from the last pose and velocity (INITIALIZING, reset_count + 1,
-  /// reason IMU_GAP); a gap longer than imu_gap_reset_max makes the state LOST until an external reset().
+  /// reason IMU_GAP); a gap longer than imu_gap_reset_max,
+  /// or one that neither the wheels nor the gyro bridge, makes the state LOST until an external reset().
   /// "off": integrate across the gap as upstream does.
   std::string on_imu_gap;
   double max_imu_gap;        ///< Largest allowed gap between consecutive IMU samples [s]

@@ -574,8 +574,8 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handl
   }
 
   // The first clean frame after a gap: restart from the last pose moved by the wheel motion (when enabled and
-  // available), else by the gyro with the last velocity held in the body frame, else by the last velocity with the
-  // orientation held.
+  // available), else by the gyro with the last velocity held in the body frame. Without either the state goes LOST: a
+  // held orientation may be too far off to recover.
   const double gap = gap_longest_;
   gap_pending_ = false;
   gap_longest_ = 0.0;
@@ -588,13 +588,18 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handl
   if (!from_wheel) {
     const auto bridged = bridge_with_gyro(
       gyro_history_.size(), [&](size_t k) { return gyro_history_[k]; }, frames.back()->imu_bias.tail<3>(), frames.back()->stamp, frame->stamp, T, v);
-    if (bridged) {
-      T = bridged->T_world_imu;
-      v = bridged->v_world_imu;
-    } else {
-      spdlog::warn("the gyro does not bridge [{:.3f}, {:.3f}] s: holding the orientation and the last velocity", frames.back()->stamp, frame->stamp);
-      T.translation() += v * (frame->stamp - frames.back()->stamp);
+    if (!bridged) {
+      spdlog::error(
+        "the gyro does not bridge [{:.3f}, {:.3f}] s after an IMU gap of {:.3f} s: the localization is lost until it is initialized again",
+        frames.back()->stamp,
+        frame->stamp,
+        gap);
+      imu_lost_ = true;
+      publish_lost();
+      return GapVerdict::DROP;
     }
+    T = bridged->T_world_imu;
+    v = bridged->v_world_imu;
   }
   spdlog::warn("resetting the pose after an IMU gap of {:.3f} s{}", gap, from_wheel ? " with the wheel odometry motion" : "");
   if (!queue_reset(T, v, frame->stamp, ResetReason::IMU_GAP, extrapolation)) {

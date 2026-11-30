@@ -862,7 +862,8 @@ protected:
   /// Feed the frames in [kGapStartTime, kGapEndTime] with the trajectory's IMU (none in [kGapBegin, kGapEnd) unless
   /// drop_imu is false) and the given wheel samples, as feed() does. The IMU has the bias params.imu_bias. stale_imu
   /// samples at 100 s and later come first: the IMU clock then restarts before the first pose. The IMU is fed imu_lead
-  /// seconds ahead of the frames
+  /// seconds ahead of the frames.
+  /// The gyro of the sample at bad_gyro_stamp is not finite
   static GapRun run_gap(
     const OdometryEstimationLocalizationCPU::Params& params,
     const Trajectory& T_world_imu,
@@ -870,8 +871,14 @@ protected:
     bool drop_imu = true,
     const std::function<void(OdometryEstimationLocalizationCPU&, double)>& before_frame = nullptr,
     int stale_imu = 0,
-    double imu_lead = 0.0) {
-    const auto imu = make_trajectory_imu(T_world_imu, kGapStartTime - 0.2, kGapEndTime + 0.05 + imu_lead);
+    double imu_lead = 0.0,
+    double bad_gyro_stamp = -1.0) {
+    auto imu = make_trajectory_imu(T_world_imu, kGapStartTime - 0.2, kGapEndTime + 0.05 + imu_lead);
+    for (auto& sample : imu) {
+      if (std::abs(sample.stamp - bad_gyro_stamp) < 1e-6) {
+        sample.angular_vel.setConstant(std::nan(""));
+      }
+    }
     OdometryEstimationLocalizationCPU odometry(params, *far_map_);
     for (int i = 0; i < stale_imu; i++) {
       odometry.insert_imu(100.0 + 0.01 * i, Eigen::Vector3d(0.0, 0.0, 9.81), Eigen::Vector3d::Zero());
@@ -1218,7 +1225,7 @@ Eigen::Isometry3d slow_turn_T_world_imu(double t) {
   return make_pose(Eigen::Vector3d(5.0 + kRadius * std::sin(yaw), -kRadius * std::cos(yaw), 1.0), yaw);
 }
 
-/// The warnings with text that fn logs
+/// The warnings and errors with text that fn logs
 template <typename Fn>
 int count_warnings(const std::string& text, Fn fn) {
   const auto sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(1000);
@@ -1228,7 +1235,7 @@ int count_warnings(const std::string& text, Fn fn) {
   sinks.erase(std::remove(sinks.begin(), sinks.end(), sink), sinks.end());
   const auto lines = sink->last_raw();
   return static_cast<int>(std::count_if(lines.begin(), lines.end(), [&](const auto& line) {
-    return line.level == spdlog::level::warn && std::string(line.payload.begin(), line.payload.end()).find(text) != std::string::npos;
+    return line.level >= spdlog::level::warn && std::string(line.payload.begin(), line.payload.end()).find(text) != std::string::npos;
   }));
 }
 
@@ -1290,6 +1297,60 @@ TEST_F(WheelGapResetTest, GyroHistoryWithoutGapIsIdentical) {
     EXPECT_EQ(run.estimates[i]->T_world_imu.matrix(), reference.estimates[i]->T_world_imu.matrix()) << "i=" << i;
     EXPECT_EQ(run.estimates[i]->v_world_imu, reference.estimates[i]->v_world_imu) << "i=" << i;
   }
+}
+
+// A gyro value that is not finite, inside the interval after the hole: LOST instead of a held orientation, until an
+// external reset
+TEST_F(WheelGapResetTest, LosesWhenTheGyroDoesNotBridge) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  std::vector<LocalizationStatus> statuses;
+  const int callback_id = LocalizationCallbacks::on_status.add([&](const LocalizationStatus& status) { statuses.push_back(status); });
+  const auto count_lost = [&] {
+    return std::count_if(statuses.begin(), statuses.end(), [](const auto& status) { return status.state == LocalizationState::LOST; });
+  };
+  const auto reset_later = [&](OdometryEstimationLocalizationCPU& odometry, double stamp) {
+    if (std::abs(stamp - kResetStamp) < 1e-6) {
+      EXPECT_EQ(count_lost(), 0);
+    } else if (std::abs(stamp - (kResetStamp + 0.6)) < 1e-6) {
+      EXPECT_EQ(odometry.status().state, LocalizationState::LOST);
+      EXPECT_EQ(odometry.status().reset_count, 0);
+      ASSERT_FALSE(statuses.empty());
+      EXPECT_EQ(statuses.back().state, LocalizationState::LOST);
+      EXPECT_EQ(count_lost(), 1);
+      ASSERT_TRUE(odometry.reset(trajectory(stamp), trajectory_velocity(trajectory, stamp)));
+    }
+  };
+  GapRun run;
+  const double bad_gyro_stamp = kGapEnd + 0.1;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, reset_later, 0, 0.0, bad_gyro_stamp); }), 1);
+  LocalizationCallbacks::on_status.remove(callback_id);
+  print("slow turn, gyro not finite", run);
+  ASSERT_TRUE(run.before && run.after);
+  EXPECT_NEAR(run.before->stamp, kResetStamp - 0.5, 1e-6);
+  EXPECT_NEAR(run.after->stamp, kResetStamp + 0.6, 1e-6);
+  EXPECT_EQ(run.dropped, 10);
+  EXPECT_EQ(run.status.reset_count, 1);
+  EXPECT_EQ(run.status.last_reset_reason, ResetReason::EXTERNAL);
+  EXPECT_NE(run.status.state, LocalizationState::LOST);
+  EXPECT_LT(run.yaw_error, 1.0);
+  EXPECT_LT(run.translation_error, 0.03);
+}
+
+// The same stream with a finite gyro: one self-reset, and LOST is never published
+TEST_F(WheelGapResetTest, DoesNotLoseWhenTheGyroBridges) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  int lost = 0;
+  const int callback_id = LocalizationCallbacks::on_status.add([&](const LocalizationStatus& status) { lost += status.state == LocalizationState::LOST; });
+  const GapRun run = run_gap(params, trajectory, nullptr);
+  LocalizationCallbacks::on_status.remove(callback_id);
+  expect_one_gap_reset(run);
+  EXPECT_EQ(lost, 0);
+  EXPECT_LT(run.yaw_error, 1.0);
+  EXPECT_LT(run.translation_error, 0.03);
 }
 
 // The first pose after an external reset is the last one before the gap: the gyro of that frame was inserted before
