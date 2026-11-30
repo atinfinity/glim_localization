@@ -1115,29 +1115,57 @@ TEST(LocalizationPublisher, ExternalOdomFindsSamplesAtEpochScaleStamps) {
   fixture.wait_for_discovery(2);
 
   constexpr int kEpochFrames = 200;
-  const double start = 1.7e9 + 0.123456789;
-  auto send = [&](double stamp, double x) {
+  constexpr int64_t kBaseNs = 1700000000123456789LL;
+  // 73 100 937 ns: the residues modulo 1 us spread over the whole range, so several stamps are 1 to
+  // 120 ns below a microsecond boundary, where the double of the stamp can be after the sample
+  constexpr int64_t kStepNs = 73100937LL;
+  auto odom_stamp_ns = [&](int k) {return kBaseNs + k * kStepNs;};
+  // The frame stamp: the double of the integer nanoseconds, as a stamp that went through a double
+  auto frame_stamp = [](int64_t ns) {
+      return static_cast<double>(ns / 1000000000LL) +
+             static_cast<double>(ns % 1000000000LL) * 1e-9;
+    };
+  auto send = [&](int64_t ns, double x) {
       geometry_msgs::msg::TransformStamped t;
       t.header.frame_id = "odom";
       t.child_frame_id = "base_link";
-      t.header.stamp = to_msg(stamp);
+      t.header.stamp.sec = static_cast<int32_t>(ns / 1000000000LL);
+      t.header.stamp.nanosec = static_cast<uint32_t>(ns % 1000000000LL);
       t.transform.translation.x = x;
       t.transform.rotation.w = 1.0;
       fake.sendTransform(t);
-      const tf2::TimePoint tp(std::chrono::nanoseconds(key(t.header.stamp)));
+      const tf2::TimePoint tp{std::chrono::nanoseconds(ns)};
       ASSERT_TRUE(fixture.spin_until([&] {
           return fixture.publisher->tf_buffer()->canTransform("odom", "base_link", tp);
         }));
     };
   // The sample before the first frame, so that no lookup needs extrapolation
-  send(start - 0.1, -0.1);
+  send(kBaseNs - 100000000LL, -0.1);
+  int near_boundary = 0;
   for (int k = 0; k < kEpochFrames; ++k) {
-    const double stamp = start + k * 0.0731;
-    send(stamp, 0.1 * k);
-    fixture.feed(make_frame_at(stamp, make_pose(0.1 * k, 0.0, 0.0)));
+    const int64_t ns = odom_stamp_ns(k);
+    near_boundary += (ns % 1000 >= 880) ? 1 : 0;
+    // The newest odom sample is the one at the frame stamp
+    send(ns, 0.1 * k);
+    fixture.feed(make_frame_at(frame_stamp(ns), make_pose(0.1 * k, 0.0, 0.0)));
   }
-  ASSERT_TRUE(fixture.spin_until([&] {return fixture.count("map", "odom") >= kEpochFrames;}));
+  ASSERT_GE(near_boundary, 10);
+  // Each frame ends as a published map->odom or as a counted lookup failure
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.count("map", "odom") + fixture.publisher->tf_lookup_failures() >=
+             static_cast<size_t>(kEpochFrames);
+    }));
+  EXPECT_EQ(fixture.count("map", "odom"), static_cast<size_t>(kEpochFrames));
   EXPECT_EQ(fixture.publisher->tf_lookup_failures(), 0u);
+  // The odom moves 0.1 m per 73 ms, and the pose follows it, so map->odom is (0, 0, 0.5) (the z of
+  // make_pose) only when the lookup is at the frame stamp: a lookup 1 ms earlier is 1.4 mm off, and
+  // 50 ms earlier 68 mm
+  for (int k = 0; k < kEpochFrames; ++k) {
+    const auto map_odom = fixture.find("map", "odom", key(to_msg(frame_stamp(odom_stamp_ns(k)))));
+    ASSERT_TRUE(map_odom) << "frame " << k;
+    EXPECT_LT((map_odom->translation() - Eigen::Vector3d(0.0, 0.0, 0.5)).norm(), 1e-5)
+      << "frame " << k;
+  }
   fixture.executor_.remove_node(fake_node);
 }
 
