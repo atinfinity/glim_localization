@@ -840,7 +840,7 @@ def ci_dir(tmp_path):
     directory.mkdir()
     shutil.copy(SCRIPTS / "ci.sh", directory / "ci.sh")
     log = tmp_path / "ci.log"
-    for name in ("check_cuda_image_inputs", "check_deps", "build_core", "build_colcon", "test_colcon", "test_interfaces",
+    for name in ("check_cuda_image_inputs", "check_deps", "build_core", "check_forbidden_slots", "build_colcon", "test_colcon", "test_interfaces",
                  "test_python", "test_replay_e2e"):
         path = directory / f"{name}.sh"
         path.write_text(f'#!/bin/bash\necho {name} >> "{log}"\n')
