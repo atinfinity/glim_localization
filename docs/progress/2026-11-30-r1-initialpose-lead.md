@@ -1,0 +1,22 @@
+# R1 `/initialpose` lead clamp against received IMU data
+
+- **Change**: R1 clamps an `/initialpose` stamped more than `localization_ros.max_init_pose_lead` (default 60 s) ahead of the newest IMU sample the extension has received, applying it at the next frame with a warning. `InitPoseLeadGuard` (ROS-free, `init_pose_lead.hpp`) holds the logic; `handle_initial_pose` only wires it. The extension adds a second subscription on `glim_ros.imu_topic` (best effort, depth 1000) as a `glim::TopicSubscription` subclass. `estimate_bridge` and `gyro_buffer` are unchanged.
+- **Decisions**:
+  - The reference is the IMU stream as received, not what the odometry consumed. A reference taken from the odometry lags under a backlog and would clamp a correctly stamped pose.
+  - GLIM check (pinned commit): the base `create_subscriber` uses depth 100, reliable; the subclass overrides it. Under `glim_rosbag` the message is read once and handed to GLIM's `imu_callback` and then to the extension subscriptions of that topic, so a second subscription is not a second read. Under `glim_rosnode` each subscription has its own copy.
+  - Locking: one mutex shared by `on_pose` and `on_imu`, because a multi-threaded executor or a component container may run them on different threads (today both GLIM executables run them on one thread). The state is a few values and nothing is called while the mutex is held.
+  - No reference, or none within 1 s of steady time: the pose is passed unchanged and held; the next sample re-issues it as `request_reset(T, 0, 0)` only if it is too far ahead (the core keeps the latest request, so this replaces the stamped one). Any later pose drops a held one.
+  - Default 60 s in R1, 10 s in R2: the references differ (see DESIGN, "Initial pose lead").
+- **Verification** (Docker, amd64, `scripts/test_colcon.sh` in full, 28 of 28 passed):
+  - `test_init_pose_lead` unit tests. Mutations of the guard, each failing named tests: freshness check removed (`ReferenceIsFreshForExactlyOneSecond`, `StaleReferenceDefersEveryPose`), reset of the held pose removed (`AnUnstampedPoseDropsAnOlderDeferredOne`), lead check removed (`ClampsAPoseFarAheadOfAFreshReference`, `TheReferenceFollowsTheNewestSampleAlsoWhenItIsEarlier`), re-issue always (`DeferredPoseThatIsNotAheadIsNotReissued`, `StaleReferenceDefersEveryPose`).
+  - `test_r1_extension` runs with `max_init_pose_lead` 0.5 and asserts the log has no "ahead of the newest received IMU sample" line, with `EXPECTED_RESETS == 2` and 121/121 poses. With the guard's reference lowered by 10 s the assertion fails, so it checks the real wiring.
+  - Hand run, `glim_rosnode` pinned to one CPU (`taskset -c 0`), `ros2 bag play -r 40` of the synthetic bag with its two correctly stamped `/initialpose`: with the default lead, both were applied and no clamp was logged. With lead 0.5 the 5 s pose was clamped, "14.689 s ahead of the newest received IMU sample": under `glim_rosnode` the reference lags the pose, which is why the default is 60 s and not small.
+- **Limits**:
+  - The lag is measured once (14.7 s of data at `-r 40`, one CPU); its cause (the single-threaded executor serving `/initialpose` before the queued IMU samples) is my reading, not checked further. A higher rate or a slower host could exceed 60 s.
+  - The lead is data time: the wall-time margin is lead / rate under `glim_rosnode`.
+  - A clock mix-up smaller than the lead is not caught.
+  - No launch test sends a wall-clock pose (the R1 bag has fixed `/initialpose` messages); the clamp itself is covered by the unit tests and by the lead-0.5 hand run, not by an end-to-end test of a wall-clock stamp.
+  - If no IMU data ever arrives, a held pose is never checked.
+  - The check depends on the extension's IMU subscription QoS (best effort, depth 1000).
+  - The IMU count of the odometry with and without the second subscription was not compared directly; the poses (121/121) and accuracy of `test_r1_extension` are unchanged.
+  - amd64 only; no arm64 or CUDA run.
