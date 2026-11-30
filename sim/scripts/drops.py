@@ -32,8 +32,8 @@ pin of its case by an explicit rule (pin_results), whatever its exit code or sum
 starts before 0.5 s or ends later than 1 s before the last frame, or that removes the first or the last frame, is refused (the sum of
 num_imu_fed does not follow the removed samples there).
 
-Pins (the other cases are recorded): 0.02 s: exit 0, 0 resets. 0.1, 0.3, 0.45 s: imu_gap_resets exactly 1, and at hold, slalom and
-t20 the error stays below 0.05 m from at most 3.0 s after the window end on (the estimates after the window end, settled_at of
+Pins (the other cases are recorded): 0.02 s: exit 0, 0 resets. 0.1, 0.3, 0.45 s: imu_gap_resets exactly 1, and at all four places
+the error stays below 0.05 m from at most 3.0 s after the window end on (the estimates after the window end, settled_at of
 scenarios.py with limit 0.05). 0.6, 2.0 s and the abort case: exit 3. frames_*_1 and keep_2: replay exit 0, evaluate.py --settle 3
 --max-trans 0.1 --max-rot-deg 1 passes and 0 resets. Precondition: base_a stays below 0.05 m from 3 s on, else "error: baseline".
 control_nothing against base_a: traj_localization.txt bytes; frames.csv header, rows and every column except t_load_ms,
@@ -202,7 +202,7 @@ def make_cases(places, last_rel_s):
             start = places[place] - half
             cases.append({
                 "name": f"imu_{place}_{tag(dur)}", "kind": "imu", "place": place, "dur_s": dur, "start_s": text(start),
-                "tool_args": ["--drop-imu", f"{text(start)}:{dur}"], "on_imu_gap": "reset", "pins": imu_pins(place, dur)})
+                "tool_args": ["--drop-imu", f"{text(start)}:{dur}"], "on_imu_gap": "reset", "pins": imu_pins(dur)})
     place, dur = ABORT_CASE
     cases.append({"name": f"abort_{place}_{tag(dur)}", "kind": "imu", "place": place, "dur_s": dur, "start_s": text(places[place]),
                   "tool_args": ["--drop-imu", f"{text(places[place])}:{dur}"], "on_imu_gap": "abort", "pins": [PIN_EXIT3]})
@@ -227,11 +227,11 @@ def make_cases(places, last_rel_s):
     return cases
 
 
-def imu_pins(place, dur):
+def imu_pins(dur):
     if dur == "0.02":
         return [PIN_EXIT0, PIN_RESETS0]
     if dur in RESET_DURATIONS:
-        return [PIN_RESETS1] + ([PIN_SETTLE] if place != "turn" else [])
+        return [PIN_RESETS1, PIN_SETTLE]
     return [PIN_EXIT3]
 
 
