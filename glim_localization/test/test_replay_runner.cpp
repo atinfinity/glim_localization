@@ -8,6 +8,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
@@ -27,6 +28,7 @@
 
 #include <glim_localization/map/map_manager.hpp>
 #include <glim_localization/odometry/odometry_estimation_localization_cpu.hpp>
+#include <glim_localization/relocalization/pose_candidates.hpp>
 #include <glim_localization/replay/replay_runner.hpp>
 
 #include "synthetic/synthetic_map.hpp"
@@ -81,6 +83,7 @@ OdometryEstimationLocalizationCPU::Params perturbed_start_params() {
 class ProbeOdometry : public OdometryEstimationLocalizationCPU {
 public:
   using OdometryEstimationLocalizationCPU::OdometryEstimationLocalizationCPU;
+  using OdometryEstimationLocalizationCPU::set_candidate_generator;
   /// Called instead of forwarding a sample; calls `forward(stamp)` for every sample that reaches the module
   std::function<void(double stamp, const std::function<void(double)>& forward)> imu_hook;
   std::function<void(const glim::PreprocessedFrame::Ptr&)> frame_hook;
@@ -238,13 +241,14 @@ protected:
     const ReplayDataset& dataset,
     const std::function<void(ProbeOdometry&)>& setup,
     const std::function<void(ProbeOdometry&, const ReplayFrameRecord&)>& on_frame = nullptr,
-    const ReplayOptions& base_options = ReplayOptions()) {
+    const ReplayOptions& base_options = ReplayOptions(),
+    const OdometryEstimationLocalizationCPU::Params& params = perturbed_start_params()) {
     ReplayOptions options = base_options;
     options.on_imu_gap = ReplayOptions::OnImuGap::RESET;
     options.imu_gap_reset_max = 1000.0;
     ProbeRun out;
     glim::CloudPreprocessor preprocessor;
-    out.odometry = std::make_unique<ProbeOdometry>(perturbed_start_params(), *map_);
+    out.odometry = std::make_unique<ProbeOdometry>(params, *map_);
     setup(*out.odometry);
     ReplayRunner runner(dataset, *out.odometry, preprocessor, options);
     out.summary = runner.run([&](const ReplayFrameRecord& record) {
@@ -1414,22 +1418,25 @@ std::function<void(double, const Forward&)> fault_restarting_at(double trigger, 
   };
 }
 
-/// No frame in (first, restart + 0.02] is estimated: its interval would hold the first sample across the hole
-void expect_no_pose_across_the_hole(const Records& records, double first, double restart) {
+/// No frame from `from` up to (not including) `first_pose` is estimated: the first pose is the first frame with IMU data
+/// around it, and every frame from it on is estimated. A pose before it would be followed by an interval that holds the
+/// first sample across the hole.
+void expect_first_pose_at(const Records& records, double from, double first_pose) {
   bool saw_first = false;
   for (const auto& record : records) {
     const double t = record.stamp_ns * 1e-9;
-    if (std::abs(t - first) < 1e-6) {
-      saw_first = true;
-      EXPECT_EQ(record.result, ReplayResult::ESTIMATED);  // The first pose needs no IMU interval
-    } else if (t > first && t <= restart + 0.02) {
-      EXPECT_NE(record.result, ReplayResult::ESTIMATED) << "a pose was integrated across the IMU hole at " << t;
+    if (t < from - 1e-6) {
+      continue;
+    }
+    if (t < first_pose - 1e-6) {
+      EXPECT_NE(record.result, ReplayResult::ESTIMATED) << "a pose before the IMU data at " << t;
+    } else {
+      EXPECT_EQ(record.result, ReplayResult::ESTIMATED) << t;
+      EXPECT_NE(record.state, LocalizationState::LOST) << t;
+      saw_first = saw_first || std::abs(t - first_pose) < 1e-6;
     }
   }
   EXPECT_TRUE(saw_first);
-  // The stream is clean again: the odometry restarted itself from its last pose and tracks
-  EXPECT_EQ(records.back().result, ReplayResult::ESTIMATED);
-  EXPECT_NE(records.back().state, LocalizationState::LOST);
 }
 
 }  // namespace
@@ -1450,30 +1457,34 @@ ReplayRunnerTest::ProbeRun ReplayRunnerTest::run_first_frame_before_restart(
 }
 
 TEST_F(ReplayRunnerTest, AFirstFrameOlderThanTheRestartedImuIsNotIntegratedAcrossTheHole) {
-  // Only frames from 3.0 s on are written, so the first pose is at 3.0 s and none exists when the fault happens
+  // Only frames from 3.0 s on are written and none has a pose when the fault happens. The frames before the restart
+  // are dropped without a pose (no reset is needed later); the first pose is the first frame with IMU data around it.
   Variant variant;
   variant.keep_frame = [this](size_t i) { return dataset_->frames()[i].stamp_ns >= 3000000000; };
   const auto dataset = make_variant("first_frame_before_restart", variant);
-  for (const double restart : {3.09, 3.44}) {
+  for (const auto& [restart, first_pose, dropped] : {std::tuple{3.09, 3.1, 1}, std::tuple{3.44, 3.4, 4}}) {
     SCOPED_TRACE(restart);
     const auto run = run_first_frame_before_restart(dataset, 3.0, restart, false, 0.0);
-    expect_no_pose_across_the_hole(run.records, 3.0, restart);
+    expect_first_pose_at(run.records, 3.0, first_pose);
     EXPECT_TRUE(queue_and_history_agree(*run.odometry));
-    EXPECT_EQ(run.odometry->status().reset_count, 1);
-    EXPECT_EQ(run.odometry->status().last_reset_reason, ResetReason::IMU_GAP);
+    EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-9);
+    EXPECT_EQ(run.odometry->status().reset_count, 0);  // Was 1 (IMU_GAP) when the first frame got a pose
+    EXPECT_EQ(run.odometry->first_pose_imu_drops(), static_cast<size_t>(dropped));
   }
 }
 
 TEST_F(ReplayRunnerTest, AnExternalResetBeforeTheRestartedImuIsNotIntegratedAcrossTheHole) {
-  // Running; the fault comes right before the frame at 3.0 s, and reset() makes that frame the first pose
+  // Running; the fault comes right before the frame at 3.0 s, and reset() makes that frame the first frame of a new run
   const auto dataset = make_variant("reset_before_restart", Variant());
-  for (const double restart : {3.09, 3.44}) {
+  for (const auto& [restart, first_pose, dropped] : {std::tuple{3.09, 3.1, 1}, std::tuple{3.44, 3.4, 4}}) {
     SCOPED_TRACE(restart);
     const auto run = run_first_frame_before_restart(dataset, 3.0, restart, true, 2.95);
-    expect_no_pose_across_the_hole(run.records, 3.0, restart);
+    expect_first_pose_at(run.records, 3.0, first_pose);
     EXPECT_TRUE(queue_and_history_agree(*run.odometry));
-    EXPECT_EQ(run.odometry->status().reset_count, 2);  // The external one, then the self-reset over the hole
-    EXPECT_EQ(run.odometry->status().last_reset_reason, ResetReason::IMU_GAP);
+    EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-9);
+    EXPECT_EQ(run.odometry->status().reset_count, 1);  // The external one only; was 2 (and IMU_GAP) with a pose before the hole
+    EXPECT_EQ(run.odometry->status().last_reset_reason, ResetReason::EXTERNAL);
+    EXPECT_EQ(run.odometry->first_pose_imu_drops(), static_cast<size_t>(dropped));
   }
 }
 
@@ -1502,6 +1513,421 @@ TEST_F(ReplayRunnerTest, AnExternalResetAfterTheRestartedImuNeedsNoRecovery) {
     }
     EXPECT_EQ(run.odometry->status().reset_count, 1);
     EXPECT_EQ(run.odometry->status().last_reset_reason, ResetReason::EXTERNAL);
+  }
+}
+
+// ---- Frames before the first IMU sample (#96): the first pose waits for a frame with IMU data around it ----
+
+namespace {
+
+/// Records the log messages while it lives
+class LogCapture {
+public:
+  LogCapture() : sink_(std::make_shared<Sink>()) { spdlog::default_logger()->sinks().push_back(sink_); }
+  ~LogCapture() {
+    auto& sinks = spdlog::default_logger()->sinks();
+    sinks.erase(std::remove(sinks.begin(), sinks.end(), sink_), sinks.end());
+  }
+  /// Messages of the given level that contain `text`
+  int count(spdlog::level::level_enum level, const std::string& text) const {
+    std::lock_guard<std::mutex> lock(sink_->lines_mutex);
+    return static_cast<int>(std::count_if(sink_->lines.begin(), sink_->lines.end(), [&](const auto& line) {
+      return line.first == level && line.second.find(text) != std::string::npos;
+    }));
+  }
+
+private:
+  struct Sink : public spdlog::sinks::base_sink<std::mutex> {
+    std::mutex lines_mutex;
+    std::vector<std::pair<spdlog::level::level_enum, std::string>> lines;
+    void sink_it_(const spdlog::details::log_msg& msg) override {
+      std::lock_guard<std::mutex> lock(lines_mutex);
+      lines.emplace_back(msg.level, std::string(msg.payload.begin(), msg.payload.end()));
+    }
+    void flush_() override {}
+  };
+  std::shared_ptr<Sink> sink_;
+};
+
+constexpr const char* kWarnText = "before the first pose";
+constexpr const char* kErrorText = "check that the LiDAR and IMU stamps share a clock";
+constexpr const char* kInfoText = "first pose at";
+
+/// The IMU starts at `first`: the samples before it never reach the module, and the first one is there before the first
+/// frame is inserted, as online, where the async wrapper releases a frame only once the IMU data reaches its scan end
+/// (the replay runner feeds only one sample past the scan end, which would hide the hole from the module).
+std::function<void(double, const Forward&)> imu_starting_at(double first) {
+  auto first_done = std::make_shared<bool>(false);
+  return [=](double stamp, const Forward& forward) {
+    if (!*first_done) {
+      *first_done = true;
+      forward(first);
+      return;
+    }
+    if (stamp > first + 1e-4) {
+      forward(stamp);
+    }
+  };
+}
+
+/// The samples strictly between `from` and `to` never reach the module
+std::function<void(double, const Forward&)> imu_without(double from, double to) {
+  return [=](double stamp, const Forward& forward) {
+    if (stamp > from + 1e-4 && stamp < to - 1e-4) {
+      return;
+    }
+    forward(stamp);
+  };
+}
+
+/// Like imu_without, but the first sample after the hole reaches the module at the first lost one: online the async wrapper
+/// releases a frame only once the IMU data reaches its scan end, and the runner feeds just one sample past it
+std::function<void(double, const Forward&)> imu_hole_seen_from_the_start(double from, double to) {
+  auto delivered = std::make_shared<bool>(false);
+  return [=](double stamp, const Forward& forward) {
+    if (stamp > from + 1e-4 && stamp < to - 1e-4) {
+      if (!*delivered) {
+        *delivered = true;
+        forward(to);
+      }
+      return;
+    }
+    if (std::abs(stamp - to) < 1e-4 && *delivered) {
+      return;
+    }
+    forward(stamp);
+  };
+}
+
+const ReplayFrameRecord* record_for(const Records& records, double t) {
+  for (const auto& record : records) {
+    if (std::abs(record.stamp_ns * 1e-9 - t) < 1e-6) {
+      return &record;
+    }
+  }
+  return nullptr;
+}
+
+/// Frames at 3.0 s to 3.9 s only (10 Hz), per-point times spread over `scan_span`
+Variant frames_from_three_seconds(const ReplayDataset& source, double scan_span = 0.0) {
+  Variant variant;
+  variant.num_frames = 40;
+  variant.scan_span = scan_span;
+  variant.keep_frame = [&source](size_t i) { return source.frames()[i].stamp_ns >= 3000000000; };
+  return variant;
+}
+
+class CountingGenerator : public PoseCandidateGenerator {
+public:
+  CountingGenerator(std::shared_ptr<int> calls) : calls_(std::move(calls)), inner_(0.0, 15.0 * M_PI / 180.0) {}
+  const char* name() const override { return "counting"; }
+  PoseCandidates generate(const CandidateQuery& query) const override {
+    ++*calls_;
+    return inner_.generate(query);
+  }
+
+private:
+  std::shared_ptr<int> calls_;
+  YawCandidateGenerator inner_;
+};
+
+}  // namespace
+
+TEST_F(ReplayRunnerTest, ALeadingFrameBeforeTheFirstImuSampleIsDroppedAndTheNextOneIsTheFirstPose) {
+  // The shape of #96: the LiDAR starts before the IMU. The first sample is at 3.07 s: the frame at 3.0 s has a hole of
+  // 0.07 s (limit 0.05 s) in front of it and the frame at 3.1 s has a sample at or before its stamp.
+  const auto dataset = make_variant("leading_frames", frames_from_three_seconds(*dataset_));
+  LogCapture log;
+  const auto run = run_probe(dataset, [](ProbeOdometry& o) { o.imu_hook = imu_starting_at(3.07); });
+  const auto* first = record_for(run.records, 3.0);
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(first->result, ReplayResult::DROPPED);
+  expect_first_pose_at(run.records, 3.0, 3.1);
+  for (const auto& record : run.records) {
+    EXPECT_EQ(record.reset_count, 0) << record.stamp_ns;
+  }
+  EXPECT_EQ(run.odometry->status().reset_count, 0);
+  EXPECT_EQ(run.summary.imu_gap_resets, 0);
+  EXPECT_EQ(run.odometry->first_pose_imu_drops(), 1u);
+  EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-9);
+  EXPECT_TRUE(queue_and_history_agree(*run.odometry));
+  EXPECT_EQ(log.count(spdlog::level::warn, kWarnText), 1);
+  EXPECT_EQ(log.count(spdlog::level::warn, "resetting the pose"), 0);
+  EXPECT_EQ(log.count(spdlog::level::info, kInfoText), 1);
+  EXPECT_EQ(log.count(spdlog::level::err, kErrorText), 0);
+}
+
+TEST_F(ReplayRunnerTest, ALeadingHoleOfExactlyMaxImuGapIsNotDroppedAndOneSamplePeriodMoreIs) {
+  // 1/16 s and 3 s are doubles, so the hole is exactly the limit; the assertion shows that the computed difference is
+  const double kLimit = 0.0625;
+  ASSERT_EQ(3.0625 - 3.0, kLimit);
+  ASSERT_GT(3.0725 - 3.0, kLimit);
+  auto params = perturbed_start_params();
+  params.max_imu_gap = kLimit;
+  const auto dataset = make_variant("leading_frames_boundary", frames_from_three_seconds(*dataset_));
+  {
+    SCOPED_TRACE("hole == max_imu_gap");
+    const auto run = run_probe(
+      dataset, [](ProbeOdometry& o) { o.imu_hook = imu_starting_at(3.0625); }, nullptr, ReplayOptions(), params);
+    expect_first_pose_at(run.records, 3.0, 3.0);
+    EXPECT_EQ(run.odometry->first_pose_imu_drops(), 0u);
+    EXPECT_EQ(run.odometry->status().reset_count, 0);
+    EXPECT_LE(run.odometry->max_hold, kLimit + 1e-9);
+  }
+  {
+    SCOPED_TRACE("hole > max_imu_gap");
+    const auto run = run_probe(
+      dataset, [](ProbeOdometry& o) { o.imu_hook = imu_starting_at(3.0725); }, nullptr, ReplayOptions(), params);
+    expect_first_pose_at(run.records, 3.0, 3.1);
+    EXPECT_EQ(run.odometry->first_pose_imu_drops(), 1u);
+    EXPECT_EQ(run.odometry->status().reset_count, 0);
+  }
+}
+
+TEST_F(ReplayRunnerTest, ALeadingHoleLongerThanTheResetLimitIsNeverLostAndIsReported) {
+  // The IMU starts 0.8 s after the first frame (imu_gap_reset_max 0.5 s): frames are dropped until one has a sample at or
+  // before its stamp. LOST means "until initialized again", which would not help here, so it is not published.
+  const auto dataset = make_variant("leading_frames_long", frames_from_three_seconds(*dataset_));
+  LogCapture log;
+  const auto run = run_probe(dataset, [](ProbeOdometry& o) { o.imu_hook = imu_starting_at(3.8); });
+  expect_first_pose_at(run.records, 3.0, 3.8);
+  for (const auto& record : run.records) {
+    EXPECT_NE(record.state, LocalizationState::LOST) << record.stamp_ns;
+    EXPECT_EQ(record.reset_count, 0) << record.stamp_ns;
+  }
+  EXPECT_EQ(run.odometry->first_pose_imu_drops(), 8u);  // 3.0 s to 3.7 s
+  EXPECT_EQ(log.count(spdlog::level::warn, kWarnText), 1);  // Once per 1.0 s of frame time
+  EXPECT_EQ(log.count(spdlog::level::err, kErrorText), 1);  // Once per wait, at the frame 0.6 s after the first drop
+  EXPECT_EQ(log.count(spdlog::level::info, kInfoText), 1);
+}
+
+TEST_F(ReplayRunnerTest, AGapInsideTheFirstFramesScanDropsItWithoutAReset) {
+  // The samples up to 3.02 s exist, but the next one is at 3.09 s and the scan runs to 3.1 s: the next frame could not
+  // integrate across it. The frame at 3.1 s has a sample at its stamp and none missing up to 3.2 s.
+  const auto dataset = make_variant("leading_frames_interior", frames_from_three_seconds(*dataset_, 0.1));
+  std::optional<double> history_front_after_the_drop;
+  const auto run = run_probe(
+    dataset,
+    [](ProbeOdometry& o) { o.imu_hook = imu_without(3.02, 3.09); },
+    [&](ProbeOdometry& odometry, const ReplayFrameRecord& record) {
+      if (record.stamp_ns == 3000000000 && !odometry.imu_stamp_history().empty()) {
+        history_front_after_the_drop = odometry.imu_stamp_history().front();
+      }
+    });
+  // The drop trims the IMU window to the last sample at or before the frame, as the other drops of a wait do
+  ASSERT_TRUE(history_front_after_the_drop.has_value());
+  EXPECT_NEAR(*history_front_after_the_drop, 3.0, 1e-6);
+  const auto* first = record_for(run.records, 3.0);
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(first->result, ReplayResult::DROPPED);
+  expect_first_pose_at(run.records, 3.0, 3.1);
+  EXPECT_EQ(run.odometry->status().reset_count, 0);
+  EXPECT_EQ(run.odometry->first_pose_imu_drops(), 1u);
+  EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-9);
+  EXPECT_TRUE(queue_and_history_agree(*run.odometry));
+}
+
+TEST_F(ReplayRunnerTest, ARelocalizationAtAFrameWithAnImuGapInItsScanIsIgnoredAndTheSelfResetFollows) {
+  // Without the request the gap policy drops the frames at 3.0 to 3.2 s and resets itself at 3.3 s from the last pose and
+  // velocity. The request must not change that: applying it at 3.0 s would clear the estimates, move the pose to 3.0 s,
+  // drop the frame and later restart from the pose unmoved (the hole times the velocity behind).
+  Variant variant;
+  variant.scan_span = 0.1;
+  const auto dataset = make_variant("relocalize_in_hole", variant);
+  std::string request;
+  LogCapture log;
+  const auto run = run_probe(
+    dataset,
+    [](ProbeOdometry& o) { o.imu_hook = imu_hole_seen_from_the_start(3.02, 3.30); },
+    [&](ProbeOdometry& odometry, const ReplayFrameRecord& record) {
+      if (record.stamp_ns == 2900000000) {
+        request = odometry.relocalize(0.5);
+      }
+    });
+  EXPECT_EQ(request, "");
+  EXPECT_EQ(run.odometry->relocalizations_ignored(), 1u);
+  EXPECT_EQ(log.count(spdlog::level::warn, "ignoring a relocalization: the frame at 3.000 s has an IMU gap"), 1);
+  EXPECT_EQ(log.count(spdlog::level::warn, "resetting the pose"), 1);
+  for (const auto& record : run.records) {
+    if (record.stamp_ns >= 3000000000 && record.stamp_ns <= 3200000000) {
+      EXPECT_NE(record.result, ReplayResult::ESTIMATED) << record.stamp_ns;
+    }
+    if (record.stamp_ns >= 3300000000 && record.stamp_ns <= 5000000000) {
+      EXPECT_EQ(record.result, ReplayResult::ESTIMATED) << record.stamp_ns;
+      EXPECT_NE(record.state, LocalizationState::LOST) << record.stamp_ns;
+      ASSERT_TRUE(record.T_world_imu);
+      const double t = record.stamp_ns * 1e-9;
+      EXPECT_LT((synthetic_T_world_imu(t).inverse() * *record.T_world_imu).translation().norm(), 0.3) << t;
+    }
+  }
+  EXPECT_EQ(run.odometry->status().last_reset_reason, ResetReason::IMU_GAP);
+  EXPECT_EQ(run.summary.imu_gap_resets, 1);
+}
+
+TEST_F(ReplayRunnerTest, ARelocalizationAtAFrameWithAnImuGapAboveTheResetLimitStillGoesLost) {
+  // As without the request: a hole above imu_gap_reset_max (0.5 s) is LOST until an external initialization.
+  Variant variant;
+  variant.scan_span = 0.1;
+  const auto dataset = make_variant("relocalize_in_long_hole", variant);
+  std::string request;
+  const auto run = run_probe(
+    dataset,
+    [](ProbeOdometry& o) { o.imu_hook = imu_hole_seen_from_the_start(3.02, 3.80); },
+    [&](ProbeOdometry& odometry, const ReplayFrameRecord& record) {
+      if (record.stamp_ns == 2900000000) {
+        request = odometry.relocalize(0.5);
+      }
+    });
+  EXPECT_EQ(request, "");
+  EXPECT_EQ(run.odometry->relocalizations_ignored(), 1u);
+  EXPECT_EQ(run.records.back().state, LocalizationState::LOST);
+  EXPECT_EQ(run.summary.imu_gap_resets, 0);
+  for (const auto& record : run.records) {
+    if (record.stamp_ns >= 3000000000) {
+      EXPECT_NE(record.result, ReplayResult::ESTIMATED) << record.stamp_ns;
+    }
+  }
+}
+
+TEST_F(ReplayRunnerTest, TwoHiccupsFarApartWithCleanFramesBetweenAreNotReportedAsOneLongWait) {
+  // The pose given to the odometry is rejected by the yaw search (50 m off), so no frame gets a pose and the wait
+  // never ends with one. The hiccup at 3.0 s and the one at 5.0 s are two spans: the error for a wait longer than
+  // imu_gap_reset_max must not fire for 2.0 s of frames, most of them clean.
+  auto params = perturbed_start_params();
+  params.init_yaw_search.enabled = true;
+  params.init_yaw_search.time_budget = 1e6;
+  params.init_T_world_imu.translation().x() += 50.0;
+  auto variant = frames_from_three_seconds(*dataset_, 0.1);
+  variant.num_frames = 60;
+  const auto dataset = make_variant("two_hiccups", variant);
+  LogCapture log;
+  const auto run = run_probe(
+    dataset,
+    [](ProbeOdometry& o) {
+      auto start = imu_starting_at(3.07);
+      auto hole = imu_without(5.02, 5.09);
+      o.imu_hook = [start, hole](double stamp, const Forward& forward) {
+        start(stamp, [&](double s) { hole(s, forward); });
+      };
+    },
+    nullptr,
+    ReplayOptions(),
+    params);
+  EXPECT_EQ(run.odometry->status().init_search, InitSearchResult::REJECTED);
+  EXPECT_EQ(run.odometry->first_pose_imu_drops(), 2u);
+  EXPECT_EQ(log.count(spdlog::level::warn, kWarnText), 2);
+  EXPECT_EQ(log.count(spdlog::level::err, kErrorText), 0);
+}
+
+TEST_F(ReplayRunnerTest, AnExternalResetWhileTheNextFrameIsLeadingAppliesOnceAtTheFirstPassingFrame) {
+  // Frames at 3.0, 3.1 and 3.2 s are dropped (the IMU starts at 3.27 s). reset() arrives after the frame at 3.1 s, with and
+  // without a stamp. It is applied at the frame at 3.2 s (still dropped, a new wait starts), and the pose waits for the
+  // frame at 3.3 s; the yaw search runs there, once.
+  const auto dataset = make_variant("leading_frames_reset", frames_from_three_seconds(*dataset_));
+  for (const double min_stamp : {0.0, 3.15}) {
+    SCOPED_TRACE(min_stamp);
+    auto params = perturbed_start_params();
+    params.init_yaw_search.enabled = true;
+    params.init_yaw_search.time_budget = 1e6;
+    auto calls = std::make_shared<int>(0);
+    std::vector<std::pair<double, int>> calls_at;  // Generator calls after each frame
+    bool requested = false;
+    LogCapture log;
+    const auto run = run_probe(
+      dataset,
+      [&](ProbeOdometry& o) {
+        o.imu_hook = imu_starting_at(3.27);
+        o.set_candidate_generator(std::make_unique<CountingGenerator>(calls));
+      },
+      [&](ProbeOdometry& odometry, const ReplayFrameRecord& record) {
+        calls_at.emplace_back(record.stamp_ns * 1e-9, *calls);
+        if (!requested && record.stamp_ns * 1e-9 > 3.05) {
+          requested = true;
+          EXPECT_TRUE(odometry.reset(synthetic_T_world_imu(3.3) * initial_error(), synthetic_v_world_imu(3.3), min_stamp));
+        }
+      },
+      ReplayOptions(),
+      params);
+    expect_first_pose_at(run.records, 3.0, 3.3);
+    EXPECT_EQ(run.odometry->status().reset_count, 1);
+    EXPECT_EQ(run.odometry->status().last_reset_reason, ResetReason::EXTERNAL);
+    EXPECT_EQ(run.odometry->status().init_search, InitSearchResult::ACCEPTED);
+    EXPECT_EQ(run.odometry->first_pose_imu_drops(), 3u);  // Cumulative: the wait that the reset ended counts too
+    for (const auto& [t, n] : calls_at) {
+      EXPECT_EQ(n, t < 3.3 - 1e-6 ? 0 : 1) << t;
+    }
+    // The reset starts a new wait: the frame at 3.2 s is its first drop and is reported again
+    EXPECT_EQ(log.count(spdlog::level::warn, kWarnText), 2);
+    EXPECT_EQ(log.count(spdlog::level::info, kInfoText), 1);
+  }
+}
+
+TEST_F(ReplayRunnerTest, WithoutAnyImuTheFirstFrameStillGetsAPoseAsBefore) {
+  // Pins the unchanged behaviour: no history means INCOMPLETE, which is not a gap. The first frame has a pose, the next
+  // ones are dropped for the missing IMU data and the odometry goes LOST once the hold exceeds imu_gap_reset_max.
+  const auto dataset = make_variant("leading_frames_no_imu", frames_from_three_seconds(*dataset_));
+  const auto run = run_probe(dataset, [](ProbeOdometry& o) { o.imu_hook = [](double, const Forward&) {}; });
+  const auto* first = record_for(run.records, 3.0);
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(first->result, ReplayResult::ESTIMATED);
+  EXPECT_EQ(run.odometry->first_pose_imu_drops(), 0u);
+  EXPECT_GT(run.odometry->incomplete_drops(), 0u);
+  EXPECT_EQ(run.records.back().state, LocalizationState::LOST);
+  EXPECT_EQ(run.records.back().result, ReplayResult::DROPPED);
+}
+
+TEST_F(ReplayRunnerTest, WithTheImuGapPolicyOffALeadingFrameStillGetsAPose) {
+  // Pins the unchanged behaviour of on_imu_gap: off: no history is kept and no frame is dropped for the IMU
+  auto params = perturbed_start_params();
+  params.on_imu_gap = "off";
+  const auto dataset = make_variant("leading_frames_off", frames_from_three_seconds(*dataset_));
+  const auto run = run_probe(dataset, [](ProbeOdometry& o) { o.imu_hook = imu_starting_at(3.07); }, nullptr, ReplayOptions(), params);
+  for (const auto& record : run.records) {
+    EXPECT_EQ(record.result, ReplayResult::ESTIMATED) << record.stamp_ns;
+  }
+  EXPECT_EQ(run.odometry->first_pose_imu_drops(), 0u);
+  EXPECT_EQ(run.odometry->status().reset_count, 0);
+  EXPECT_EQ(run.odometry->imu_stamp_history_size(), 0u);
+}
+
+TEST_F(ReplayRunnerTest, TheRunnerSkipsLeadingFramesItselfAndTheNewDropNeverFiresOnReplayInput) {
+  // The runner skips a frame older than the first sample before the module sees it, and lets through only frames with a
+  // sample at or before the stamp and no gap up to the scan end, so the module's check cannot fire.
+  const auto run_counting = [&](const ReplayDataset& dataset, ReplayOptions options, Records& records, ReplaySummary& summary) {
+    glim::CloudPreprocessor preprocessor;
+    OdometryEstimationLocalizationCPU odometry(perturbed_start_params(), *map_);
+    options.on_imu_gap = ReplayOptions::OnImuGap::RESET;
+    ReplayRunner runner(dataset, odometry, preprocessor, options);
+    summary = runner.run([&](const ReplayFrameRecord& record) { records.push_back(record); });
+    return odometry.first_pose_imu_drops();
+  };
+  {
+    SCOPED_TRACE("stock dataset");
+    ReplayOptions options;
+    options.max_frames = 12;
+    Records records;
+    ReplaySummary summary;
+    EXPECT_EQ(run_counting(*dataset_, options, records, summary), 0u);
+    ASSERT_EQ(records.size(), 12u);
+    for (const auto& record : records) {
+      EXPECT_EQ(record.result, ReplayResult::ESTIMATED) << record.stamp_ns;
+    }
+  }
+  {
+    SCOPED_TRACE("leading frames");
+    Variant variant = frames_from_three_seconds(*dataset_);
+    variant.keep_imu = [](const ReplayImu& imu) { return imu.stamp_ns >= 3070000000; };
+    const auto dataset = make_variant("leading_frames_runner", variant);
+    Records records;
+    ReplaySummary summary;
+    EXPECT_EQ(run_counting(dataset, ReplayOptions(), records, summary), 0u);
+    ASSERT_EQ(records.size(), 10u);
+    EXPECT_EQ(records.front().result, ReplayResult::SKIPPED_NO_IMU);
+    for (size_t k = 1; k < records.size(); k++) {
+      EXPECT_EQ(records[k].result, ReplayResult::ESTIMATED) << records[k].stamp_ns;
+      EXPECT_EQ(records[k].reset_count, 0);
+    }
+    EXPECT_EQ(summary.frames_by_result.at("skipped_no_imu"), 1);
   }
 }
 
