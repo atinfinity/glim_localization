@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 #include "diagnostic_msgs/msg/diagnostic_status.hpp"
@@ -369,11 +370,30 @@ bool LocalizationPublisher::compute_odom_base(
 {
   if (params_.tf_mode == TfMode::EXTERNAL_ODOM) {
     try {
-      // A double stamp near 1.7e9 s has 238 ns resolution, so the message stamp can be a few ns
-      // after an odom sample at the true stamp. Look up at the stamp floored to 1 us.
+      // The message stamp is a double converted to ns: near 1.7e9 s a double has 238 ns resolution,
+      // so the stamp can be a few ns after an odom sample at the true stamp, and a lookup there
+      // would extrapolate. Look up one resolution step earlier (239 ns at 1.7e9 s): the conversion
+      // error is at most half a step, so the lookup is never after the true stamp and at most about
+      // 0.36 us before it. When that is before the oldest sample (the first sample is at the frame
+      // stamp), look up at the stamp itself.
       const int64_t ns = key_ns(stamp);
-      const auto transform = tf_buffer_->lookupTransform(params_.odom_frame, params_.base_frame,
-          tf2::TimePoint(std::chrono::nanoseconds(ns - ns % 1000)));
+      const double s = static_cast<double>(stamp.sec) + stamp.nanosec * 1e-9;
+      const int64_t margin = static_cast<int64_t>(std::ceil(
+          (std::nextafter(s, std::numeric_limits<double>::infinity()) - s) * 1e9));
+      const auto lookup = [&](int64_t at_ns) {
+          return tf_buffer_->lookupTransform(params_.odom_frame, params_.base_frame,
+              tf2::TimePoint(std::chrono::nanoseconds(at_ns)));
+        };
+      geometry_msgs::msg::TransformStamped transform;
+      if (ns > margin) {
+        try {
+          transform = lookup(ns - margin);
+        } catch (const tf2::ExtrapolationException &) {
+          transform = lookup(ns);
+        }
+      } else {
+        transform = lookup(ns);
+      }
       T_odom_base = from_transform_msg(transform.transform);
       T_map_odom = T_map_base * T_odom_base.inverse();
       return true;
