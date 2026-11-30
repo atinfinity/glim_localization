@@ -41,6 +41,13 @@
   // aligned_points_voxel   : ~/aligned_points keeps one point (the centroid) per voxel of this size [m]; 0 keeps every
   //                          point. The cloud is built on the odometry thread: for a dense LiDAR (100k+ points per
   //                          scan) set it non-zero, for example 0.2
+  // max_init_pose_lead : an /initialpose stamped more than this [s] ahead of the newest IMU sample the extension has
+  //                      received is applied at the next frame instead, with a warning: its clock differs, for example
+  //                      a bag played without --clock under an RViz click (RViz stamps with the wall clock). The
+  //                      reference is the IMU data as they are received, in data time: at playback rate r the margin
+  //                      is this value / r of wall time. Default 60. Not finite or negative: a warning and the
+  //                      default. Not checked while no IMU sample was received in the last second (the pose is
+  //                      checked at the next sample). R2 has its own ROS parameter of this name
   // wheel_odom_topic          : nav_msgs/Odometry input of wheel_odom_enabled (odometry config); empty: none. Only
   //                             twist.twist is used, in child_frame_id (the base of wheel_odom_T_imu_base); the pose,
   //                             header.frame_id and the covariances are ignored, and no TF is looked up. Not subscribed
@@ -58,6 +65,7 @@
     "map_cloud_voxel": 0.5,
     "publish_aligned_points": true,
     "aligned_points_voxel": 0.0,
+    "max_init_pose_lead": 60.0,
     "wheel_odom_topic": "",
     "wheel_odom_child_frame_id": "base_link",
     "wheel_odom_time_offset": 0.0

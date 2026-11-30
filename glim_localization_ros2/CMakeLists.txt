@@ -133,6 +133,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_init_pose_delay test/test_init_pose_delay.cpp)
   target_include_directories(test_init_pose_delay PRIVATE include)
 
+  # No ROS: the check of an initial pose against the received IMU data (R1)
+  ament_add_gtest(test_init_pose_lead test/test_init_pose_lead.cpp)
+  target_link_libraries(test_init_pose_lead Eigen3::Eigen)
+  target_include_directories(test_init_pose_lead PRIVATE include)
+
   # No ROS graph: nav_msgs/Odometry to a wheel odometry sample (R1, R2)
   ament_add_gtest(test_wheel_odom_input test/test_wheel_odom_input.cpp)
   target_link_libraries(test_wheel_odom_input Eigen3::Eigen ${nav_msgs_TARGETS})
