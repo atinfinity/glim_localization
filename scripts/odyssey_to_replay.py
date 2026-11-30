@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Convert one Odyssey sequence into a glim_localization replay dataset.
 
-Odyssey (https://odyssey.uni-goettingen.de/, CC BY 4.0, arXiv:2512.14428) stores a sequence as
+Odyssey (https://odyssey.uni-goettingen.de/, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/, arXiv:2512.14428) stores a sequence as
   ouster/<unix ns>.bin             float32 x, y, z, t, reflectivity, near_ir per point (128 x 2048, NaN = no return);
-                                   t is nanoseconds since the start of the revolution, the file name its start time
+                                   t is nanoseconds since the start of the revolution; the file name is taken as its
+                                   start time (the paper does not say whether it is the start or the end)
   m300/imu.txt                     iNAT M300 (MEMS), already in the LiDAR frame: t [ns], orientation xyzw,
                                    3 cov, angular velocity [rad/s], 3 cov, linear acceleration [m/s^2], 3 cov
   metadata/lidar_timestamps.txt    one file stamp per line
@@ -20,6 +21,10 @@ refsys/navsatfix.txt (position, lever arm zero, as the paper states) and refsys/
 the LiDAR stamps, in an ENU frame at the first reference fix. geo.json has T_ecef_gt, the exact transform of that frame
 to Earth-centered coordinates, so two runs of a route are related by inv(T_ecef_gt_a) * T_ecef_gt_b without any fit.
 scripts/odyssey_align.py uses it. geo.json also compares the published file with this ground truth.
+
+The conversion fails on a frame without a file or a valid point (unless --allow-missing-frames), a file that is not a whole
+number of point records, per-point times beyond a 10 Hz sweep, and an IMU or reference that does not cover the frames or
+has a gap. A point file cut exactly between two records is not detected.
 
 Exit codes: 0 ok, 1 conversion failed, 2 bad arguments.
 """
@@ -46,6 +51,10 @@ GT_FILES = ("ground_truth_poses.txt", "lidar_poses_ref.txt")  # the paper's name
 WGS84_A = 6378137.0
 WGS84_F = 1.0 / 298.257223563
 MAX_REF_GAP_NS = 20_000_000  # 200 Hz reference: a gap of more than 4 samples would make the interpolation meaningless
+MAX_IMU_GAP_NS = 50_000_000  # the replay's --max-imu-gap default
+SWEEP_NS = 100_000_000  # 10 Hz
+MAX_POINT_TIME_NS = 101_000_000  # per-point times end with the sweep; 1 % of slack for the rotation rate
+POINT_BYTES = POINT_COLUMNS * 4
 
 
 class ConversionError(Exception):
@@ -68,6 +77,8 @@ def read_table(path, columns, label):
 
 def read_stamps(path, label, column=0):
     """Integer nanosecond stamps of the first column, read as text so that no float rounding touches them."""
+    if not os.path.isfile(path):
+        raise ConversionError(f"{label} not found: {path}")
     stamps = []
     with open(path) as handle:
         for number, line in enumerate(handle, 1):
@@ -94,9 +105,10 @@ def write_bin(path, stamp_ns, xyz, t, intensity):
 
 def convert_frame(path, file_stamp_ns, min_range):
     """Return (stamp_ns, xyz, t, intensity, dropped) or None for a frame without valid points."""
+    size = os.path.getsize(path)
+    if size % POINT_BYTES:
+        raise ConversionError(f"{path}: {size} bytes is not a multiple of the {POINT_BYTES}-byte point record")
     raw = np.fromfile(path, dtype="<f4")
-    if raw.size % POINT_COLUMNS:
-        raise ConversionError(f"{path}: {raw.size} floats is not a multiple of {POINT_COLUMNS}")
     points = raw.reshape(-1, POINT_COLUMNS)
     xyz = points[:, 0:3]
     keep = np.isfinite(points[:, 0:5]).all(axis=1)
@@ -108,8 +120,10 @@ def convert_frame(path, file_stamp_ns, min_range):
     t_ns = points[:, 3].astype(np.float64)
     if t_ns.min() < 0:
         raise ConversionError(f"{path}: negative per-point time {t_ns.min():.0f} ns")
-    if t_ns.max() >= 1e9:
-        raise ConversionError(f"{path}: per-point time {t_ns.max():.0f} ns is not below 1 s; expected ns since the sweep start")
+    if t_ns.max() > MAX_POINT_TIME_NS:
+        raise ConversionError(
+            f"{path}: per-point time {t_ns.max():.0f} ns is above {MAX_POINT_TIME_NS} ns; expected ns since the sweep start of a 10 Hz sweep"
+        )
     first = int(round(t_ns.min()))
     stamp_ns = file_stamp_ns + first  # The replay frame stamp is the first point's acquisition time
     t = ((t_ns - first) * 1e-9).astype(np.float32)
@@ -150,6 +164,20 @@ def convert_imu(path, acc_scale):
         "acc_scale": acc_scale,
     }
     return stamps, acc * acc_scale, gyro, stats
+
+
+def check_imu(imu_stamps, lidar_stamps):
+    """The IMU must span every sweep (first sweep start to last sweep end) without a gap above MAX_IMU_GAP_NS."""
+    start, end = int(lidar_stamps[0]), int(lidar_stamps[-1]) + SWEEP_NS
+    if imu_stamps[0] > start or imu_stamps[-1] < end:
+        raise ConversionError(
+            f"m300/imu.txt does not cover the LiDAR frames: it starts {(int(imu_stamps[0]) - start) * 1e-9:+.3f} s from the first "
+            f"frame and ends {(int(imu_stamps[-1]) - end) * 1e-9:+.3f} s from the end of the last sweep"
+        )
+    gaps = np.diff(imu_stamps)
+    inside = (imu_stamps[1:] > start) & (imu_stamps[:-1] < end)
+    if gaps[inside].max() > MAX_IMU_GAP_NS:
+        raise ConversionError(f"m300/imu.txt has a gap of {gaps[inside].max() * 1e-6:.1f} ms within the LiDAR frames")
 
 
 def kitti_to_matrices(path, count):
@@ -300,12 +328,20 @@ def convert(args):
     # IMU first: a unit problem is reported before minutes of point conversion
     imu_stamps, acc, gyro, imu_stats = convert_imu(os.path.join(seq, "m300", "imu.txt"), args.acc_scale)
 
+    selected = lidar_stamps if args.max_frames is None else lidar_stamps[: args.max_frames]
+    check_imu(imu_stamps, selected)
+    missing = [int(s) for s in selected if not os.path.isfile(os.path.join(seq, "ouster", f"{s}.bin"))]
+    if missing and not args.allow_missing_frames:
+        raise ConversionError(
+            f"{len(missing)} of {len(selected)} frames of metadata/lidar_timestamps.txt have no file in ouster/ "
+            f"(first: {missing[0]}); pass --allow-missing-frames to convert the rest"
+        )
+
     gt_poses, geo = build_ground_truth(seq, lidar_stamps)
 
     os.makedirs(os.path.join(out, "points"), exist_ok=True)
     counts = {"frames_written": 0, "frames_missing_file": 0, "frames_empty": 0, "points_dropped": 0, "points_written": 0}
     frame_stamps = []
-    selected = lidar_stamps if args.max_frames is None else lidar_stamps[: args.max_frames]
     for stamp in selected:
         path = os.path.join(seq, "ouster", f"{stamp}.bin")
         if not os.path.isfile(path):
@@ -313,6 +349,8 @@ def convert(args):
             continue
         frame = convert_frame(path, int(stamp), args.min_range)
         if frame is None:
+            if not args.allow_missing_frames:
+                raise ConversionError(f"{path} has no valid point; pass --allow-missing-frames to skip such frames")
             counts["frames_empty"] += 1
             continue
         stamp_ns, xyz, t, intensity, dropped = frame
@@ -382,6 +420,7 @@ def parse_args(argv):
         help="T_lidar_imu of the GLIM config, to write the GT as T_world_imu (default identity: the M300 output is in the LiDAR frame)",
     )
     parser.add_argument("--max-frames", type=int, help="convert only the first N LiDAR frames (the IMU and GT are complete)")
+    parser.add_argument("--allow-missing-frames", action="store_true", help="skip frames without a file or a valid point (default: fail)")
     return parser.parse_args(argv)
 
 

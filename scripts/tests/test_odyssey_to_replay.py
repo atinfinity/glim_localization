@@ -233,14 +233,107 @@ def test_rejects_bad_inputs(tmp_path, capsys):
     assert odyssey_to_replay.main([str(seq), "--out", str(tmp_path / "d"), "--t-lidar-imu", "0", "0", "0", "0", "0", "0", "2"]) == 2
 
 
-def test_rejects_point_time_over_one_second(tmp_path, capsys):
+def convert_fails(seq, out, capsys, message, *args):
+    assert odyssey_to_replay.main([str(seq), "--out", str(out), *args]) == 1
+    assert message in capsys.readouterr().err
+    assert not (out / "meta.json").exists()
+
+
+def edit_lines(path, change):
+    path.write_text("".join(change(path.read_text().splitlines(True))))
+
+
+def test_geodetic_to_ecef_known_points():
+    """Published values, not derived from the constants of the converter."""
+    to_ecef = odyssey_to_replay.geodetic_to_ecef
+    # WGS84 axes (NIMA TR8350.2): semi-major 6378137.0 m, semi-minor 6356752.3142 m
+    np.testing.assert_allclose(to_ecef(np.array([0.0]), np.array([0.0]), np.array([0.0])), [[6378137.0, 0.0, 0.0]], atol=1e-6)
+    np.testing.assert_allclose(to_ecef(np.array([90.0]), np.array([0.0]), np.array([0.0])), [[0.0, 0.0, 6356752.3142]], atol=1e-4)
+    # IOGP Guidance Note 7-2, example of method EPSG:9602 (WGS 84): 53 deg 48'33.820" N, 2 deg 07'46.380" E, h 73.0 m
+    lat, lon = 53 + 48 / 60 + 33.820 / 3600, 2 + 7 / 60 + 46.380 / 3600
+    # The example's angles have 0.001" (about 3 cm), its coordinates 1 mm
+    np.testing.assert_allclose(to_ecef(np.array([lat]), np.array([lon]), np.array([73.0])), [[3771793.968, 140253.342, 5124304.349]], atol=0.02)
+
+
+@pytest.mark.parametrize("name", ["navsatfix.txt", "imu.txt"])
+def test_rejects_a_reference_gap(tmp_path, capsys, name):
+    seq, _, _, _ = write_sequence(tmp_path, "Seq1")
+    path = seq / "refsys" / name
+    original = path.read_text()
+    edit_lines(path, lambda lines: lines[:20] + lines[23:])  # 4 periods of 5 ms: 20 ms is accepted
+    assert odyssey_to_replay.main([str(seq), "--out", str(tmp_path / "a")]) == 0
+    path.write_text(original)
+    edit_lines(path, lambda lines: lines[:20] + lines[24:])
+    convert_fails(seq, tmp_path / "b", capsys, f"refsys/{name} has a gap of 25.0 ms")
+
+
+def test_missing_frames_need_the_flag(tmp_path, capsys):
+    seq, stamps, _, _ = write_sequence(tmp_path, "Seq1")
+    (seq / "ouster" / f"{stamps[2]}.bin").unlink()
+    convert_fails(seq, tmp_path / "a", capsys, "1 of 4 frames of metadata/lidar_timestamps.txt have no file")
+    out = tmp_path / "b"
+    assert odyssey_to_replay.main([str(seq), "--out", str(out), "--allow-missing-frames"]) == 0
+    assert json.loads((out / "meta.json").read_text())["conversion"]["excluded"]["frames_missing_file"] == 1
+    # Frames beyond --max-frames are not looked at
+    assert odyssey_to_replay.main([str(seq), "--out", str(tmp_path / "c"), "--max-frames", "2"]) == 0
+
+
+def test_empty_frames_need_the_flag(tmp_path, capsys):
+    seq, stamps, _, _ = write_sequence(tmp_path, "Seq1")
+    (seq / "ouster" / f"{stamps[2]}.bin").write_bytes(b"")
+    convert_fails(seq, tmp_path / "a", capsys, "has no valid point")
+    out = tmp_path / "b"
+    assert odyssey_to_replay.main([str(seq), "--out", str(out), "--allow-missing-frames"]) == 0
+    assert json.loads((out / "meta.json").read_text())["conversion"]["excluded"]["frames_empty"] == 1
+
+
+@pytest.mark.parametrize("extra", [1, 2, 4, 23])
+def test_rejects_trailing_bytes(tmp_path, capsys, extra):
+    seq, stamps, _, _ = write_sequence(tmp_path, "Seq1")
+    with open(seq / "ouster" / f"{stamps[1]}.bin", "ab") as handle:
+        handle.write(b"\0" * extra)
+    convert_fails(seq, tmp_path / "out", capsys, "not a multiple of the 24-byte point record")
+
+
+def test_imu_must_cover_the_frames(tmp_path, capsys):
+    seq, _, _, _ = write_sequence(tmp_path, "Seq1")
+    path = seq / "m300" / "imu.txt"
+    original = path.read_text()
+    edit_lines(path, lambda lines: lines[:-30])  # 100 ms: the last sweep is no longer covered to its end
+    convert_fails(seq, tmp_path / "a", capsys, "does not cover the LiDAR frames")
+    path.write_text(original)
+    edit_lines(path, lambda lines: lines[20:])  # starts 17 ms after the first frame
+    convert_fails(seq, tmp_path / "b", capsys, "does not cover the LiDAR frames")
+
+
+def test_rejects_an_imu_gap(tmp_path, capsys):
+    seq, _, _, _ = write_sequence(tmp_path, "Seq1")
+    path = seq / "m300" / "imu.txt"
+    original = path.read_text()
+    edit_lines(path, lambda lines: lines[:40] + lines[54:])  # 15 periods: 50 ms
+    assert odyssey_to_replay.main([str(seq), "--out", str(tmp_path / "a")]) == 0
+    path.write_text(original)
+    edit_lines(path, lambda lines: lines[:40] + lines[55:])  # 16 periods: 53.3 ms
+    convert_fails(seq, tmp_path / "b", capsys, "has a gap of 53.3 ms within the LiDAR frames")
+
+
+def test_point_time_is_bounded_by_the_sweep(tmp_path, capsys):
     seq, stamps, _, _ = write_sequence(tmp_path, "Seq1")
     path = seq / "ouster" / f"{stamps[1]}.bin"
     pts = np.fromfile(path, dtype="<f4").reshape(-1, 6)
-    pts[-1, 3] = 2e9
+    pts[-1, 3] = 100_500_000
     pts.tofile(path)
-    assert odyssey_to_replay.main([str(seq), "--out", str(tmp_path / "out")]) == 1
-    assert "not below 1 s" in capsys.readouterr().err
+    assert odyssey_to_replay.main([str(seq), "--out", str(tmp_path / "a")]) == 0
+    pts[-1, 3] = 102_000_000
+    pts.tofile(path)
+    convert_fails(seq, tmp_path / "b", capsys, "per-point time 102000000 ns is above 101000000 ns")
+
+
+@pytest.mark.parametrize("name", ["metadata/lidar_timestamps.txt", "refsys/navsatfix.txt", "refsys/imu.txt", "m300/imu.txt"])
+def test_a_missing_file_is_a_clear_error(tmp_path, capsys, name):
+    seq, _, _, _ = write_sequence(tmp_path, "Seq1")
+    (seq / name).unlink()
+    convert_fails(seq, tmp_path / "out", capsys, f"{name} not found")
 
 
 def test_georeference_is_exact_for_an_ecef_frame(tmp_path):
@@ -300,10 +393,13 @@ def test_align_prepare_composes_the_frames(tmp_path):
     gt_q_map = np.loadtxt(out / "traj_gt_map.txt")
     expected = expected_t_map_ecef @ t_ecef_q @ poses_q
     np.testing.assert_allclose(gt_q_map[:, 1:4], expected[:, 0:3, 3], atol=5e-3)
+    np.testing.assert_allclose(Rotation.from_quat(gt_q_map[:, 4:8]).as_matrix(), expected[:, 0:3, 0:3], atol=1e-3)
 
     init = np.loadtxt(out / "init_pose.txt")
     middle = 0.5 * (expected[10, 0:3, 3] + expected[11, 0:3, 3])
     np.testing.assert_allclose(init[0:3], middle, atol=5e-3)
+    halfway = Slerp([0.0, 1.0], Rotation.from_matrix(expected[10:12, 0:3, 0:3]))([0.5])[0]
+    np.testing.assert_allclose(Rotation.from_quat(init[3:7]).as_matrix(), halfway.as_matrix(), atol=2e-3)
     perturbed = tmp_path / "perturbed"
     args = ["prepare", "--map-data", str(data_m), "--map-traj", str(tmp_path / "traj_glim.txt"), "--query-data", str(data_q), "--out", str(perturbed)]
     assert odyssey_align.main([*args, "--init-stamp", repr(init_stamp), "--init-perturb", "0.5", "-0.25", "3.0"]) == 0
@@ -326,6 +422,38 @@ def test_align_compare_reports_aligned_ate(tmp_path, capsys):
     report = json.loads((tmp_path / "c.json").read_text())
     assert report["trans_m"]["max"] < 1e-9
     assert report["alignment_size"]["trans_m"] == pytest.approx(np.sqrt(5.0))
+
+
+def test_align_compare_settle_skips_the_start(tmp_path):
+    poses = trajectory(100)
+    stamps = np.arange(100) * 0.1 + 1000.0
+    est = poses.copy()
+    est[:40, 1, 3] += 3.0  # not yet converged
+    (tmp_path / "gt.txt").write_text("\n".join(odyssey_align.to_tum_rows(stamps, poses)) + "\n")
+    (tmp_path / "est.txt").write_text("\n".join(odyssey_align.to_tum_rows(stamps, est)) + "\n")
+
+    def run(*extra):
+        out = tmp_path / "c.json"
+        assert odyssey_align.main(["compare", "--est", str(tmp_path / "est.txt"), "--gt", str(tmp_path / "gt.txt"), "--out", str(out), *extra]) == 0
+        return json.loads(out.read_text())
+
+    assert run()["num_poses"] == 100 and run()["trans_m"]["max"] > 0.5
+    report = run("--settle", "3.95")
+    assert report["num_poses"] == 60
+    assert report["trans_m"]["max"] < 1e-9
+
+
+@pytest.mark.parametrize("key", ["T_ecef_gt", "sequence", "gt_source", "navsat_sigma_m_median"])
+def test_align_rejects_incomplete_geo(tmp_path, capsys, key):
+    seq, _, _, _ = write_sequence(tmp_path, "Seq1")
+    data = tmp_path / "data"
+    assert odyssey_to_replay.main([str(seq), "--out", str(data)]) == 0
+    geo = json.loads((data / "geo.json").read_text())
+    del geo[key]
+    (data / "geo.json").write_text(json.dumps(geo))
+    args = ["prepare", "--map-data", str(data), "--map-traj", str(data / "traj_gt.txt"), "--query-data", str(data), "--out", str(tmp_path / "o")]
+    assert odyssey_align.main(args) == 1
+    assert f"has no {key}" in capsys.readouterr().err
 
 
 def test_align_rejects_missing_geo(tmp_path, capsys):

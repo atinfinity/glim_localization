@@ -28,6 +28,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 
+GEO_REPORT_KEYS = ("sequence", "gt_source", "navsat_sigma_m_median", "navsat_sigma_m_max")
+
+
 class AlignError(Exception):
     pass
 
@@ -35,7 +38,10 @@ class AlignError(Exception):
 def read_tum(path, label):
     if not os.path.isfile(path):
         raise AlignError(f"{label} not found: {path}")
-    data = np.loadtxt(path, dtype=np.float64, ndmin=2, comments="#")
+    try:
+        data = np.loadtxt(path, dtype=np.float64, ndmin=2, comments="#")
+    except ValueError as error:
+        raise AlignError(f"cannot parse {label} {path}: {error}") from error
     if data.size == 0 or data.shape[1] != 8:
         raise AlignError(f"{label} is empty or not TUM (8 columns): {path}")
     if not np.isfinite(data).all():
@@ -109,8 +115,18 @@ def read_geo(data_dir):
     path = os.path.join(data_dir, "geo.json")
     if not os.path.isfile(path):
         raise AlignError(f"geo.json not found in {data_dir} (convert with odyssey_to_replay.py)")
-    geo = json.load(open(path))
-    transform = np.array(geo["T_ecef_gt"], dtype=np.float64)
+    try:
+        with open(path) as handle:
+            geo = json.load(handle)
+    except ValueError as error:
+        raise AlignError(f"cannot parse {path}: {error}") from error
+    missing = [key for key in ("T_ecef_gt", *GEO_REPORT_KEYS) if not isinstance(geo, dict) or key not in geo]
+    if missing:
+        raise AlignError(f"{path} has no {', '.join(missing)} (convert again with odyssey_to_replay.py)")
+    try:
+        transform = np.array(geo["T_ecef_gt"], dtype=np.float64)
+    except (TypeError, ValueError) as error:
+        raise AlignError(f"bad T_ecef_gt in {path}: {error}") from error
     if transform.shape != (4, 4) or not np.isfinite(transform).all():
         raise AlignError(f"bad T_ecef_gt in {path}")
     return transform, geo
@@ -166,8 +182,8 @@ def prepare(args):
         "T_map_gtq": t_map_gtq.tolist(),
         "map_fit": {"num_poses": int(len(i)), "trans_m": stats(map_trans), "rot_deg": stats(map_rot)},
         "reference": {
-            "map_run": {k: geo_m.get(k) for k in ("sequence", "gt_source", "navsat_sigma_m_median", "navsat_sigma_m_max")},
-            "query_run": {k: geo_q.get(k) for k in ("sequence", "gt_source", "navsat_sigma_m_median", "navsat_sigma_m_max")},
+            "map_run": {k: geo_m[k] for k in GEO_REPORT_KEYS},
+            "query_run": {k: geo_q[k] for k in GEO_REPORT_KEYS},
         },
         "query_to_map_route_distance_m": {"median": float(np.median(nearest)), "p90": float(np.percentile(nearest, 90))},
         "init_stamp": float(stamp),
