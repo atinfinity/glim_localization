@@ -72,6 +72,8 @@ def setup(tmp_path):
         ("INIT_PERTURB", "1 2"),
         ("INIT_PERTURB", "0 0 x"),
         ("INIT_PERTURB", "0 0 nan"),
+        ("INIT_PERTURB", "-1e-1 0 0"),  # argparse would take it for an option
+        ("INIT_PERTURB", "0 -5. 0"),
         ("INIT_OFFSET", "-1"),
         ("INIT_OFFSET", "x"),
         ("INIT_OFFSET", "inf"),

@@ -43,10 +43,11 @@ read -r -a init_perturb <<<"${INIT_PERTURB:-0 0 0}"
 replays="${REPLAYS:-1}"
 settle="${SETTLE:-3}"
 number='^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]{1,2})?$'
+plain='^[-+]?([0-9]+|[0-9]*\.[0-9]+)$'  # argparse takes -1e-1 and -5. for options
 [[ "${replays}" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "FAIL: REPLAYS must be a positive integer, not '${replays}'" >&2; exit 2; }
 [ "${#init_perturb[@]}" -eq 3 ] || { echo "FAIL: INIT_PERTURB needs 3 numbers" >&2; exit 2; }
 for value in "${init_perturb[@]}"; do
-  [[ "${value}" =~ ${number} ]] || { echo "FAIL: INIT_PERTURB: '${value}' is not a number" >&2; exit 2; }
+  [[ "${value}" =~ ${plain} ]] || { echo "FAIL: INIT_PERTURB: '${value}' is not a plain decimal number" >&2; exit 2; }
 done
 [[ "${init_offset}" =~ ${number} && "${init_offset}" != -* ]] || { echo "FAIL: INIT_OFFSET must be a number >= 0, not '${init_offset}'" >&2; exit 2; }
 [[ "${settle}" =~ ${number} && "${settle}" != -* ]] || { echo "FAIL: SETTLE must be a number >= 0, not '${settle}'" >&2; exit 2; }
