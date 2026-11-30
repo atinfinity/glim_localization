@@ -8,7 +8,7 @@
   - Locking: the guard has one mutex shared by `on_pose` and `on_imu`. It keeps the guard's own state consistent if the two run on different threads, but it is not what makes the extension correct: `request_reset` is called after the mutex is released, so a concurrent `on_pose` could be overtaken by an older re-issue. The extension relies on its callbacks sharing the node's default mutually exclusive callback group, so they never run concurrently (not tested with a multi-threaded executor).
   - No reference, or none within 1 s of steady time: the pose is passed unchanged and held; the next sample re-issues it as `request_reset(T, 0, 0)` only if it is too far ahead (the core keeps the latest request, so this replaces the stamped one). Any later pose drops a held one.
   - Default 60 s in R1, 10 s in R2: the references differ (see DESIGN, "Initial pose lead"). 60 s is far above the lag measured at depth 10 (at most 0.09 s); it is not derived from the size of real clock mix-ups.
-- **Verification** (Docker, amd64, Docker project `glim_t2b`):
+- **Verification** (Docker, arm64 (aarch64), Docker project `glim_t2b`):
   - Lag of the reference behind a correctly stamped pose. A 40 s synthetic bag (100 Hz IMU) with `/initialpose` at 0, 5, 20 and 35 s, played with `ros2 bag play -r R` into `glim_rosnode` (`taskset -c 0` unless noted) with `max_init_pose_lead` 0, so that every pose ahead of the reference logs "stamp is X s ahead". Runs in which the node logged no `/initialpose` at all are not counted. The loaded extension library was checked to be the one built after the last mutation was restored (library time 03:30:52, in `/proc/<pid>/maps`).
 
     | setup | depth 1000 | depth 10 |
@@ -42,4 +42,4 @@
   - If no IMU data ever arrives, a held pose is never checked.
   - The check depends on the extension's IMU subscription QoS (best effort, depth 10).
   - The IMU count of the odometry with and without the second subscription was not compared directly; the pose count and accuracy of `test_r1_extension` are unchanged.
-  - amd64 (x86_64) only; no arm64 (aarch64) or CUDA run.
+  - arm64 (aarch64) only; no local amd64 or CUDA run.
