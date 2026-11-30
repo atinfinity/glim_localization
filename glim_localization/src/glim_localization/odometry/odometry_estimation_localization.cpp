@@ -534,7 +534,6 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::handl
     spdlog::error("IMU gap of {:.3f} s exceeds {:.3f} s: the localization is lost until it is initialized again", gap_longest_, p.imu_gap_reset_max);
     imu_lost_ = true;
     gap_pending_ = false;
-    gyro_history_.clear();
     publish_lost();
   };
   const double gap_since_last_pose = since_last_pose.is_gap() ? since_last_pose.gap_seconds : 0.0;

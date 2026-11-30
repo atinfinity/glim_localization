@@ -738,6 +738,8 @@ constexpr double kGapStartTime = 4.0;  ///< Frames from here, so that the run is
 constexpr double kGapEndTime = 7.0;
 constexpr double kGapBegin = 5.25;  ///< No IMU samples in [kGapBegin, kGapEnd): a 0.31 s gap
 constexpr double kGapEnd = 5.55;
+constexpr double kLongGapBegin = 4.15;  ///< An extra hole above imu_gap_reset_max in [kLongGapBegin, kLongGapEnd), when asked for
+constexpr double kLongGapEnd = 4.75;
 constexpr double kResetStamp = 5.7;  ///< The first clean frame; the last estimate before the gap is at 5.2 s
 
 /// Straight at 3 m/s with a heading of 0.4 rad, braking smoothly to a stop over [4.5, 6.5] s (2.8 m/s^2 at 5.5 s)
@@ -863,7 +865,7 @@ protected:
   /// drop_imu is false) and the given wheel samples, as feed() does. The IMU has the bias params.imu_bias. stale_imu
   /// samples at 100 s and later come first: the IMU clock then restarts before the first pose. The IMU is fed imu_lead
   /// seconds ahead of the frames.
-  /// The gyro of the sample at bad_gyro_stamp is not finite
+  /// The gyro of the sample at bad_gyro_stamp is not finite. With long_gap there is also no IMU in [kLongGapBegin, kLongGapEnd).
   static GapRun run_gap(
     const OdometryEstimationLocalizationCPU::Params& params,
     const Trajectory& T_world_imu,
@@ -872,7 +874,8 @@ protected:
     const std::function<void(OdometryEstimationLocalizationCPU&, double)>& before_frame = nullptr,
     int stale_imu = 0,
     double imu_lead = 0.0,
-    double bad_gyro_stamp = -1.0) {
+    double bad_gyro_stamp = -1.0,
+    bool long_gap = false) {
     auto imu = make_trajectory_imu(T_world_imu, kGapStartTime - 0.2, kGapEndTime + 0.05 + imu_lead);
     for (auto& sample : imu) {
       if (std::abs(sample.stamp - bad_gyro_stamp) < 1e-6) {
@@ -900,7 +903,8 @@ protected:
       }
       for (; imu_cursor < imu.size() && imu[imu_cursor].stamp <= frame->stamp + 0.02 + imu_lead; imu_cursor++) {
         const auto& sample = imu[imu_cursor];
-        if (!drop_imu || sample.stamp < kGapBegin - 1e-9 || sample.stamp >= kGapEnd - 1e-9) {
+        const bool in_long_gap = long_gap && sample.stamp >= kLongGapBegin - 1e-9 && sample.stamp < kLongGapEnd - 1e-9;
+        if (!in_long_gap && (!drop_imu || sample.stamp < kGapBegin - 1e-9 || sample.stamp >= kGapEnd - 1e-9)) {
           odometry.insert_imu(sample.stamp, sample.linear_acc + params.imu_bias.head<3>(), sample.angular_vel + params.imu_bias.tail<3>());
         }
       }
@@ -1373,6 +1377,37 @@ TEST_F(WheelGapResetTest, GyroBridgesATurnAfterAnExternalReset) {
   EXPECT_LT(run.translation_error, 0.03);
 }
 
+// LOST for a gap above imu_gap_reset_max with the IMU ahead of the frames, then an external reset: the gyro of the turn
+// was inserted before the LOST, and is still there for a gap right after the first pose
+TEST_F(WheelGapResetTest, GyroBridgesATurnAfterALongGapAndAnExternalReset) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  const double first_pose = kResetStamp - 0.5;
+  const auto reset_before_gap = [&](OdometryEstimationLocalizationCPU& odometry, double stamp) {
+    if (std::abs(stamp - first_pose) < 1e-6) {
+      EXPECT_EQ(odometry.status().state, LocalizationState::LOST);
+      ASSERT_TRUE(odometry.reset(trajectory(stamp), trajectory_velocity(trajectory, stamp)));
+    }
+  };
+  GapRun run;
+  EXPECT_EQ(count_warnings("the gyro does not bridge", [&] { run = run_gap(params, trajectory, nullptr, true, reset_before_gap, 0, 3.0, -1.0, true); }), 0);
+  ASSERT_TRUE(run.after);
+  EXPECT_NEAR(run.after->stamp, first_pose, 1e-6);  // The external reset; the self-reset is the next estimate
+  EXPECT_EQ(run.status.reset_count, 2);
+  EXPECT_EQ(run.status.last_reset_reason, ResetReason::IMU_GAP);
+  EXPECT_NE(run.status.state, LocalizationState::LOST);
+  const auto bridged = std::find_if(run.estimates.begin(), run.estimates.end(), [&](const auto& e) { return e->stamp > first_pose + 1e-6; });
+  ASSERT_NE(bridged, run.estimates.end());
+  EXPECT_NEAR((*bridged)->stamp, kResetStamp - 0.1, 1e-6);
+  const Eigen::Isometry3d error = trajectory((*bridged)->stamp).inverse() * (*bridged)->T_world_imu;
+  const double yaw_error = std::abs(yaw_of(error.linear())) * 180.0 / M_PI;
+  std::cout << "slow turn, long gap and external reset: yaw " << yaw_error << " deg, " << error.translation().norm() << " m" << std::endl;
+  EXPECT_LT(yaw_error, 1.0);
+  EXPECT_LT(error.translation().norm(), 0.03);
+  EXPECT_NEAR(run.estimates.back()->stamp, kGapEndTime, 1e-6);
+}
+
 // Frames that lag behind the IMU by more than imu_gap_reset_max + 2 s (a frame backlog)
 TEST_F(WheelGapResetTest, GyroBridgesATurnWithABacklogOfFrames) {
   const Trajectory trajectory = slow_turn_T_world_imu;
@@ -1408,6 +1443,27 @@ TEST_F(WheelGapResetTest, GyroHistoryIsBounded) {
   };
   const GapRun run = run_gap(params, trajectory, nullptr, false, never_start);
   EXPECT_TRUE(run.estimates.empty());
+}
+
+// The frames dropped while LOST trim the history too, so it stays bounded without a reset
+TEST_F(WheelGapResetTest, GyroHistoryIsBoundedWhileLost) {
+  const Trajectory trajectory = slow_turn_T_world_imu;
+  auto params = gap_params(trajectory, false);
+  params.wheel_odom.enabled = false;
+  int lost_frames = 0;
+  const auto check_span = [&](OdometryEstimationLocalizationCPU& odometry, double stamp) {
+    if (odometry.status().state == LocalizationState::LOST) {
+      lost_frames++;
+      const auto& history = odometry.gyro_history();
+      // While the trim point is inside the hole, the sample before the hole is kept
+      const double hole = stamp > kLongGapEnd + 2.0 + 0.15 ? 0.0 : kLongGapEnd - kLongGapBegin;
+      EXPECT_LT(history.back().stamp - history.front().stamp, 2.0 + 0.2 + hole) << "stamp=" << stamp;
+    }
+  };
+  const GapRun run = run_gap(params, trajectory, nullptr, false, check_span, 0, 0.0, -1.0, true);
+  EXPECT_EQ(run.status.state, LocalizationState::LOST);
+  EXPECT_FALSE(run.estimates.empty());
+  EXPECT_GT(lost_frames, 20);
 }
 
 // The IMU clock restarts while tracking, then an external reset: no sample of the old clock is left
