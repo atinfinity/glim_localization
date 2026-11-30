@@ -39,6 +39,13 @@ To use ccache locally, set `GLIM_LOC_CCACHE_DIR` to a host directory when callin
 
 Unless prefixed with `scripts/docker_run.sh`, the commands in these docs run inside the container (`scripts/docker_run.sh` with no arguments opens a shell there) after `scripts/ci.sh` or the build scripts have run.
 
+## Parallel containers
+
+Two containers of `scripts/test_colcon.sh` on one Docker network (two worktrees do this: `docker/compose.yaml` fixes the project name, so both join `glim_localization_default`) must not see each other's ROS 2 nodes. `scripts/test_colcon.sh` sets `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, and each container has its own network namespace, so discovery stays inside it whatever the domain. This holds for `test_colcon.sh`; other ROS runs in two containers on the same network, with the default range, do see each other (step 1 of the check below shows it with `SUBNET`). The domain IDs that `run_test_isolated.py` reserves are unique only inside one network namespace (it reserves by binding a TCP port): two containers can pick the same one, so a concurrent run that passes proves nothing by itself. `scripts/check_ros_isolation.sh` (host side, needs the Docker socket, so not a step of `ci.sh`) checks the claim with a probe on the same fixed domain on both sides, and with `--colcon-volume <build volume>` also runs `scripts/test_colcon.sh` in two containers at once. Its first step is a control with `SUBNET` that must meet; without it the script exits 2 (inconclusive) instead of passing.
+
+> [!WARNING]
+> The isolation comes from the separate network namespaces. Containers that share one (`--network container:<name>`, or `--network host`, which is not covered by the check) are one host for `LOCALHOST`. In the recorded run, two containers sharing only the network namespace did not meet (probably the shared-memory transport of Fast DDS, which then has no `/dev/shm` in common; not isolated further), and with a shared IPC namespace too (`--ipc container:<name>`) they did. Do not rely on either. For other ROS runs that must share a namespace, give them distinct `ROS_DOMAIN_ID` values by hand; this does not apply to `test_colcon.sh`, which unsets the variable.
+
 ## CUDA variant
 
 `docker/Dockerfile.cuda` is a second image for a Linux amd64 host with an NVIDIA GPU, a driver that supports CUDA 13.1 or later, and the NVIDIA Container Toolkit. It is the CPU image plus the CUDA 13.1 toolkit from NVIDIA's apt repository, the CUDA 13.1 build of gtsam_points 1.2.2 from the same PPA, and GLIM and glim_ros2 built with `BUILD_WITH_CUDA=ON`. The CPU image stays the default and is the only one built on arm64 and in GitHub Actions.
