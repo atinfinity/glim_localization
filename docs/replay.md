@@ -130,6 +130,26 @@ py scripts/evaluate.py --est /ws/out/run/traj_localization.txt --gt /ws/out/data
 
 The GPU module is selected with `--config glim_localization/config/gpu` in the CUDA image; see [CUDA variant](build.md#cuda-variant).
 
+## IMU dropouts and missing frames
+
+`scripts/replay_drop.py` derives a replay dataset with IMU samples or LiDAR frames removed, from any replay dataset (synthetic or real). It needs no ROS and no numpy.
+
+```bash
+env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/replay_drop.py <dataset> --out <new dataset> \
+  [--drop-imu START:DUR]... [--drop-frames START:COUNT]... [--keep-every N] [--drop-random P --seed S]
+```
+
+- Times are seconds from the dataset start, the stamp of its first frame. Windows are half open: `--drop-imu 20:0.45` removes the IMU samples with `20 <= t < 20.45`. `--drop-frames 20:5` removes 5 frames in a row, starting at the first frame stamped at or after 20 s. `--keep-every N` keeps frames 0, N, 2N, ... of the source. `--drop-random P --seed S` drops each frame with probability P (`0 <= P < 1`).
+- Every selection refers to the frames of the source and the selections are united, so the order of the options does not matter and one option does not change the random draw of another.
+- Point files are hard links to the source (copies, with a message, when the output is on another device), `imu.csv` is written new, all other files are copied. `meta.json` gets the new counts and a `drop` record: removed counts per option and window, the seed, the stamps of the removed frames and the sha256 of the source dataset.
+- The source is checked for exactly this: in `meta.json` the format, version 1, `stamp_definition`, a boolean `per_point_time`, `conversion` an object (if present), and `num_frames`, `num_imu` and `num_wheel_odom` (if present) equal to the files; for every point file the name, the header (magic, version, stamp equal to the name, `num_points` above 0, `point_step`, flags, reserved) and the size; in `imu.csv` and `wheel_odom.csv` the header, 7 columns, integer stamps within 64 bits and strictly increasing, finite decimal values. The points themselves are not read, so the replay can still reject a source that passes.
+- An option that removes nothing (a window with no sample or frame, past the end, `--keep-every 1`, a random draw that dropped no frame with P above 0), a result with no frame or fewer than 2 IMU samples, a source that fails the checks above, an existing output and an output inside the source are errors (exit 2). The source is never modified. With no option the output is the source, byte for byte, except `meta.json`.
+
+> [!WARNING]
+> Because the point files are hard links, writing to one of them in place also changes the source. Copy the dataset first if you need to edit point files.
+
+To check the effect of a dropout, replay the derived dataset with `--on-imu-gap reset` (see the IMU gap rules in [DESIGN.md](DESIGN.md#65-offline-replay-phase-4)).
+
 ## Independent traversals (Odyssey)
 
 Builds a GLIM map from one run of an [Odyssey](https://odyssey.uni-goettingen.de/) route ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [arXiv:2512.14428](https://arxiv.org/abs/2512.14428); the replay datasets are converted from it) and localizes another run of the same route on it. Download two runs of one route (8 to 10 GB each as `.tar.gz`; the converted datasets are about the same size), check the archive listing for absolute paths, `..` and links, and extract each into its own empty directory. The container sees only the repository and the git-ignored `out/` (as `/ws/out`), so extract under `out/` or mount the data directory into the container. Results: [progress entry](progress/2026-11-30-odyssey-evaluation.md).
