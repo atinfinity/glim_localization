@@ -740,9 +740,9 @@ def main_maps(args, gt):
     text = maps_table(cells, variants, methods)
     text += ("\nSession: INVALID (load or harness), nothing is concluded:\n" if reasons else
              "\nSession: CANNOT BE JUDGED, nothing is concluded:\n" if unknown else
-             "\nSession: NOT COMPLETE, nothing is concluded:\n" if errors else "\nSession: valid\n")
+             "\nSession: NOT COMPLETE, only the cells without an error are read:\n" if errors else "\nSession: valid\n")
     text += "".join(f"- {x}\n" for x in reasons) + "".join(f"- cannot be judged: {x}\n" for x in unknown)
-    text += f"- not complete: {len(errors)} runs are errors (below)\n" if errors else ""
+    text += f"- not complete: error runs: {len(errors)} (below)\n" if errors else ""
     text += "".join(f"Not started (load), missing: {x}\n" for x in report["not_started"])
     text += f"Shifted control (glim, same): {'ok' if control['ok'] else 'FAILED' if control['ok'] is False else 'not evaluated'} {json.dumps({k: x for k, x in control.items() if k != 'ok'})}\n"
     text += expected_note(host, ("runs", "methods", "variants"))

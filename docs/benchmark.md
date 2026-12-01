@@ -77,7 +77,7 @@ The rule below holds for every run, with or without maps, and is a change of the
 
 ### Session validity
 
-For a session on changed maps, `compare_methods.py --maps` reads the result files and says `valid`, `INVALID` or `CANNOT BE JUDGED` (the last two exit 3, and nothing is concluded). With an `error` run and neither of the last two it says `NOT COMPLETE`; any `error` run exits 1:
+For a session on changed maps, `compare_methods.py --maps` reads the result files and says `valid`, `INVALID` or `CANNOT BE JUDGED` (the last two exit 3, and nothing is concluded). With an `error` run on a changed map and neither of the last two it says `NOT COMPLETE`: the cells without an error are read, the error stays in the table. (An `error` on `same` is neither `pass` nor `incomplete`, so it voids the session.) Any `error` run exits 1:
 - **Conditions:** no foreign container before any run (`foreign_containers` of `host.json`), and every run started with the 1 minute load below the limit (`loads`, `load_limit`).
 - **`same`:** every run of every method is `pass` or `incomplete`.
 - **Enough runs:** a run not started for load is tried once more at the end. The session is void if a `same` cell has fewer than 3 runs, or if more than 6 runs were not started at the first attempt. Any other cell with fewer than 3 runs shows its n in the table (`n = 2`), so a session started with fewer than 3 runs is never valid.

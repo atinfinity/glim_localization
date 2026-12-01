@@ -578,8 +578,18 @@ def test_maps_with_an_error_the_session_is_not_complete(tmp_path, capsys):
     os.remove(tmp_path / "bench" / "maps" / "walls" / "glim" / "run2" / "resources.json")
     assert compare_methods.main(args) == 1
     out = capsys.readouterr().out
-    assert "Session: NOT COMPLETE" in out and "not complete: 1 runs are errors" in out and "Session: valid" not in out
+    assert "Session: NOT COMPLETE" in out and "not complete: error runs: 1 (below)" in out and "Session: valid" not in out
     assert report_of(tmp_path)["session_valid"] is None
+
+
+def test_maps_an_error_does_not_hide_an_invalid_session(tmp_path, capsys):
+    args = make_maps(tmp_path)
+    os.remove(tmp_path / "bench" / "maps" / "walls" / "glim" / "run2" / "resources.json")
+    write_host(tmp_path, all_loads(), foreign_containers=["job"])
+    assert compare_methods.main(args) == 1
+    out = capsys.readouterr().out
+    assert "Session: INVALID" in out and "NOT COMPLETE" not in out and "not complete: error runs: 1" in out
+    assert report_of(tmp_path)["session_valid"] is False
 
 
 def test_maps_missing_run_or_method_is_an_error(tmp_path, capsys):
