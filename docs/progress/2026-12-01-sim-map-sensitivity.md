@@ -2,7 +2,7 @@
 
 ## Change
 
-- `scripts/sim_map_sensitivity.sh` and `sim/scripts/map_sensitivity.py`: ten maps and configs (sdf2map density and voxel, tile grid size, `map_max_submaps`), one replay each on one stored yard recording. `scripts/tests/test_sim_map_sensitivity.py` (28 tests, no simulator). Part "Map sensitivity (yard)" of `docs/sim_eval.md`.
+- `scripts/sim_map_sensitivity.sh` and `sim/scripts/map_sensitivity.py`: ten maps and configs (sdf2map density and voxel, tile grid size, `map_max_submaps`), one replay each on one stored yard recording. `scripts/tests/test_sim_map_sensitivity.py` (30 tests, no simulator). Part "Map sensitivity (yard)" of `docs/sim_eval.md`.
 - Unchanged: `scenarios.py`, `drops.py`, `mapchange.py`, `world_variant.py`, `bench_*`, `docs/benchmark.md`, the core and every default. The tool uses `scenarios.one_thread_config` and `scenarios.compare_runs` as they are.
 
 ## Decisions
@@ -25,7 +25,11 @@ The table is in `docs/sim_eval.md`. All ten cases pass: replay exit 0, tracking 
 | warning for `base`, `grid20_k5`, `grid20_k9` and every density and voxel case; not for `grid50_k9` | exactly so (up to 6, up to 20, none) |
 | `grid20_k5`: no prediction (rule 5 decides) | passes, TRACKING only, max error 0.0204 m, inlier ratio min 0.285 (base 0.906), mean 0.718 (0.961): rule 5 gives "not confirmed" (the limits are kept; the maximum error is 0.0204 m against 0.0080 m and the rmse 0.0047 against 0.0037 m; 3 frames, at 36.4, 36.7 and 37.0 s, are below `degraded_inlier_ratio` 0.3 and stay `TRACKING` because `degraded_frames` 5 needs consecutive frames; bounds: LiDAR range 50 m, yard 60 x 40 m, one recording, one seed, so it does not show the trap is harmless in a larger world or with a longer range) |
 
-The cause of "5 and 9 alike" (found in review, 4 extra replays on the `grid20` map with `map_min_overlap` 0.1 and 0.0, outputs in the scratch area, not in the tool): `num_tiles` and the inlier ratio count the tiles kept by the `map_min_overlap` filter (0.1; `map_factor_builder.cpp`), so `map_max_submaps` 9 is applied and hidden by the filter. Controls (0.1) reproduce the published trajectory bytes. At 0.0: `k` 5 gives 5 tiles in all 570 frames, inlier min / mean 0.556 / 0.782, ATE rmse / max 0.0045 / 0.0170 m; `k` 9 gives 9 tiles, 0.768 / 0.889, 0.0043 / 0.0086 m. An observation on one recording; no default change.
+The cause of "5 and 9 alike" (found in review, 4 extra replays on the `grid20` map with `map_min_overlap` 0.1 and 0.0, outputs in the scratch area, not in the tool): `num_tiles` and the inlier ratio count the tiles kept by the `map_min_overlap` filter (0.1; `map_factor_builder.cpp`), so `map_max_submaps` 9 is applied and largely hidden by the filter. Controls (0.1) reproduce the published trajectory bytes. At 0.0: `k` 5 gives 5 tiles in all 570 frames, inlier min / mean 0.556 / 0.782, ATE rmse / max 0.0045 / 0.0170 m; `k` 9 gives 9 tiles, 0.768 / 0.889, 0.0043 / 0.0086 m. An observation on one recording; no default change.
+
+## Which code produced the stored results
+
+The last full run (11:55:49 on 2026-12-01) ran the code committed as 95ed935. The later commits (43e8257 and the provenance fix after it) only remove fields and checks (the tile-in-radius column, `config_equals_recording`, the 2 h limit, bash checks), change the temporary name of the sdf2map PCD, `jobs` and the handling of the provenance (`--force` with another core or image drops the stored cases, so `base` is asked for again). No compiler, replay, evaluate or verdict path changed. The errors in the table are over the 571 poses from 3.0 s of the recording (`evaluate.py` counts from the first non-dropped row); the inlier ratio and states are over the 570 frames from 3 s after the first estimate.
 
 ## Open
 

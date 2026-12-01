@@ -322,13 +322,19 @@ def main_run(args):
     results_path = os.path.join(work, "results.json")
     results = read_json(results_path) if os.path.isfile(results_path) else {"cases": {}, "base_vs_stored": None}
     provenance = {"core_tree": os.environ.get("MAP_SENSITIVITY_CORE_TREE", ""), "image": os.environ.get("MAP_SENSITIVITY_IMAGE", "")}
-    if "provenance" in results and results["provenance"] != provenance and not args.force:
-        print(f"map_sensitivity: the results were made with {results['provenance']}, this is {provenance}: use --force", file=sys.stderr)
-        return 2
+    if results["cases"] and results.get("provenance") != provenance:  # no recorded provenance counts as different
+        if not args.force:
+            print(f"map_sensitivity: the results were made with {results.get('provenance')}, this is {provenance}: use --force "
+                  "(the stored cases are then dropped and base is asked for again)", file=sys.stderr)
+            return 2
+        results["cases"], results["base_vs_stored"] = {}, None
     results["provenance"] = provenance
     for name in names:
         if name != "base" and not good_base(results):  # also on a later call, before any other case
             print("map_sensitivity: no recorded base that passes and equals the stored run: run base first", file=sys.stderr)
+            return 3
+        if name == "base" and name in results["cases"] and not args.force and not good_base(results):
+            print("map_sensitivity: the recorded base misses or differs from the stored run: use --force to run it again", file=sys.stderr)
             return 3
         if name in results["cases"] and not args.force:
             print(f"map_sensitivity: {name} has a result, not run again (--force)")

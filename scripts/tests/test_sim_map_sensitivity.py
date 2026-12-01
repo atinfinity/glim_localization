@@ -302,7 +302,31 @@ def test_results_of_another_core_or_image_are_not_reused(recording, monkeypatch)
     monkeypatch.setenv("MAP_SENSITIVITY_CORE_TREE", "bbb")
     tools = FakeTools()
     assert run_main(recording, tools, monkeypatch, "grid20_k5") == 2 and tools.commands == []
-    assert ms.main(["run", str(recording), "--force", "grid20_k5"]) == 0
+    # --force with another core drops the stored rows: a non-base case then needs base again
+    assert ms.main(["run", str(recording), "--force", "grid20_k5"]) == 3
+    assert run_main(recording, FakeTools(), monkeypatch, "grid20_k5") == 2  # the old rows were not relabelled
+    assert ms.main(["run", str(recording), "--force", "base", "grid20_k5"]) == 0
+    results = json.loads((recording / "map_sensitivity" / "results.json").read_text())
+    assert set(results["cases"]) == {"base", "grid20_k5"} and results["provenance"]["core_tree"] == "bbb"
+
+
+def test_results_without_provenance_are_treated_as_another_core(recording, monkeypatch):
+    write_stored_run(str(recording))
+    assert run_main(recording, FakeTools(), monkeypatch, "base") == 0
+    path = recording / "map_sensitivity" / "results.json"
+    data = json.loads(path.read_text())
+    del data["provenance"]
+    path.write_text(json.dumps(data))
+    tools = FakeTools()
+    assert run_main(recording, tools, monkeypatch, "grid20_k5") == 2 and tools.commands == []
+
+
+def test_a_recorded_bad_base_stops_a_plain_base_call(recording, monkeypatch, capsys):
+    write_stored_run(str(recording), traj="other\n")
+    assert run_main(recording, FakeTools(), monkeypatch, "base") == 3
+    tools = FakeTools()
+    assert run_main(recording, tools, monkeypatch, "base") == 3 and tools.commands == []
+    assert "--force" in capsys.readouterr().err
 
 
 def test_the_argv_of_every_tool(recording, monkeypatch):
