@@ -28,6 +28,10 @@ reads <bench>/maps/<variant>/map.json (keys variant, export_sha256, map_tree_sha
 map_ref.json that disagrees with map.json; the session is then "not complete", unless it is also invalid or not
 judged) or the shifted control fails; exit 3: the session is invalid, or the
 result files do not say enough to judge it (session_check; the rule is in docs/benchmark.md, "Session validity").
+A variant with <variant>/traj_gt.txt (sim/scripts/bench_maps.py, prepared maps) is judged against that reference, with
+the sha256 of gt_sha256 in map.json and in map_ref.json of every run; a difference, or only one of the two files, is an
+error, never --gt instead. With `sdf` and without `same` in the session, `sdf` is the control. ndt_as in map.json: the
+lidarloc cells of that map are not run, the table names the map that has them.
 A run that host.json records twice as "not run: load" was never started: it is left out and the cell shows its n.
 For glim_localization rows "not received" and "received, no pose" come from "input" of resources.json (input_counts).
 Writes <bench>/benchmark.json (every run and the summary) and <bench>/benchmark.md (one row per method:
@@ -64,6 +68,7 @@ STOP_GAP_S = 1.0
 MIN_POSE_SHARE = 0.90
 MIN_RUNS = 3  # session validity (docs/benchmark.md): a "same" cell with fewer voids the session
 MAX_NOT_STARTED = 6  # runs not started for load at their first attempt
+MAX_NOT_STARTED_SDF = 4  # the same in a session with the control "sdf" (30 runs, #147)
 TRANSPORT_LOSS_MAX = 1  # scans received without a pose, for "incomplete: transport loss"
 NOT_RUN = "not run: load"  # status in "loads" of host.json
 NODE_INPUT = ("glim", "glim_gpu")  # the methods whose node reports a received count
@@ -72,6 +77,7 @@ TRACKED = ("pass", "inaccurate")
 OUTCOMES = ("pass", "inaccurate", "incomplete", "stopped", "diverged", "no_pose", "error")
 GATED = ("ate_trans_rmse_mm", "ate_trans_max_mm", "ate_rot_rmse_deg", "rpe_trans_rmse_mm", "rpe_rot_rmse_deg")
 MAP_KEYS = ("variant", "export_sha256", "map_tree_sha256")
+REFERENCE_KEYS = ("frame", "gt_sha256", "submaps", "points", "ndt_as")  # of map.json, in the report when there
 
 # (key, column header, format) of the table
 COLUMNS = [
@@ -337,6 +343,7 @@ def run_metrics(run_dir, gt, settle_s, stamp_tol_ns, method=None):
         result["peak_gpu_mib"] = gpu["peak_delta_mib"]
     if method in NODE_INPUT:
         result["not_received"], result["received_no_pose"] = input_counts(resources.get("input"), clouds, len(poses), unmatched)
+    result.update({k: resources[k] for k in ("tiles", "tile_warning") if k in resources})  # bench_run.sh --gt
     for key in ("ate_trans_rmse_mm", "ate_trans_max_mm", "ate_rot_rmse_deg", "rpe_trans_rmse_mm", "rpe_rot_rmse_deg"):
         result[key] = None
     result.update(classify([c for c, _ in clouds], pose_rows, gt_arrays(gt), settle_s, stamp_tol_ns,
@@ -530,6 +537,8 @@ def safe_run(run_dir, gt, settle_s, stamp_tol_ns, expect=None, method=None):
         try:
             ref = read_json_dict(os.path.join(run_dir, "map_ref.json"))
             wrong = [k for k in MAP_KEYS if not ref.get(k) or ref.get(k) != expect.get(k)]
+            if ref.get("gt_sha256") != expect.get("gt_sha256"):  # both None without per-variant references
+                wrong.append("gt_sha256")
         except (OSError, ValueError) as error:
             return {"outcome": "error", "error": f"map_ref.json: {error}"}
         if wrong:
@@ -613,8 +622,52 @@ def check_same_clouds(runs):
             r.update(outcome="error", error=f"cloud stamps differ from the other runs ({n} clouds, longest {ref['num_clouds']})")
 
 
+def variant_gt(base, map_json, gt):
+    """The reference of a variant: base/traj_gt.txt with the sha256 of map.json, gt when neither is there. Never gt
+    for a variant that should have its own reference."""
+    path = os.path.join(base, "traj_gt.txt")
+    sha = map_json.get("gt_sha256")
+    if not os.path.isfile(path):
+        if sha:
+            raise ValueError("traj_gt.txt is missing, map.json has its gt_sha256")
+        return gt
+    with open(path, "rb") as handle:
+        found = hashlib.sha256(handle.read()).hexdigest()
+    if found != sha:
+        raise ValueError("traj_gt.txt disagrees with gt_sha256 of map.json")
+    return evaluate.read_tum(path, "ground truth")
+
+
+def reference_info(map_json, runs):
+    """The reference and the map size of a variant, and per method the tiles used per frame (over the runs: samples,
+    min, median of the medians, max) and the number of runs with the tile count warning."""
+    info = {k: map_json[k] for k in REFERENCE_KEYS if k in map_json}
+    for m, of_method in runs.items():
+        tiles = [x["tiles"] for x in of_method if isinstance(x.get("tiles"), dict)]
+        warned = [x["tile_warning"] for x in of_method if "tile_warning" in x]
+        if tiles or warned:
+            info.setdefault("tiles", {})[m] = {
+                "runs": len(of_method), "runs_with_tiles": len(tiles), "runs_with_warning": sum(warned),
+                "warning_known": len(warned), **({"samples": sum(t["samples"] for t in tiles), "min": min(t["min"] for t in tiles),
+                "median": float(np.median([t["median"] for t in tiles])), "max": max(t["max"] for t in tiles)} if tiles else {})}
+    return info
+
+
+def reference_text(v, info):
+    """The lines of a variant under the table."""
+    if not info:
+        return ""
+    known = {k: "unknown" if info.get(k) is None else info[k] for k in ("submaps", "points")}
+    text = f"Map {v}: reference in the {info.get('frame')} frame, {known['submaps']} submaps, {known['points']} points\n"
+    for m, t in info.get("tiles", {}).items():
+        used = f"{t['min']} to {t['max']}, median {t['median']:g} ({t['samples']} samples)" if "samples" in t else "unknown"
+        text += (f"Map {v}, {m}: tiles used per frame {used}, {t['runs_with_tiles']} of {t['runs']} runs; tile count "
+                 f"warning in {t['runs_with_warning']} of {t['warning_known']} runs\n")
+    return text
+
+
 def shifted_control(run_dir, gt, settle_s, stamp_tol_ns):
-    """glim's run on "same" against the ground truth shifted by 0.5 m and 2 m: must be inaccurate and diverged."""
+    """glim's run on the control against the ground truth shifted by 0.5 m and 2 m: must be inaccurate and diverged."""
     try:
         clouds = [int(r["stamp_ns"]) for r in read_csv(os.path.join(run_dir, "clouds.csv"))]
         rows = read_csv(os.path.join(run_dir, "poses.csv"))
@@ -625,19 +678,19 @@ def shifted_control(run_dir, gt, settle_s, stamp_tol_ns):
     return {"ok": got == {0.5: "inaccurate", 2.0: "diverged"}, "outcome_shift_0.5m": got[0.5], "outcome_shift_2m": got[2.0]}
 
 
-def session_check(cells, host, records):
+def session_check(cells, host, records, control="same"):
     """(reasons why the session is invalid, what can not be judged); the rule is in docs/benchmark.md, "Session
     validity". cells: {(variant, method): {run: metrics}} without the runs that were never started. host, records:
-    load_records. A session without the records (old result files) is never called valid."""
+    load_records. control: the map whose cells must pass. A session without the records (old result files) is never called valid."""
     reasons, unknown = [], []
-    same = {m: runs for (v, m), runs in cells.items() if v == "same"}
+    same = {m: runs for (v, m), runs in cells.items() if v == control}
     if not same:
-        reasons.append('no "same" runs')
+        reasons.append(f'no "{control}" runs')
     for method, runs in sorted(same.items()):
-        reasons += [f"same/{method}/{name}: {r.get('outcome')}" for name, r in sorted(runs.items())
+        reasons += [f"{control}/{method}/{name}: {r.get('outcome')}" for name, r in sorted(runs.items())
                     if r.get("outcome") not in ("pass", "incomplete")]
         if len(runs) < MIN_RUNS:
-            reasons.append(f"same/{method}: {len(runs)} runs, fewer than {MIN_RUNS}")
+            reasons.append(f"{control}/{method}: {len(runs)} runs, fewer than {MIN_RUNS}")
     if host.get("foreign_containers"):
         reasons.append(f"foreign containers: {host['foreign_containers']}")
     elif "expected_containers" not in host:
@@ -647,8 +700,9 @@ def session_check(cells, host, records):
         unknown.append("load and runs not started: host.json has no usable loads and load_limit")
         return reasons, unknown
     skipped = {r[:3] for r in records if not r[4]}
-    if len(skipped) > MAX_NOT_STARTED:
-        reasons.append(f"{len(skipped)} runs not started for load at the first attempt, more than {MAX_NOT_STARTED}")
+    most = MAX_NOT_STARTED_SDF if control == "sdf" else MAX_NOT_STARTED
+    if len(skipped) > most:
+        reasons.append(f"{len(skipped)} runs not started for load at the first attempt, more than {most}")
     before = {r[:3]: r[3] for r in records if r[4]}
     for (v, m), runs in cells.items():
         for name, r in runs.items():
@@ -661,9 +715,10 @@ def session_check(cells, host, records):
     return reasons, unknown
 
 
-def maps_table(cells, variants, methods):
+def maps_table(cells, variants, methods, ndt_as=None):
     """One row per map and method: outcome counts, tracked share (min), time to failure (min), ATE max (max);
-    ATE RMSE and RPE only for a cell where every run kept tracking."""
+    ATE RMSE and RPE only for a cell where every run kept tracking. ndt_as: {map: the map of its NDT runs}, the
+    cells that are not run."""
     header = ["Map", "Method", "Runs", "Outcomes", "Tracked share (min)", "Time to failure [s]", "ATE max [mm]",
               "ATE trans RMSE [mm]", "ATE rot RMSE [deg]", "RPE trans RMSE [mm/m]", "RPE rot RMSE [deg/m]"]
     summaries = {key: summarize(list(runs.values())) for key, runs in cells.items()}
@@ -672,6 +727,10 @@ def maps_table(cells, variants, methods):
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for v in variants:
         for m in methods:
+            if (v, m) not in cells:
+                row = [v, LABELS.get(m, m), "0", f"not run: as {(ndt_as or {}).get(v)}"]
+                lines.append("| " + " | ".join(row + ["-"] * (len(header) - len(row))) + " |")
+                continue
             summary = summaries[(v, m)]
             share, ttf, ate_max = summary.get("tracked_share", {}), summary.get("time_to_failure_s", {}), summary.get("ate_trans_max_mm", {})
             row = [v, LABELS.get(m, m), runs_cell(len(cells[(v, m)])), outcomes_cell(summary),
@@ -692,7 +751,9 @@ def main_maps(args, gt):
         return 2
     tol = int(args.stamp_tol * 1e9)
     host = expected_from_host(args.bench)
-    variants = sorted(merged(list_dirs(root), host.get("variants", [])), key=lambda v: (v != "same", v))
+    variants = sorted(merged(list_dirs(root), host.get("variants", [])))
+    control_map = "sdf" if "sdf" in variants and "same" not in variants else "same"
+    variants.sort(key=lambda v: (v != control_map, v))
     methods = sorted(merged(host.get("methods", []), *(method_dirs(os.path.join(root, v)) for v in variants if os.path.isdir(os.path.join(root, v)))), key=method_key)
     run_names = sorted(merged(host.get("runs", []), *(list_dirs(os.path.join(root, v, m), "run") for v in variants for m in methods
                                                       if os.path.isdir(os.path.join(root, v, m)))), key=lambda r: (len(r), r))
@@ -702,15 +763,25 @@ def main_maps(args, gt):
     record_host, records = load_records(args.bench)
     missing = {key for key in not_started(records)
                if not os.path.isfile(os.path.join(root, str(key[0]), key[1], key[2], "resources.json"))}
-    cells, map_json = {}, {}
+    cells, map_json, gts, ndt_as = {}, {}, {}, {}
     for v in variants:
         try:
             map_json[v] = read_json_dict(os.path.join(root, v, "map.json"))
             if map_json[v].get("variant") != v or not map_json[v].get("export_sha256") or not map_json[v].get("map_tree_sha256"):
                 raise ValueError("keys variant, export_sha256, map_tree_sha256 missing or wrong")
+            gts[v] = variant_gt(os.path.join(root, v), map_json[v], gt)
+            if map_json[v].get("ndt_as"):
+                if map_json[v]["ndt_as"] not in variants:
+                    raise ValueError(f"ndt_as {map_json[v]['ndt_as']} is not a map of the session")
+                ndt_as[v] = map_json[v]["ndt_as"]
         except (OSError, ValueError) as error:
             map_json[v] = {"error": f"map.json: {error}"}
         for m in methods:
+            if v in ndt_as and m.startswith("lidarloc"):  # the same cloud as on that map, not run
+                if os.path.isdir(os.path.join(root, v, m)):
+                    cells[(v, m)] = {r: {"outcome": "error", "error": f"a run that must not be there (as {ndt_as[v]})"}
+                                     for r in list_dirs(os.path.join(root, v, m), "run")}
+                continue
             cells[(v, m)] = {}
             for r in run_names:
                 if (v, m, r) in missing:
@@ -718,15 +789,15 @@ def main_maps(args, gt):
                 if "error" in map_json[v]:
                     cells[(v, m)][r] = {"outcome": "error", "error": map_json[v]["error"]}
                 else:
-                    cells[(v, m)][r] = safe_run(os.path.join(root, v, m, r), gt, args.settle, tol, map_json[v], m)
+                    cells[(v, m)][r] = safe_run(os.path.join(root, v, m, r), gts[v], args.settle, tol, map_json[v], m)
     check_same_clouds([x for runs in cells.values() for x in runs.values()])
-    reasons, unknown = session_check(cells, record_host, records)
-    glim_same = [r for r, x in cells.get(("same", "glim"), {}).items() if x["outcome"] == "pass"]
-    if glim_same:  # the first run that passed: an incomplete run on "same" does not void the session
-        control = shifted_control(os.path.join(root, "same", "glim", glim_same[0]), gt, args.settle, tol)
+    reasons, unknown = session_check(cells, record_host, records, control_map)
+    glim_same = [r for r, x in cells.get((control_map, "glim"), {}).items() if x["outcome"] == "pass"]
+    if glim_same:  # the first run that passed: an incomplete run on the control does not void the session
+        control = shifted_control(os.path.join(root, control_map, "glim", glim_same[0]), gts[control_map], args.settle, tol)
     else:  # an error shows as an error; without a passing run the control says nothing, it has not failed
-        control = {"ok": None, "error": 'no passing glim run on "same": control not evaluated'}
-        if not any(x["outcome"] == "error" for x in cells.get(("same", "glim"), {}).values()):
+        control = {"ok": None, "error": f'no passing glim run on "{control_map}": control not evaluated'}
+        if not any(x["outcome"] == "error" for x in cells.get((control_map, "glim"), {}).values()):
             unknown.append(control["error"])
     unknown += [f"{key}: not recorded in host.json" for key in ("runs", "methods", "variants") if key not in host]
     errors = [f"{v}/{m}/{r}: {x['error']}" for (v, m), runs in cells.items() for r, x in runs.items() if x["outcome"] == "error"]
@@ -735,17 +806,22 @@ def main_maps(args, gt):
               "session_invalid_reasons": reasons, "session_not_judged": unknown, "not_started": sorted("/".join(map(str, x)) for x in missing),
               "shifted_control": control, "errors": errors,
               "cells": {f"{v}/{m}": {"runs": runs, "summary": summarize(list(runs.values()))} for (v, m), runs in cells.items()}}
+    info = {v: reference_info(map_json[v], {m: list(cells[(v, m)].values()) for m in methods if (v, m) in cells}) for v in variants}
+    if any(info.values()):  # only with per-variant references: else the report is as it was
+        report["control"] = control_map
+        report["maps"] = info
     with open(os.path.join(args.bench, "benchmark_maps.json"), "w") as handle:
         json.dump(report, handle, indent=2)
         handle.write("\n")
-    text = maps_table(cells, variants, methods)
+    text = maps_table(cells, variants, methods, ndt_as)
+    text += "".join(reference_text(v, info[v]) for v in variants)
     text += ("\nSession: INVALID (load or harness), nothing is concluded:\n" if reasons else
              "\nSession: CANNOT BE JUDGED, nothing is concluded:\n" if unknown else
              "\nSession: NOT COMPLETE, only the cells without an error are read:\n" if errors else "\nSession: valid\n")
     text += "".join(f"- {x}\n" for x in reasons) + "".join(f"- cannot be judged: {x}\n" for x in unknown)
     text += f"- not complete: error runs: {len(errors)} (below)\n" if errors else ""
     text += "".join(f"Not started (load), missing: {x}\n" for x in report["not_started"])
-    text += f"Shifted control (glim, same): {'ok' if control['ok'] else 'FAILED' if control['ok'] is False else 'not evaluated'} {json.dumps({k: x for k, x in control.items() if k != 'ok'})}\n"
+    text += f"Shifted control (glim, {control_map}): {'ok' if control['ok'] else 'FAILED' if control['ok'] is False else 'not evaluated'} {json.dumps({k: x for k, x in control.items() if k != 'ok'})}\n"
     text += expected_note(host, ("runs", "methods", "variants"))
     text += "".join(f"ERROR {x}\n" for x in errors)
     with open(os.path.join(args.bench, "benchmark_maps.md"), "w") as handle:

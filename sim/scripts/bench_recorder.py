@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record what the benchmark measures of one localization node (scripts/sim_benchmark.sh, docs/benchmark.md).
 
-  bench_recorder.py --pid <node pid> --cloud-topic <topic> --pose-topic <topic> --out <dir> [--node-input]
+  bench_recorder.py --pid <node pid> --cloud-topic <topic> --pose-topic <topic> --out <dir> [--node-input] [--node-tiles]
 
 Runs next to the node, in the same container (the same /proc), until SIGINT or SIGTERM, then writes:
 - clouds.csv: the header stamp and the receive time of every cloud;
@@ -90,6 +90,21 @@ class InputCount:
         return None if self.last is None else dict(self.last, entries=self.entries)
 
 
+def tiles_from_status(values):
+    """The number of map tiles used by the frame of a localization entry of /diagnostics (about once per second), or
+    None: no such entry, malformed, or 0 (no frame was matched with the map)."""
+    try:
+        return int(values["num_tiles"]) or None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def tiles_result(tiles):
+    """The value of "tiles" in resources.json: None (unknown, never 0) without a sample."""
+    tiles = sorted(tiles)
+    return {"samples": len(tiles), "min": tiles[0], "median": tiles[len(tiles) // 2], "max": tiles[-1]} if tiles else None
+
+
 def cpu_ticks(pid):
     with open(f"/proc/{pid}/stat") as handle:
         fields = handle.read().rsplit(")", 1)[1].split()
@@ -112,6 +127,8 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--node-input", action="store_true",
                         help="record the received count of the node's /diagnostics entry (glim_localization)")
+    parser.add_argument("--node-tiles", action="store_true",
+                        help="record the map tiles used per frame, sampled from /diagnostics (with --node-input)")
     parser.add_argument("--ready-file", help="created once the subscriptions exist")
     args = parser.parse_args()
 
@@ -126,6 +143,7 @@ def main():
     cpu = {}
     rss = []
     node_input = InputCount()
+    tiles = []
 
     def on_cloud(data):
         now = time.monotonic_ns()
@@ -146,7 +164,10 @@ def main():
     def on_diagnostics(msg):
         now = time.monotonic_ns()
         for status in msg.status:
-            node_input.add(status.name, {kv.key: kv.value for kv in status.values}, now)
+            values = {kv.key: kv.value for kv in status.values}
+            node_input.add(status.name, values, now)
+            if tiles_from_status(values) is not None:
+                tiles.append(tiles_from_status(values))
 
     def sample_rss():
         try:
@@ -197,6 +218,8 @@ def main():
     }
     if args.node_input:  # without the flag the key is absent: unknown
         resources["input"] = node_input.result()
+    if args.node_tiles:
+        resources["tiles"] = tiles_result(tiles)
     with open(os.path.join(args.out, "resources.json"), "w") as handle:
         json.dump(resources, handle)
     node.destroy_node()
