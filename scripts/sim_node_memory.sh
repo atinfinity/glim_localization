@@ -97,11 +97,10 @@ fi
 # shellcheck source=scripts/bench_session.sh
 source "${repo_root}/scripts/bench_session.sh"
 fail() { echo "FAIL: $1" >&2; exit 4; }
+trap 'echo "FAIL: line ${LINENO}" >&2; exit 4' ERR  # a command that set -e stops on is a failure, never 1 (grows)
 compose=(docker compose -f "${repo_root}/docker/sim/compose.yaml")
-tty_args=()
-[[ -t 0 ]] || tty_args=(-T)
 run() {  # <compose run arguments...>
-  "${compose[@]}" run --rm ${tty_args[@]+"${tty_args[@]}"} "$@"
+  "${compose[@]}" run --rm -T "$@"
 }
 marker="${host_out}/${marker_name}"
 if [[ -L "${host_out}" || -L "${marker}" ]]; then fail "${host_out} or its marker is a symlink"; fi
@@ -132,11 +131,15 @@ session_record=""  # the lines of session.json
 record_session() {  # <when>
   session_record+="$(printf '%s\t%s\t%s' "$1" "$(bench_loadavg || echo unreadable)" "$(containers_now || echo unreadable)")"$'\n'
 }
-check_session() {  # the same two checks as before a benchmark run; they only look
+no_foreign() {
   local rc=0 foreign
   foreign="$(bench_foreign "${expected}")" || rc=$?
   [[ "${rc}" -eq 0 ]] || fail "foreign containers (or docker does not answer): ${foreign//$'\n'/ }"
+}
+check_session() {  # the checks before a benchmark run (the containers again after the wait); they only look
+  no_foreign
   bench_wait_load "${load_limit}" "${load_wait}" || fail "the host load is not below ${load_limit} after ${load_wait} s (or unreadable)"
+  no_foreign
   record_session before
 }
 
@@ -186,12 +189,13 @@ run "${local_ros[@]}" ${malloc_args[@]+"${malloc_args[@]}"} loc bash -c 'set -e
   [[ "$logger_status" -eq 0 ]] || { echo "FAIL: the diagnostics logger ended with $logger_status" >&2; exit 98; }' _ "${out}" \
   && run_status=0 || run_status=$?
 record_session after
+printf '%s' "${session_record}"  # in the log too
 printf '%s' "${session_record}" | python3 -c '
 import json, sys, os
 rows = [line.rstrip("\n").split("\t") for line in sys.stdin if line.strip()]
 out = {r[0]: {"load": r[1], "containers": r[2]} for r in rows}
 out["malloc_arena_max"] = os.environ.get("MALLOC_ARENA_MAX")
-print(json.dumps(out, indent=2))' | run sim bash -c 'cat > "$1/session.json"' _ "${out}" || echo "sim_node_memory: session.json was not written" >&2
+print(json.dumps(out, indent=2))' | run sim bash -c 'cat > "$1/session.json"' _ "${out}" || fail "session.json was not written"
 [[ "${run_status}" -eq 0 ]] || fail "bench_run.sh or the logger exit ${run_status} (out/${name}/bench/glim/run1/node.log)"
 
 echo "sim_node_memory: 4/4 evaluate and judge"
