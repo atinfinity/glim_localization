@@ -17,6 +17,9 @@ struct OdometryEstimationLocalizationCPUParams : public OdometryEstimationLocali
   OdometryEstimationLocalizationCPUParams();
   ~OdometryEstimationLocalizationCPUParams() override;
 
+  /// Keep the linearization of each map factor (CachedFactor). Not a config key: false only to compare in tests.
+  bool cache_map_factors = true;
+
   // Local model (use_keyframes)
   int max_iterations;
   int lru_thresh;
