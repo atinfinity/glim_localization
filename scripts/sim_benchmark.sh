@@ -281,7 +281,7 @@ status=0
 run loc bash -c 'env -u PYTHONPATH "${GLIM_LOC_PYTHON}" scripts/compare_methods.py --bench "$1/bench" \
   --gt "$1/traj_gt.txt" --settle 2 --svg "$1/bench/benchmark.svg" "${@:2}"' _ "${out}" ${compare_args[@]+"${compare_args[@]}"} || status=$?
 if [[ "${status}" -eq 3 ]]; then
-  echo "sim_benchmark: INVALID SESSION (compare_methods.py exit 3): the session breaks a rule of docs/benchmark.md ("Session validity") or the result files do not show that it keeps them. Nothing is concluded; the reasons are in out/${name}/bench/benchmark_maps.md" >&2
+  echo "sim_benchmark: INVALID SESSION (compare_methods.py exit 3): the session breaks a rule of docs/benchmark.md (\"Session validity\") or the result files do not show that it keeps them. Nothing is concluded; the reasons are in out/${name}/bench/benchmark_maps.md" >&2
 fi
 if [[ ${#not_run[@]} -gt 0 ]]; then
   not_run_list="$(IFS=,; echo "${not_run[*]}")"
