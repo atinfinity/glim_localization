@@ -93,6 +93,12 @@ def test_a_step_above_5_percent_in_the_last_300_s_is_not_bounded_but_one_before_
     assert rs.judge_series(series(jump(250, 60)))["outcome"] == "bounded"   # before the last 300 s
 
 
+def test_the_level_is_the_median_of_the_10_seconds_ending_at_the_time():
+    ramp = [(s, 1000.0 * s) for s in range(600)]  # second s holds 1000 * s
+    assert rs.level(ramp, 100) == 94500.0  # seconds 90..99, the median of their values
+    assert rs.level(ramp, 10) == 4500.0 and rs.level(ramp, 600) == 594500.0
+
+
 def test_a_short_series_has_no_verdict_and_the_levels_are_still_reported():
     result = rs.judge_series(series(lambda s: 500, seconds=60))
     assert result["outcome"] == "no_data"

@@ -143,11 +143,20 @@ def slope_mib_per_min(seconds, from_s):
     return sum((x - mx) * (y - my) for x, y in pts) / den / 1024.0 * 60.0 if den else None
 
 
+def add_levels(result, seconds):
+    """The levels (MiB) at 10, 20, 30, 60, 120, 240, 360, 480 and 600 s, None where the series is shorter."""
+    for t in (10, 20, 30, 60, 120, 240, 360, 480, 600):
+        value = level(seconds, t)
+        result[f"level_{t}s_mib"] = None if value is None else value / 1024.0
+
+
 def judge_series(seconds):
     """The rule on a per-second series [(second, kib)] covering at least END_S seconds. Returns a dict."""
     ref, end = level(seconds, REF_S), level(seconds, END_S)
     if ref is None or end is None:
-        return {"outcome": "no_data", "reason": "the series does not cover %d s" % END_S}
+        result = {"outcome": "no_data", "reason": "the series does not cover %d s" % END_S}
+        add_levels(result, seconds)
+        return result
     ratio = end / ref - 1.0
     steps = []
     t = END_S - LAST_S + LEVEL_WINDOW_S
@@ -166,9 +175,7 @@ def judge_series(seconds):
         "largest_step": worst[1], "largest_step_at_s": worst[0],
         "slope_mib_per_min_from_ref": slope_mib_per_min(seconds, REF_S),
     }
-    for t in (30, 60, 120, 240, 360, 480, 600):
-        value = level(seconds, t)
-        result[f"level_{t}s_mib"] = None if value is None else value / 1024.0
+    add_levels(result, seconds)
     return result
 
 
