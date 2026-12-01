@@ -41,8 +41,9 @@ reads <bench>/offsets/<case>/<method>/run<k>/ (wrong initial poses, sim/scripts/
 <bench>/benchmark_offsets.json and .md. Every run also gets a recovery (first match wins, from the FIRST cloud to the
 end of the bag): error, no_pose, stopped, wrong, incomplete, recovered. settled_at_s is the first pose after the last pose
 beyond 0.1 m or 1 deg; a run is wrong when there is none or it is later than RECOVER_S. init_ref.json must hold the
-pose of the case. `exact` is the control of the session; exit codes as with --maps. Exit 2: runs with and without an
-initial offset in one bench.
+pose of the case. last_bad_s and bad_after_25s (report only) tell a late single bad pose from a wrong convergence.
+`exact` is the control of the session; exit codes as with --maps. Exit 2: runs with and without an initial offset in
+one bench.
 Writes <bench>/benchmark.json (every run and the summary) and <bench>/benchmark.md (one row per method:
 the median over the runs and the range in brackets; a cell where only k of the n runs have a value, for
 example a run without poses, says "[k of n runs]", and "n/a" when none has), and with --svg a bar chart of latency and ATE
@@ -864,12 +865,17 @@ def recovery(clouds, pose_rows, gt_a, stamp_tol_ns, node_exited=False, shift=(0.
         if err is not None and stamp >= stamps[0] - 1000:
             judged.append((stamp, err))
     judged.sort(key=lambda x: x[0])
-    result = {"settled_at_s": None, "final_error_m": None, "final_error_deg": None}
+    result = {"settled_at_s": None, "final_error_m": None, "final_error_deg": None, "last_bad_s": None,
+              "bad_after_25s": None}
     if len(answered) < 2:
         return {**result, "recovery": "no_pose"}
     if np.isfinite(judged[-1][1]).all():
         result.update(final_error_m=judged[-1][1][0], final_error_deg=judged[-1][1][1])
-    last_bad = max((s for s, (t, r) in judged if not (t <= PASS_M and r <= PASS_DEG)), default=None)
+    bad = [s for s, (t, r) in judged if not (t <= PASS_M and r <= PASS_DEG)]
+    last_bad = max(bad, default=None)
+    result["bad_after_25s"] = sum((s - stamps[0]) * 1e-9 > RECOVER_S for s in bad)  # report only, no outcome uses it
+    if bad:
+        result["last_bad_s"] = (last_bad - stamps[0]) * 1e-9
     settled = next((s for s, _ in judged if last_bad is None or s > last_bad), None)
     if settled is not None:
         result["settled_at_s"] = (settled - stamps[0]) * 1e-9
@@ -904,16 +910,18 @@ def offset_run(run_dir, gt, gt_row, case, settle_s, stamp_tol_ns, method):
 
 def offsets_table(cells, cases, methods):
     """One row per case and method: the counts of the recovery, then the settle time of the recovered runs only, the
-    largest final error and the smallest tracked share of all runs."""
-    header = ["Initial offset", "Method", "Runs", "Recovery", "Settled at [s]", "Final error, max [m]", "Tracked share (min)"]
+    last bad pose of each wrong run (with its bad poses after 25 s), the largest final error and the smallest tracked share
+    of all runs."""
+    header = ["Initial offset", "Method", "Runs", "Recovery", "Settled at [s]", "Wrong runs: last bad pose [s] (bad after 25 s)", "Final error, max [m]", "Tracked share (min)"]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for case, m in ((c, m) for c in cases for m in methods):
         runs = list(cells[(case, m)].values())
         counts = {o: sum(x["recovery"] == o for x in runs) for o in RECOVERIES}
         settled = summarize([{"s": x["settled_at_s"] if x["recovery"] == "recovered" else None} for x in runs]).get("s")
+        wrong = ", ".join(f"{x['last_bad_s']:.1f} ({x['bad_after_25s']})" for x in runs if x["recovery"] == "wrong")
         final, share = ([x[k] for x in runs if x.get(k) is not None] for k in ("final_error_m", "tracked_share"))
         row = [case, LABELS.get(m, m), runs_cell(len(runs)), counts_text({o: n for o, n in counts.items() if n}),
-               cell(settled, "{:.1f}"), f"{max(final):.2f}" if final and len(final) == len(runs) else "n/a",
+               cell(settled, "{:.1f}"), wrong or "-", f"{max(final):.2f}" if final and len(final) == len(runs) else "n/a",
                f"{min(share):.3f}" if share and len(share) == len(runs) else "n/a"]
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines) + "\n"

@@ -252,9 +252,9 @@ def test_offsets_table_and_valid_session(tmp_path, compare, capsys):
            ("x_2", "lidarloc", "run3"): {"pose": off_until(5), "node_exited": True}}
     assert compare.main(bench_of(tmp_path, bad=bad)) == 0
     out = capsys.readouterr().out
-    assert "| x_2 | glim_localization | 3 | 3 recovered | 0.5 (0.0 to 9.0) | 0.00 | 0.816 |" in out
-    assert "| x_2 | lidar_localization_ros2 NDT (IMU, default) | 3 | 1 wrong, 1 stopped, 1 no_pose | n/a [0 of 3 runs] | n/a | 0.000 |" in out
-    assert "| exact | glim_localization | 3 | 3 recovered | 0.0 | 0.00 | 1.000 |" in out and "Session: valid" in out
+    assert "| x_2 | glim_localization | 3 | 3 recovered | 0.5 (0.0 to 9.0) | - | 0.00 | 0.816 |" in out
+    assert "| x_2 | lidar_localization_ros2 NDT (IMU, default) | 3 | 1 wrong, 1 stopped, 1 no_pose | n/a [0 of 3 runs] | 40.0 (150) | n/a | 0.000 |" in out
+    assert "| exact | glim_localization | 3 | 3 recovered | 0.0 | - | 0.00 | 1.000 |" in out and "Session: valid" in out
     found = report(tmp_path)
     assert found["session_valid"] is True and list(found["init_offsets"]) == ["exact", "x_2"]
     assert found["shifted_control"]["ok"] is True and found["shifted_control"]["recovery_shift_0p5m"] == "wrong"
@@ -281,6 +281,34 @@ def test_the_recovery_of_a_run(tmp_path, compare, kwargs, want, settled):
     run = report(tmp_path)["cells"]["x_2/glim"]["runs"]["run1"]
     assert run["recovery"] == want
     assert run["settled_at_s"] == (None if settled is None else pytest.approx(settled))
+
+
+@pytest.mark.parametrize("pose, want, last, count, row", [
+    (lambda i: off_until(5)(i) if i != 300 else (99, 0, 1, 0, 0, 0, 1), "wrong", 30.0, 1, "30.0 (1)"),  # a late single blip
+    (off_until(999), "wrong", 40.0, 150, "40.0 (150)"),  # a wrong convergence
+    (off_until(251), "wrong", 25.0, 0, "25.0 (0)"), (off_until(252), "wrong", 25.1, 1, "25.1 (1)"),
+    (off_until(5), "recovered", 0.4, 0, "-"), (off_until(0), "recovered", None, 0, "-")])
+def test_a_late_blip_can_be_told_from_a_wrong_convergence(tmp_path, compare, capsys, pose, want, last, count, row):
+    assert compare.main(bench_of(tmp_path, bad={("x_2", "glim", "run1"): {"pose": pose}})) == 0
+    run = report(tmp_path)["cells"]["x_2/glim"]["runs"]["run1"]
+    assert (run["recovery"], run["bad_after_25s"]) == (want, count)
+    assert run["last_bad_s"] == (None if last is None else pytest.approx(last))
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("| x_2 | glim_localization |"))
+    assert line.split(" | ")[5] == row
+
+
+def test_a_shifted_control_that_is_not_wrong_fails_the_session(tmp_path, compare, capsys, monkeypatch):
+    real = compare.recovery
+
+    def blind(*args, shift=(0.0, 0.0, 0.0), **kwargs):
+        return real(*args, **kwargs)  # does not see the shift
+
+    args = bench_of(tmp_path)
+    monkeypatch.setattr(compare, "recovery", blind)
+    assert compare.main(args) == 1
+    control = report(tmp_path)["shifted_control"]
+    assert control["ok"] is False and control["recovery_shift_0p5m"] == "recovered"
+    assert "Shifted control (glim, exact): FAILED" in capsys.readouterr().out
 
 
 def test_a_run_with_another_pose_or_without_the_record_is_an_error(tmp_path, compare, capsys):
