@@ -116,6 +116,22 @@ The rule below holds for every run, with or without maps, and is a change of the
 
 `bench_run.sh ... [variant] --gt <tum>` (also `ros_config.py --gt` and `bench_params.py --gt`) starts the node from the first pose of that trajectory instead of `out/<name>/traj_gt.txt`, for a map that has its own frame. `map_ref.json` then has the sha256 of the file the node was given (`gt_sha256`), and a glim_localization run also has the tiles used per frame (sampled from `/diagnostics`, about once per second) and whether the [tile count warning](maps.md) was logged. `compare_methods.py --maps` judges a map with `bench/maps/<map>/traj_gt.txt` against that file; it must have the `gt_sha256` of `map.json` and of every run. A difference, or only one of the files, is an error; `--gt` is never used in its place. Without these files every output is as before.
 
+### Prepared maps
+
+A map made before the session, for example by GLIM itself, is judged in **its own frame**: the ground truth is moved into the frame of the map, the map is not changed. The names `sdf` (the map of the recording, frame `world`, the control in place of `same`), `dump` (the map directory as GLIM wrote it) and `dump_pcd` (the export of `dump`, compiled; both frame `map`) are taken from `out/<name>/prepared_maps/<map>/`, with `map/`, `map_export.pcd`, `traj_gt.txt` (the reference in the frame of the map) and, for the two dumps, `map_frame.json` (the fit). `bench_maps.py source` writes their sha256 to `source.json`:
+
+```bash
+sim/scripts/bench_maps.py source out/<name>/prepared_maps/sdf --source-pcd out/<name>/map.pcd
+sim/scripts/bench_maps.py source out/<name>/prepared_maps/dump
+sim/scripts/bench_maps.py source out/<name>/prepared_maps/dump_pcd --source-pcd out/<name>/prepared_maps/dump/map_export.pcd
+scripts/sim_benchmark.sh <name> 3 sdf,dump,dump_pcd
+```
+
+- **Checks** (exit 2, before anything is built): every file matches `source.json`; the reference of `sdf` is `out/<name>/traj_gt.txt`, that of a dump is, pose by pose, `T_map_world` of its `map_frame.json` times the same trajectory (1e-5 m, 1e-5 rad; and not the same file); `sdf` was compiled from `out/<name>/map.pcd` and `dump_pcd` from the export of `dump`, and the two dumps have the same reference. `dump` needs `dump_pcd` in the list. **Not checked:** nothing ties `dump/map` to `map_frame.json` or to `map_export.pcd`; the operator must take all three from one mapping run.
+- **Step 3** copies them to `bench/maps/<map>/`. Prepared maps and `world_variant.py` variants are not mixed in one session. Every map has `traj_gt.txt` there, and its `map.json` has `frame`, `gt_sha256`, `submaps` and `points`. **Step 4** passes it to each run (`bench_run.sh --gt`, `ros_config.py --gt`, `bench_params.py --gt`: the initial pose), and `map_ref.json` records the sha256 of the file the node was given.
+- **No NDT run on `dump`:** its cloud is that of `dump_pcd`, and the table says so.
+- **Step 5** judges each map against its own `traj_gt.txt`. A file, a `map.json` and a `map_ref.json` that do not agree are an error; `--gt` is never used in its place. The report (`maps` in `benchmark_maps.json`, lines under the table) has the frame, the map size, and for the glim_localization runs the tiles used per frame (sampled from `/diagnostics`, about once per second) and whether the [tile count warning](maps.md) was logged (it is for compiled maps only, never for `dump`). With `sdf` as the control the session is void when more than 4 runs were not started at the first attempt.
+
 ### Session validity
 
 For a session on changed maps, `compare_methods.py --maps` reads the result files and says `valid`, `INVALID` or `CANNOT BE JUDGED` (the last two exit 3, and nothing is concluded). With an `error` run on a changed map and neither of the last two it says `NOT COMPLETE`: the cells without an error are read, the error stays in the table. (An `error` on `same` is neither `pass` nor `incomplete`, so it voids the session.) Any `error` run exits 1:
