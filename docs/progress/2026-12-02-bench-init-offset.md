@@ -10,13 +10,13 @@
 
 | Case | glim_localization | glim_localization (GPU) | NDT, with and without IMU |
 | --- | --- | --- | --- |
-| `exact` | recovered, settled below 1 s | the same | recovered |
+| `exact` | recovered, settled below 1 s | the same | recovered (first pose up to 1 s late) |
 | `x_0p5` | recovered below 3 s | the same | recovered |
 | `cross_x0p5_yaw10` | recovered below 3 s | the same | recovered (weak) |
 | `x_2` | recovered below 3 s | recovered (weak) | not recovered |
 | `y_1` | wrong, about 2.5 m off in y | wrong (weak) | not recovered (weak) |
-| `yaw_30` | recovered between 3 s and 25 s | the same (weak) | not recovered (weak) |
+| `yaw_30` | recovered between 3 s and 25 s | the same (weak) | not recovered |
 
 - **Acceptance** (fixed before any run): the session is valid by "Session validity" with `exact` as the control and has all six cases; every run has the checked initial pose and an outcome, 3 runs per cell unless not started for load (then n is shown); the shifted control is ok; no limit is changed afterwards. Every result is published, also where a prediction fails. No method has to recover.
-- **Verification**: macOS, Python 3.11, no simulator: `scripts/tests/test_bench_init.py` (38 tests), with the existing tests of the benchmark scripts. All Python tests in Docker (arm64): 1389 passed, 1 skipped; 3 errors in `test_map_compiler_occupancy.py`, which needs the built `map_compiler` (no core build in that container; no C++ changed). Without the option 32 files written by `ros_config.py` and `bench_params.py` are byte-identical to those of 9198da5, and the pinned calls of `sim_benchmark.sh` are unchanged. 12 mutants of the changed decisions, 11 killed at first, the last one (the case name in `init_ref.json`) after one more assertion.
+- **Verification**: macOS, Python 3.11, no simulator: `scripts/tests/test_bench_init.py` (38 tests), with the existing tests of the benchmark scripts. All Python tests in Docker (arm64): 1389 passed, 1 skipped; 3 errors in `test_map_compiler_occupancy.py`, which needs the built `map_compiler` (no core build in that container; no C++ changed). Without the option 32 files written by `ros_config.py` and `bench_params.py` are byte-identical to those of 9198da5, and the pinned calls of `sim_benchmark.sh` are unchanged. 12 mutants of the changed decisions, 11 killed at first, the last one (the case name in `init_ref.json`) after one more assertion. Review fixes (macOS host only, no Docker run): the last bad pose and the bad poses after 25 s of a run, report only, and a test that a shifted control that is not `wrong` fails with exit 1; `test_bench_init.py` is now 45 tests, 338 passed with `test_bench_maps.py` and `test_compare_methods.py`, 5 more mutants of these changes killed.
 - **Open**: the session itself, on the benchmark host after [#147](https://github.com/atinfinity/glim_localization/issues/147); results and "Not covered yet" follow there. Not tested: the option with the real nodes. Fast rotation and the corridor of [#145](https://github.com/atinfinity/glim_localization/issues/145) are not part of this.
