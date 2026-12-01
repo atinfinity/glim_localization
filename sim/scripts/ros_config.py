@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the config of glim_localization_node (R2) for the Gazebo bag.
 
-  ros_config.py <out dir> <dest dir> [--map-cloud-voxel V] [--gpu] [--gt <tum>]
+  ros_config.py <out dir> <dest dir> [--map-cloud-voxel V] [--gpu] [--gt <tum>] [--init-offset <case>]
 
 The config of sim/scripts/localize.sh (<out>/config: the shipped CPU config with the rig extrinsic) with
 the R2 config_ros.json, the sim topics and the initial pose, which is the ground truth at the first frame
@@ -9,6 +9,7 @@ the R2 config_ros.json, the sim topics and the initial pose, which is the ground
 --map-cloud-voxel sets the ~/map voxel (the shipped value when not given). --gpu adds the shipped gpu/config.json, which
 selects the GPU odometry (config_path = <dest>/gpu), and sets the initial pose in that odometry config. --gt takes the
 initial pose from another reference (one in the frame of the map) and writes its path and sha256 to <dest>/gt_ref.json.
+--init-offset moves the initial pose (a case of bench_init.py, the wrong initial poses of the benchmark).
 Every key ending in num_threads gets its shipped value: localize.sh sets them to 1 in <out>/config outside the room.
 Used by sim/scripts/ros_localize.sh
 (the RViz2 capture) and sim/scripts/bench_run.sh (the benchmark). Standard library only.
@@ -20,6 +21,9 @@ import os
 import re
 import shutil
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_init  # noqa: E402
 
 THREAD_KEY = re.compile(r'"([^"\n]*num_threads)"(\s*:\s*)(-?\d+)')  # as in scenarios.py
 
@@ -54,6 +58,7 @@ def main():
     parser.add_argument("--map-cloud-voxel", type=float, help="~/map voxel [m]")
     parser.add_argument("--gpu", action="store_true", help="the GPU odometry config, in <dest>/gpu")
     parser.add_argument("--gt", help="the reference (TUM, default <out>/traj_gt.txt)")
+    parser.add_argument("--init-offset", choices=bench_init.CASES, default="exact", help="a wrong initial pose (default: none)")
     args = parser.parse_args()
 
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -72,6 +77,7 @@ def main():
     with open(args.gt or os.path.join(args.out, "traj_gt.txt"), "rb") as handle:
         data = handle.read()
     row = next(line for line in data.decode().splitlines() if line.strip() and not line.startswith("#")).split()
+    pose = ", ".join(bench_init.offset_row(row[1:8], args.init_offset))
     if args.gt:  # what the node really starts from, read back by bench_maps.py ref
         with open(os.path.join(args.dest, "gt_ref.json"), "w") as handle:
             json.dump({"file": args.gt, "sha256": hashlib.sha256(data).hexdigest()}, handle)
@@ -80,7 +86,7 @@ def main():
                             (r'"points_topic": "[^"]*"', '"points_topic": "/sim_eval/lidar/points"')],
         "config_sensors.json": [(r'"global_shutter_lidar": \w+', '"global_shutter_lidar": true')],
         odometry: [
-            (r'"map_path": "[^"]*",', '"map_path": "",\n    "init_T_world_imu": [' + ", ".join(row[1:8]) + "],")],
+            (r'"map_path": "[^"]*",', '"map_path": "",\n    "init_T_world_imu": [' + pose + "],")],
     }
     if args.map_cloud_voxel is not None:
         edits["config_ros.json"].append((r'"map_cloud_voxel": [0-9.]+', f'"map_cloud_voxel": {args.map_cloud_voxel}'))
