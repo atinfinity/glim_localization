@@ -267,13 +267,17 @@ glim_localization runs `localization.launch.py` of glim_localization_ros2 with t
 
 Both are cloned at these commits when the image is built. They are not vendored, nothing of them is shipped, and the image is not part of CI. The image uses the same pinned `ros:jazzy-ros-base` as the other images.
 
+## Memory of the node, one hour
+
+[#146](https://github.com/atinfinity/glim_localization/issues/146): `glim_localization_node` played one simulated hour of the yard loop (36001 clouds, rate 1.0, one run on the benchmark host, one machine, one world). By the rule fixed before the run (six blocks of 10 min, the maximum of each) the RSS is **bounded**: the block maxima are 909 to 925 MiB, the last block is 0.4 % above the first, and the level between excursions is 905.6 to 905.7 MiB in every block after the first minutes. The run is valid: 97.5 % of the scans have a pose (896 clouds not received), ATE max 7.9 mm and 0.060 deg, p95 latency 44.7 to 45.2 ms. The fifth block (40 to 50 min) has 95.8 % of its scans with a pose against a gate of 95 %, so it was close to invalid. The images of the host were used as they are. Not covered: longer runs, what the memory consists of, other maps. The numbers and the per-prediction comparison are in the [entry](progress/2026-12-02-node-memory-host.md); the rule is in [Node memory](sim_eval.md#node-memory).
+
 ## Not covered yet
 
 The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - other baselines (another NDT scan matcher, with a pose predictor, hdl_localization);
 - a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a wrong initial pose;
 - one tuned setting per method, and throughput (playback as fast as possible);
-- whether the RSS of glim_localization (the node) is bounded on long runs, and what grows: one offline replay of a simulated 1 h loop was bounded by its rule (10 min maxima 911 to 924 MiB, the last 1.5 % above the first, see [Long run (memory)](sim_eval.md#long-run-memory)), but the node, runs longer than 1 h and a creep of a few MiB per 10 min are not covered;
+- the memory of glim_localization on runs longer than 1 h, what it is made of (map, smoother, allocator) and a creep of a few MiB per 10 min. One simulated hour is bounded by its rule for the [node](#memory-of-the-node-one-hour) and for an [offline replay](sim_eval.md#long-run-memory), one run each;
 - a map built by GLIM: [one yard map](#results-a-map-built-by-glim) only. The accuracy of the CPU odometry on `dump` in the benchmark, why its scans are lost there and real maps ([#5](https://github.com/atinfinity/glim_localization/issues/5)) are not covered;
 - the changed maps with the cache of [#142](https://github.com/atinfinity/glim_localization/pull/142) (only the Gazebo bag table was measured again);
 - the scans that the node loses before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)): a [second experiment](progress/2026-12-01-points-qos-experiment.md) found which settings the loss follows in this setup; the rows keep the shipped QoS.
