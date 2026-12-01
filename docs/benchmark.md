@@ -3,7 +3,7 @@
 A manual comparison of glim_localization with other LiDAR localization packages on the same data and the same map ([#80](https://github.com/atinfinity/glim_localization/issues/80)). It does not run in CI. Step 1 covers one baseline, [rsasaki0109/lidar_localization_ros2](https://github.com/rsasaki0109/lidar_localization_ros2) (NDT scan-to-map registration on a PCD map), on the Gazebo bag of [`scripts/sim_eval.sh`](sim_eval.md).
 
 > [!NOTE]
-> The Gazebo bag is the easy case: the scans are instantaneous and almost noise-free, the motion is planar and slow, the map matches the scene exactly, and the initial pose is the ground truth (see [Simulation evaluation](sim_eval.md)). The conditions where the methods should differ most are absent, and the defaults of both methods are used without tuning. The results say little about real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)).
+> The Gazebo bag is the easy case: the scans are instantaneous and almost noise-free, the motion is planar and slow, the map matches the scene exactly (except in [Changed maps](#results-changed-maps)), and the initial pose is the ground truth (see [Simulation evaluation](sim_eval.md)). The conditions where the methods should differ most are absent, and the defaults of both methods are used without tuning. The results say little about real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)).
 
 ## Results (Gazebo bag)
 
@@ -32,6 +32,40 @@ In short, on this bag and in this session:
 
 > [!WARNING]
 > **Do not read "Scans with a pose" or "Tracked share" as an advantage of the GPU odometry.** How many scans get no pose varies between runs. In an experiment with the CPU odometry on the same recording and host (the same day, 3 runs each) the node missed 9, 10 and 76 of 601 scans in the CPU image, and 30, 26 and 24 in the CUDA image, all of them lost before the node's callback with the default best effort subscription ([#129](https://github.com/atinfinity/glim_localization/issues/129)). In the GPU runs of the session above the node received exactly as many clouds as it answered; the CPU runs of glim_localization have no received count. The GPU odometry was not an arm of that experiment, so there is no attribution either way: not to the GPU odometry, not to the image.
+
+## Results (changed maps)
+
+The same four methods on maps that differ from the scene ([#111](https://github.com/atinfinity/glim_localization/issues/111)): one session (2026-12-01, commit `573454f`, the host of the table above), 4 maps x 4 methods x 3 runs, valid by the [rule fixed before it](#session-validity). The scans are those of one recording; only the map changes ([what each variant changes](sim_eval.md#map-changes-mapchange)). Median over the runs, with the range in brackets when the runs differ; "ATE max" is the largest error of a run, and "x `same`" is the median ATE RMSE divided by that of the same method on `same`. Every run is in the [progress entry](progress/2026-12-01-bench-changed-maps.md).
+
+| Map | Method | Outcomes | Tracked share | ATE trans RMSE [mm] | x `same` | ATE max [mm] | Not received | Received, no pose |
+|---|---|---|---|---|---|---|---|---|
+| same | glim_localization | 3 pass | 0.959 (0.947 to 0.971) | 3.5 | 1.00 | 8.6 (8.1 to 9.0) | 34 (18 to 38) | 0 |
+| same | glim_localization (GPU) | 3 pass | 0.998 (0.998 to 1.000) | 3.4 (3.4 to 3.5) | 1.00 | 8.5 (8.5 to 8.9) | 2 (1 to 3) | 0 |
+| same | NDT (IMU, default) | 3 pass | 0.995 (0.993 to 0.995) | 13.3 (13.2 to 13.3) | 1.00 | 30.1 (30.1 to 30.3) | n/a | n/a |
+| same | NDT, no IMU | 3 pass | 0.997 (0.995 to 0.998) | 13.2 (13.1 to 13.2) | 1.00 | 27.3 (27.3 to 31.1) | n/a | n/a |
+| added6 | glim_localization | 3 pass | 0.957 (0.948 to 0.978) | 3.8 (3.8 to 3.9) | 1.10 | 12.8 (11.7 to 13.1) | 26 (15 to 34) | 0 |
+| added6 | glim_localization (GPU) | 3 pass | 0.990 (0.979 to 0.991) | 3.8 | 1.11 | 13.0 (12.3 to 13.1) | 8 (6 to 13) | 0 |
+| added6 | NDT (IMU, default) | 3 pass | 0.997 (0.995 to 0.998) | 12.9 | 0.97 | 27.4 (27.4 to 29.9) | n/a | n/a |
+| added6 | NDT, no IMU | 3 pass | 0.998 (0.991 to 0.998) | 12.6 (12.5 to 12.6) | 0.96 | 30.7 (29.1 to 30.7) | n/a | n/a |
+| no_objects_added6 | glim_localization | 3 pass | 0.960 (0.959 to 0.962) | 4.4 (4.3 to 4.5) | 1.26 | 14.1 (13.3 to 17.1) | 24 (24 to 25) | 0 |
+| no_objects_added6 | glim_localization (GPU) | 3 pass | 0.997 (0.997 to 0.998) | 4.5 | 1.30 | 16.4 | 3 (3 to 4) | 0 |
+| no_objects_added6 | NDT (IMU, default) | 3 pass | 1.000 | 20.9 (20.9 to 21.0) | 1.58 | 42.3 (42.1 to 44.9) | n/a | n/a |
+| no_objects_added6 | NDT, no IMU | 3 pass | 0.997 (0.995 to 0.997) | 20.7 | 1.57 | 48.2 (48.1 to 48.3) | n/a | n/a |
+| walls_only_two | glim_localization | 3 pass | 0.985 | 3.1 (3.1 to 3.2) | 0.90 | 12.1 (11.2 to 12.2) | 10 (10 to 11) | 0 |
+| walls_only_two | glim_localization (GPU) | 3 pass | 0.995 (0.991 to 0.995) | 3.2 | 0.92 | 11.7 (11.4 to 12.2) | 5 (4 to 6) | 0 |
+| walls_only_two | NDT (IMU, default) | 3 inaccurate | 0.974 (0.974 to 0.979) | 36.6 (36.4 to 36.7) | 2.76 | 140.1 (138.6 to 140.1) | n/a | n/a |
+| walls_only_two | NDT, no IMU | 3 inaccurate | 0.969 (0.964 to 0.969) | 57.2 (54.2 to 57.2) | 4.35 | 336.0 (334.7 to 336.0) | n/a | n/a |
+
+What it shows:
+- **glim_localization, with either odometry, passes on all four maps:** the largest error of any run is 17 mm, and the ATE RMSE is 0.9 to 1.3 times its value on `same`.
+- **The NDT baseline passes on three maps, and is `inaccurate` on `walls_only_two` in 3 of 3 runs, with and without the IMU.** It breaks the 0.1 m limit, not the 1 deg one (at most 0.31 deg): 9 or 10 poses with the IMU (18.8 to 19.7 s, up to 0.140 m), and 16 to 18 without it (18.4 to 19.9 s and 23.1 to 23.2 s, up to 0.336 m), of about 580. It is not lost: the last bad pose is at 19.7 s (23.2 s without the IMU), and the rest are within the limits (the largest after it is 0.094 m).
+- **The prediction was wrong there.** It was that every method passes on every map, with an ATE within about twice its value on `same`. It holds in 14 of the 16 cells (at most 1.6 times); on `walls_only_two` the NDT rows are `inaccurate`, at 2.8 and 4.4 times.
+
+What it does not show:
+- **Why** NDT is inaccurate there. The error is largest along one axis (-x) while the robot passes one part of the path; nothing was tried to explain it.
+- **A ranking, or anything outside this case:** one small room, one recording, 3 runs, the exact initial pose, slow planar motion, almost noise-free scans. The baseline's settings (1.0 m NDT resolution, 0.2 m scan voxel, at most 35 iterations and the rest) are its defaults and were not tuned ([below](#fairness)); whether another setting passes is not known.
+- **Timing:** no latency, CPU or memory is claimed from the changed maps.
+- **Differences in "Tracked share" and "Not received"** say nothing about accuracy or the odometry: all scans that glim_localization received got a pose ("Received, no pose" is 0 in all 24 runs), so its missing scans were lost before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)). The baseline has no such count. See the warning in the section above.
 
 ## Run
 
@@ -162,12 +196,12 @@ Both are cloned at these commits when the image is built. They are not vendored,
 
 The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - other baselines (another NDT scan matcher, with a pose predictor, hdl_localization);
-- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a map that differs from the scene (below), a wrong initial pose;
+- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a wrong initial pose;
 - one tuned setting per method, and throughput (playback as fast as possible);
 - whether the RSS of glim_localization is bounded on long runs, and what grows;
 - the cause of glim_localization's periodic stalls;
 - the scans that the node loses before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)): a [second experiment](progress/2026-12-01-points-qos-experiment.md) found which settings the loss follows in this setup; the rows keep the shipped QoS.
 
-**Changed maps:** the tool above exists, but there is no map table. Two sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered), so nothing is concluded from them, also under the [rule that replaced it](#session-validity). [#111](https://github.com/atinfinity/glim_localization/issues/111) stays open.
+**Changed maps:** [above](#results-changed-maps). Two earlier sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered); they stay invalid, also after the [rule was replaced](#session-validity); nothing is concluded from them, and their numbers are not mixed with the table. The table covers four maps of one room.
 
-Measurements and decisions are in the progress entries: the [session above](progress/2026-12-01-gpu-benchmark.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
+Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-gpu-benchmark.md), the [changed maps](progress/2026-12-01-bench-changed-maps.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.

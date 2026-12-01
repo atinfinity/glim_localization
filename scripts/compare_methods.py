@@ -25,7 +25,8 @@ for a cell only when every run of it is pass or inaccurate; otherwise the cell s
 reads <bench>/maps/<variant>/map.json (keys variant, export_sha256, map_tree_sha256) and
 <bench>/maps/<variant>/<method>/run<k>/ (with map_ref.json, the same three keys), writes
 <bench>/benchmark_maps.json and .md. Exit 1: a run is "error" (also a listed run that is missing, or a
-map_ref.json that disagrees with map.json) or the shifted control fails; exit 3: the session is invalid, or the
+map_ref.json that disagrees with map.json; the session is then "not complete", unless it is also invalid or not
+judged) or the shifted control fails; exit 3: the session is invalid, or the
 result files do not say enough to judge it (session_check; the rule is in docs/benchmark.md, "Session validity").
 A run that host.json records twice as "not run: load" was never started: it is left out and the cell shows its n.
 For glim_localization rows "not received" and "received, no pose" come from "input" of resources.json (input_counts).
