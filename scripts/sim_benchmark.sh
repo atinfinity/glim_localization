@@ -22,6 +22,9 @@
 # code when it is not 0, 3 = session invalid or not judged; else 1 for failed or not started runs). Ctrl-C (130), SIGTERM (143, after the current run when only
 # the script gets it) and a run that exits 125 stop the script with that code and no compare; failures of the
 # images, the build and prepare stop it too. An unreachable docker daemon shows as failed runs (compose exits 1).
+# A map of sdf, dump, dump_pcd comes from out/<name>/prepared_maps/<map> (sim/scripts/bench_maps.py source) instead of a
+# compile; `sdf` is then the control. With one of them in the list every run gets --gt bench/maps/<v>/traj_gt.txt (the
+# reference in the frame of its map), and NDT is not run on dump (its cloud would be that of dump_pcd).
 # Session checks before EVERY run (scripts/bench_session.sh, docs/benchmark.md): the running containers must be
 # exactly SIM_BENCH_EXPECTED_CONTAINERS (a comma list of names, default none), else the script stops with exit 6 and
 # the names go to host.json (foreign_containers); it only lists, it never stops a container. Then it waits until
@@ -73,12 +76,16 @@ for f in .sim_eval_out config map map_export.pcd traj_gt.txt bag; do
   test -e "${host_out}/${f}" \
     || { echo "FAIL: ${host_out}/${f} is missing (run scripts/sim_eval.sh ${name})" >&2; exit 1; }
 done
+prepared=0
+[[ ! ",${maps}," =~ ,(sdf|dump|dump_pcd), ]] || prepared=1
+no_ndt=
 if [[ -n "${maps}" ]]; then
-  test -f "${host_out}/scenarios/mapchange_maps/variants.json" \
+  [[ "${prepared}" -eq 1 ]] || test -f "${host_out}/scenarios/mapchange_maps/variants.json" \
     || { echo "FAIL: ${host_out}/scenarios/mapchange_maps/variants.json is missing (run scripts/sim_scenarios.sh ${name} mapchange)" >&2; exit 1; }
   # Names and PCDs are checked before anything is built or replaced (exit 2); `same` is added.
-  maps="$(python3 "${repo_root}/sim/scripts/bench_maps.py" check "${host_out}" "${maps}" | sed -n 's/^variants=//p')" \
-    || exit "$?"
+  maps="$(python3 "${repo_root}/sim/scripts/bench_maps.py" check "${host_out}" "${maps}")" || exit "$?"
+  no_ndt="$(sed -n 's/^no_ndt=//p' <<< "${maps}")"
+  maps="$(sed -n 's/^variants=//p' <<< "${maps}")"
   [[ -n "${maps}" ]] || { echo "FAIL: bench_maps.py check printed no variants" >&2; exit 1; }
 fi
 compose=(docker compose -f "${repo_root}/docker/sim/compose.yaml")
@@ -217,6 +224,7 @@ run_method() {  # <method> <run> [variant]
   check_containers "${method}" "${k}" after the wait || return $?
   before="${BENCH_LOAD_READ}"  # the reading that started the run, not a new one
   shift 2
+  [[ "${prepared}" -eq 0 ]] || set -- "$@" --gt "${out}/bench/maps/${variant}/traj_gt.txt"
   if [[ "${method}" == glim_gpu ]]; then
     failure="nothing was run"
     gpu_idle || return 1
@@ -260,7 +268,10 @@ for k in $(seq "${runs}"); do
     for method in "${methods[@]}"; do one_run "${method}" "${k}"; done
   else
     for variant in ${maps//,/ }; do
-      for method in "${methods[@]}"; do one_run "${method}" "${k}" "${variant}"; done
+      for method in "${methods[@]}"; do
+        [[ "${method}" != lidarloc* || ",${no_ndt}," != *",${variant},"* ]] || continue
+        one_run "${method}" "${k}" "${variant}"
+      done
     done
   fi
 done

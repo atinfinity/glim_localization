@@ -1226,3 +1226,167 @@ def test_ros_config_takes_the_shipped_threads_and_nothing_else(tmp_path, extra):
     path.write_text(path.read_text().replace('"num_threads"', '"old_num_threads"'))
     done = subprocess.run([sys.executable, tool, str(tmp_path / "yard"), str(tmp_path / "x")], capture_output=True, text=True, check=False)
     assert done.returncode == 1 and "old_num_threads" in done.stderr
+
+
+# ---- prepared maps (sdf, dump, dump_pcd) and their references ----
+@pytest.fixture
+def prep(rec):
+    """rec with the three prepared maps and their source.json."""
+    (rec / "bench").mkdir()
+    write_tum(rec / "traj_gt.txt")
+    for name in bench_maps.PREPARED:
+        base = rec / "prepared_maps" / name
+        (base / "map" / "000000").mkdir(parents=True)
+        (base / "map" / "000000" / "data.txt").write_text(name)
+        if name == "dump":
+            (base / "map" / "graph.txt").write_text("num_submaps: 7\nnum_all_frames: 70\n")
+        else:
+            (base / "map" / "map_index.json").write_text(json.dumps({"num_submaps": 4}))
+        (base / "map_export.pcd").write_bytes(f"VERSION 0.7\nPOINTS 12\nDATA binary\n{name}".encode())
+        write_tum(base / "traj_gt.txt", moved=name != "sdf")
+        if name != "sdf":
+            (base / "map_frame.json").write_text("{}")
+    for name, pcd in (("sdf", [rec / "map.pcd"]), ("dump", []), ("dump_pcd", [rec / "prepared_maps/dump/map_export.pcd"])):
+        args = ["--source-pcd", pcd[0]] if pcd else []
+        assert main("source", rec / "prepared_maps" / name, *args) == 0
+    return rec
+
+
+def resource(prep, name):
+    """Write source.json again after a change, so that only the rule under test is broken."""
+    path = prep / "prepared_maps" / name / "source.json"
+    old = json.loads(path.read_text())
+    path.unlink()
+    pcd = {"sdf": prep / "map.pcd", "dump_pcd": prep / "prepared_maps/dump/map_export.pcd"}.get(name)
+    assert main("source", path.parent, *(["--source-pcd", pcd] if pcd else [])) == 0
+    assert json.loads(path.read_text()) != old or name == "dump"
+
+
+def test_prepared_maps_are_copied_with_their_reference(prep, capsys):
+    trees = {n: bench_maps.tree_sha256(str(prep / "prepared_maps" / n / "map")) for n in bench_maps.PREPARED}
+    assert main("prepare", prep, "dump,dump_pcd", "--compiler", stub(prep)) == 0  # sdf is the control, not same
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "variants=sdf,dump,dump_pcd"
+    assert not calls(prep)  # nothing is compiled
+    assert main("check", prep, "dump,dump_pcd,added6") == 2 and "not mixed" in capsys.readouterr().err
+    for name in trees:
+        base = prep / "bench" / "maps" / name
+        record = json.loads((base / "map.json").read_text())
+        moved = name.startswith("dump")
+        assert record["frame"] == ("map" if moved else "world")
+        given = prep / "prepared_maps" / name / "traj_gt.txt" if moved else prep / "traj_gt.txt"
+        assert (base / "traj_gt.txt").read_bytes() == given.read_bytes()
+        assert record["gt_sha256"] == sha(given.read_bytes())
+        assert (base / "map_frame.json").exists() == moved
+        assert record["submaps"] == {"sdf": 4, "dump": 7, "dump_pcd": 4}[name]
+        assert record["points"] == 12
+        assert record.get("ndt_as") == ("dump_pcd" if name == "dump" else None)
+        assert record["map_tree_sha256"] == trees[name] == bench_maps.tree_sha256(str(base / "map"))
+        assert record["source"]["variant"] == name and record["removed"] == record["added"] == []
+
+
+def test_check_names_the_map_without_an_ndt_run(prep, capsys):
+    os.remove(prep / "scenarios" / "mapchange_maps" / "variants.json")  # not needed
+    assert main("check", prep, "sdf,dump,dump_pcd") == 0
+    assert capsys.readouterr().out == "variants=sdf,dump,dump_pcd\nno_ndt=dump\n"
+    assert main("paths", prep, "lidarloc_noimu", 1, "dump") == 2 and main("paths", prep, "lidarloc", 1, "dump_pcd") == 0
+    assert main("paths", prep, "glim_gpu", 1, "dump") == 0
+
+
+def test_without_a_prepared_map_nothing_is_added(rec):
+    assert main("prepare", rec, "added6", "--compiler", stub(rec)) == 0  # rec has no traj_gt.txt at all
+    for name in ("same", "added6"):
+        assert sorted(os.listdir(rec / "bench" / "maps" / name)) == ["map", "map.json", "map_compiler.log", "map_export.pcd"]
+
+
+@pytest.mark.parametrize("file", ["map/000000/data.txt", "map_export.pcd", "traj_gt.txt", "map_frame.json"])
+def test_a_prepared_file_that_changed_is_exit_2(prep, file, capsys):
+    with open(prep / "prepared_maps" / "dump" / file, "a") as handle:
+        handle.write("\n")
+    assert main("prepare", prep, "sdf,dump,dump_pcd", "--compiler", stub(prep)) == 2
+    assert "does not match its source.json" in capsys.readouterr().err
+    assert not (prep / "bench" / "maps").exists()
+
+
+def test_the_reference_must_be_that_of_the_recording_in_one_other_frame(prep, capsys):
+    path = prep / "prepared_maps" / "dump_pcd" / "traj_gt.txt"
+    for kwargs, text in (({}, "equal to"), ({"moved": True, "twist": 1e-4}, "in another frame"),
+                         ({"moved": True, "stamp": 1.0}, "stamps"), ({"moved": True, "rows": 4}, "stamps")):
+        write_tum(path, **kwargs)
+        resource(prep, "dump_pcd")
+        assert main("check", prep, "sdf,dump,dump_pcd") == 2
+        assert text in capsys.readouterr().err
+    text = (prep / "traj_gt.txt").read_text().replace(" 1.000000000 0.0", " 1.000000001 0.0")
+    (prep / "prepared_maps" / "sdf" / "traj_gt.txt").write_text(text)
+    resource(prep, "sdf")
+    assert main("check", prep, "sdf") == 2
+
+
+def test_a_turned_orientation_with_right_positions_is_refused(prep, capsys):
+    path = prep / "prepared_maps" / "dump" / "traj_gt.txt"
+    lines = path.read_text().splitlines()
+    lines[2] = " ".join(lines[2].split()[:4] + ["0", "0.001", "0.7071063", "0.7071063"])
+    path.write_text("\n".join(lines) + "\n")
+    os.remove(prep / "prepared_maps" / "dump" / "source.json")
+    assert main("source", path.parent) == 0
+    assert main("check", prep, "sdf,dump,dump_pcd") == 2
+    assert "rad" in capsys.readouterr().err
+
+
+def test_the_prepared_maps_must_belong_together(prep, capsys):
+    assert main("check", prep, "sdf,dump") == 2
+    assert "needs dump_pcd" in capsys.readouterr().err
+    assert main("check", prep, "sdf,dump_pcd") == 0
+    (prep / "prepared_maps/dump/map_export.pcd").write_bytes(b"another export")
+    os.remove(prep / "prepared_maps/dump/source.json")
+    assert main("source", prep / "prepared_maps/dump") == 0
+    assert main("check", prep, "sdf,dump,dump_pcd") == 2
+    assert "not compiled from the export of dump" in capsys.readouterr().err
+    resource(prep, "dump_pcd")
+    (prep / "prepared_maps/dump_pcd/map_frame.json").write_text('{"other": 1}')
+    resource(prep, "dump_pcd")
+    assert main("check", prep, "sdf,dump,dump_pcd") == 2
+    assert "differ in map_frame_sha256" in capsys.readouterr().err
+    (prep / "map.pcd").write_bytes(b"another recording")
+    assert main("check", prep, "sdf") == 2
+    assert "sdf was not compiled from" in capsys.readouterr().err
+
+
+def test_source_refuses_what_it_cannot_describe(prep, capsys):
+    base = prep / "prepared_maps"
+    assert main("source", base / "dump") == 2  # exists
+    for name in bench_maps.PREPARED:
+        os.remove(base / name / "source.json")
+    assert main("source", base / "sdf") == 2 and main("source", base / "dump", "--source-pcd", prep / "map.pcd") == 2
+    (base / "dump" / "map" / "map_index.json").write_text(json.dumps({"num_submaps": 7}))
+    assert main("source", base / "dump") == 2
+    assert "not a GLIM dump" in capsys.readouterr().err
+    os.remove(base / "dump_pcd" / "map" / "map_index.json")
+    assert main("source", base / "dump_pcd", "--source-pcd", base / "dump/map_export.pcd") == 2
+    os.remove(base / "dump" / "map_frame.json")
+    os.remove(base / "dump" / "map" / "map_index.json")
+    assert main("source", base / "dump") == 2
+    assert not list(base.glob("*/source.json"))
+    assert main("check", prep, "sdf") == 2
+
+
+def test_a_prepared_session_gives_every_run_its_reference_and_skips_ndt_on_the_dump(session, tmp_path, prep):
+    import shutil
+
+    out = tmp_path / "srepo" / "out" / "t"
+    shutil.copytree(prep / "prepared_maps", out / "prepared_maps", dirs_exist_ok=True)
+    shutil.copy(prep / "traj_gt.txt", out)
+    shutil.rmtree(out / "scenarios")  # not needed
+    done, log, stubs = session("t", "1", "sdf,dump,dump_pcd", SIM_BENCH_GPU="1")
+    assert done.returncode == 0, done.stderr
+    runs = [re.sub(r".*bench_run.sh /ws/out/t ", "", line) for line in log if "bench_run.sh" in line]
+    ndt = ("lidarloc", "lidarloc_noimu")
+    assert runs == [f"{m} 1 {v} --gt /ws/out/t/bench/maps/{v}/traj_gt.txt" for v in ("sdf", "dump", "dump_pcd")
+                    for m in ("glim", "lidarloc", "lidarloc_noimu", "glim_gpu") if v != "dump" or m not in ndt]
+    assert json.loads((stubs / "host.json").read_text())["variants"] == ["sdf", "dump", "dump_pcd"]
+    done, log, stubs = session("t", "1", "sdf,dump", SIM_BENCH_GPU="1")
+    assert (done.returncode, log) == (2, [])
+
+
+def test_a_session_on_world_variants_has_no_reference(session):
+    done, log, _ = session("t", "1", "walls")
+    assert done.returncode == 0 and not any("bench_run.sh" in line and "--gt" in line for line in log)
