@@ -9,6 +9,7 @@
   bench_maps.py finish  <run dir> <expected clouds> <node exited: 0|1>
   bench_maps.py load    <out> <method> <run> <variant> <load before> <load after> [--status <text>]
   bench_maps.py foreign <out> <name>...
+  bench_maps.py source  <prepared dir> [--source-pcd <pcd>]
 
 <out> is the sim_eval.sh output directory; its scenarios/mapchange_maps/variants.json comes from
 scripts/sim_scenarios.sh <name> mapchange. <variants> is a comma list of variant names of world_variant.py;
@@ -31,13 +32,20 @@ baseline image).
 - load appends the load averages before and after a run to bench/host.json ("loads", every run of the session;
   <variant> is empty without maps and then null). With --status (a run that was not started: "not run: load")
   the entry has "status" and the loads are those of the last reading before it gave up (after: []).
-- ref adds gt_sha256 and finish adds tile_warning to a run that got --gt (bench_run.sh).
+- source writes source.json (hashes) into <out>/prepared_maps/<name>, a map made before the session, with <name>
+  sdf (the map of the recording itself, then the control instead of `same`), dump (the map directory as GLIM wrote it)
+  or dump_pcd (the export of dump, compiled). The directory holds map/, map_export.pcd, traj_gt.txt (the reference of
+  the recording in the frame of the map) and, for the two dumps, map_frame.json. check exits 2 when a file is missing or
+  does not match, the reference is not that of this recording, or dump_pcd was not compiled from the export of dump;
+  prepare copies the files. They are not mixed with variant names. In such a session every map has traj_gt.txt,
+  its sha256 and frame in map.json, check prints a second line `no_ndt=<the maps without an NDT run>`, and ref adds gt_sha256.
 - foreign writes the names of the unexpected (or missing) containers to host.json ("foreign_containers"), the
   reason the session stopped (scripts/bench_session.sh).
 """
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -51,6 +59,9 @@ METHODS = ("glim", "glim_gpu", "lidarloc", "lidarloc_noimu")
 COMPILER = "/ws/build/core/tools/map_compiler"
 # localize.sh's arguments; --num-threads 1 is not needed for a reproducible compile since #106 (docs/maps.md)
 COMPILER_ARGS = ["--grid-size", "50", "--voxel-size", "0.1", "--num-threads", "1", "--export-pcd"]
+
+PREPARED = {"sdf": "world", "dump": "map", "dump_pcd": "map"}  # the frame of their reference
+NDT_AS = {"dump": "dump_pcd"}  # no NDT run on dump: its cloud would be that of dump_pcd
 TILE_WARNING = "map tiles are within map_search_radius"  # the tile count warning in node.log
 
 
@@ -83,12 +94,192 @@ def parse_variants(text):
     for name in names:
         if not NAME.match(name):
             raise SetupError(f"bad variant name {name!r} (lowercase letters, digits and _)")
+    if any(name in PREPARED for name in names):
+        if not all(name in PREPARED for name in names):
+            raise SetupError("prepared maps and world_variant.py variants are not mixed in a session")
+        return names if "sdf" in names else ["sdf"] + names
     return names if "same" in names else ["same"] + names
 
 
+def read_poses(path):
+    """(stamp text, position, quaternion x y z w) of every row of a TUM file."""
+    with open(path) as handle:
+        rows = [line.split() for line in handle if line.strip() and not line.startswith("#")]
+    if not rows or any(len(row) != 8 for row in rows):
+        raise SetupError(f"{path}: not a TUM trajectory")
+    try:
+        poses = [(row[0], [float(v) for v in row[1:4]], [float(v) for v in row[4:]]) for row in rows]
+    except ValueError as error:
+        raise SetupError(f"{path}: {error}")
+    if not all(math.isfinite(v) for _, p, q in poses for v in p + q):
+        raise SetupError(f"{path}: a value is not finite")
+    if any(abs(math.hypot(*q) - 1.0) > 1e-3 for _, _, q in poses):
+        raise SetupError(f"{path}: a quaternion is not a unit quaternion")
+    return poses
+
+
+def quat_mul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]
+
+
+def quat_inv(q):
+    n = sum(v * v for v in q)
+    return [-q[0] / n, -q[1] / n, -q[2] / n, q[3] / n]
+
+
+def read_frame(path):
+    """(translation, quaternion x y z w) of T_map_world in map_frame.json (scripts/fit_map_frame.py)."""
+    try:
+        with open(path) as handle:
+            entry = json.load(handle)["T_map_world"]
+        t, q = ([float(v) for v in entry[key]] for key in ("translation", "quaternion_xyzw"))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise SetupError(f"{path}: no T_map_world with translation and quaternion_xyzw ({error!r})")
+    if len(t) != 3 or len(q) != 4 or not all(math.isfinite(v) for v in t + q) or abs(math.hypot(*q) - 1.0) > 1e-3:
+        raise SetupError(f"{path}: T_map_world is not a finite translation and a unit quaternion")
+    return t, q
+
+
+def check_moved(moved, original, frame):
+    """Every pose of the reference `moved` is T_map_world (map_frame.json) * T_world_imu (the same row of `original`)
+    within 1e-5 m and 1e-5 rad, the stamps are the same, and `moved` is not in the frame of `original`."""
+    a, b, (shift, turn) = read_poses(moved), read_poses(original), read_frame(frame)
+    if [row[0] for row in a] != [row[0] for row in b]:
+        raise SetupError(f"{moved}: the stamps differ from {original}: not the reference of this recording")
+    if a == b or (math.hypot(*shift) < 1e-5 and math.hypot(*turn[:3]) < 1e-5):
+        raise SetupError(f"{moved}: not in the frame of the map (equal to {original})")
+
+    def moved_by(p):
+        return quat_mul(quat_mul(turn, p + [0.0]), quat_inv(turn))[:3]
+
+    for (stamp, p, q), (_, p0, q0) in zip(a, b):
+        off = math.dist(p, [x + y for x, y in zip(moved_by(p0), shift)])
+        rest = quat_mul(quat_inv(quat_mul(turn, q0)), q)
+        angle = 2.0 * math.atan2(math.hypot(*rest[:3]), abs(rest[3]))
+        if not (off <= 1e-5 and angle <= 1e-5):
+            raise SetupError(f"{moved}: not the reference of this recording after T_map_world of {frame} (at {stamp}: "
+                             f"{off:.6f} m, {angle:.6f} rad)")
+
+
+def hashes(base, name):
+    """The hashes of a prepared map directory."""
+    found = {"frame": PREPARED[name], "map_tree_sha256": tree_sha256(os.path.join(base, "map")),
+             "export_sha256": sha256_file(os.path.join(base, "map_export.pcd")),
+             "gt_sha256": sha256_file(os.path.join(base, "traj_gt.txt"))}
+    if PREPARED[name] == "map":
+        found["map_frame_sha256"] = sha256_file(os.path.join(base, "map_frame.json"))
+    return found
+
+
+def check_layout(base, name):
+    """A dump is a dump (graph.txt or 000000/, no index: the node loads what GLIM wrote), the others are compiled."""
+    index = os.path.isfile(os.path.join(base, "map", "map_index.json"))
+    if index == (name == "dump") or count_submaps(os.path.join(base, "map")) in (None, 0):
+        raise SetupError(f"{base}/map is not {'a GLIM dump' if name == 'dump' else 'a compiled map'}")
+
+
+def write_source(base, source_pcd):
+    name = os.path.basename(os.path.abspath(base))
+    if name not in PREPARED:
+        raise SetupError(f"{base}: the directory must be named {', '.join(PREPARED)}")
+    if (source_pcd is None) != (name == "dump"):
+        raise SetupError(f"{name}: --source-pcd (the PCD it was compiled from) is for sdf and dump_pcd, which need it")
+    if os.path.exists(os.path.join(base, "source.json")):
+        raise SetupError(f"{base}/source.json exists")
+    try:
+        check_layout(base, name)
+        record = dict(variant=name, **hashes(base, name))
+        if source_pcd:
+            record["source_pcd_sha256"] = sha256_file(source_pcd)
+    except OSError as error:
+        raise SetupError(str(error))
+    write_json(os.path.join(base, "source.json"), record)
+
+
+def check_prepared(out, names):
+    """{name: source.json} of the prepared maps of the list, checked against their files and the recording."""
+    sources = {}
+    for name in (n for n in names if n in PREPARED):
+        base = os.path.join(out, "prepared_maps", name)
+        try:
+            with open(os.path.join(base, "source.json")) as handle:
+                source = sources[name] = json.load(handle)
+            check_layout(base, name)
+            found = hashes(base, name)
+        except (OSError, ValueError) as error:
+            raise SetupError(f"{base}: {error} (bench_maps.py source)")
+        wrong = [k for k, v in dict(found, variant=name).items() if source.get(k) != v]
+        if wrong:
+            raise SetupError(f"{base} does not match its source.json: {', '.join(wrong)}")
+        gt, own = os.path.join(base, "traj_gt.txt"), os.path.join(out, "traj_gt.txt")
+        if PREPARED[name] == "map":
+            check_moved(gt, own, os.path.join(base, "map_frame.json"))
+        elif found["gt_sha256"] != sha256_file(own):
+            raise SetupError(f"{gt} differs from {own}")
+    if "sdf" in sources and sources["sdf"].get("source_pcd_sha256") != sha256_file(os.path.join(out, "map.pcd")):
+        raise SetupError(f"sdf was not compiled from {out}/map.pcd")
+    for name, other in NDT_AS.items():
+        if name not in sources:
+            continue
+        if other not in sources:
+            raise SetupError(f"{name} needs {other} in the list (its NDT runs)")
+        if sources[other].get("source_pcd_sha256") != sources[name]["export_sha256"]:
+            raise SetupError(f"{other} was not compiled from the export of {name}")
+        wrong = [k for k in ("gt_sha256", "map_frame_sha256") if sources[other][k] != sources[name][k]]
+        if wrong:
+            raise SetupError(f"{name} and {other} differ in {', '.join(wrong)}")
+    return sources
+
+
+def count_submaps(map_dir):
+    """The submaps of a compiled map or a GLIM dump, None when it cannot be read."""
+    try:
+        if os.path.isfile(os.path.join(map_dir, "map_index.json")):
+            with open(os.path.join(map_dir, "map_index.json")) as handle:
+                return int(json.load(handle)["num_submaps"])
+        if os.path.isfile(os.path.join(map_dir, "graph.txt")):
+            with open(os.path.join(map_dir, "graph.txt")) as handle:
+                key, value = handle.readline().split()[:2]
+            return int(value) if key == "num_submaps:" else None
+        return sum(1 for name in os.listdir(map_dir) if re.fullmatch(r"\d{6}", name))
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def count_points(pcd):
+    """POINTS of the header of a PCD, None when there is none."""
+    with open(pcd, "rb") as handle:
+        for _ in range(20):
+            words = handle.readline().split()
+            if words[:1] == [b"POINTS"]:
+                return int(words[1])
+    return None
+
+
+def copy_prepared(given, base, source):
+    """Copy a prepared map to bench/maps and write its map.json."""
+    name = source["variant"]
+    shutil.copytree(os.path.join(given, "map"), os.path.join(base, "map"))
+    for file in ("map_export.pcd", "traj_gt.txt") + (("map_frame.json",) if PREPARED[name] == "map" else ()):
+        shutil.copy(os.path.join(given, file), base)
+    found = hashes(base, name)
+    write_json(os.path.join(base, "map.json"), {
+        "variant": name, "removed": [], "added": [], "export_sha256": found["export_sha256"],
+        "map_tree_sha256": found["map_tree_sha256"], "frame": found["frame"], "gt_sha256": found["gt_sha256"],
+        "submaps": count_submaps(os.path.join(base, "map")), "points": count_points(os.path.join(base, "map_export.pcd")),
+        "source": source, **({"ndt_as": NDT_AS[name]} if name in NDT_AS else {})})
+
+
 def check(out, text):
-    """Validate the names and the PCDs; returns the list of names and the records of variants.json."""
+    """Validate the names and the maps; returns the list of names, the records of variants.json and those of the
+    prepared maps (one of the two is empty)."""
     names = list(dict.fromkeys(parse_variants(text)))
+    sources = check_prepared(out, names)
+    if sources:
+        return names, {}, sources
     root = os.path.join(out, "scenarios", "mapchange_maps")
     try:
         with open(os.path.join(root, "variants.json")) as handle:
@@ -105,7 +296,7 @@ def check(out, text):
             raise SetupError(f"{pcd} does not match its sha256 in variants.json")
     if sha256_file(os.path.join(root, "same", "map.pcd")) != sha256_file(os.path.join(out, "map.pcd")):
         raise SetupError(f"the `same` PCD differs from {out}/map.pcd: variants.json is not of this recording")
-    return names, records
+    return names, records, sources
 
 
 def paths(out, method, run, variant=None):
@@ -119,6 +310,8 @@ def paths(out, method, run, variant=None):
                 "run_dir": os.path.join(out, "bench", method, f"run{run}")}
     if not NAME.match(variant):
         raise SetupError(f"bad variant name {variant!r}")
+    if variant in NDT_AS and method.startswith("lidarloc"):
+        raise SetupError(f"no {method} run on {variant}: it would be the one on {NDT_AS[variant]}")
     base = os.path.join(out, "bench", "maps", variant)
     return {"map": os.path.join(base, "map"), "export": os.path.join(base, "map_export.pcd"),
             "run_dir": os.path.join(base, method, f"run{run}")}
@@ -127,12 +320,15 @@ def paths(out, method, run, variant=None):
 def prepare(out, text, compiler=COMPILER):
     maps = os.path.join(out, "bench", "maps")
     shutil.rmtree(maps, ignore_errors=True)  # first: whatever fails below, no earlier maps stay
-    names, records = check(out, text)
+    names, records, sources = check(out, text)
     compiler_sha = sha256_file(compiler)
     try:
         for name in names:
             base = os.path.join(maps, name)
             os.makedirs(base)
+            if name in sources:
+                copy_prepared(os.path.join(out, "prepared_maps", name), base, sources[name])
+                continue
             source = os.path.join(out, "scenarios", "mapchange_maps", name, "map.pcd")
             export = os.path.join(base, "map_export.pcd")
             with open(os.path.join(base, "map_compiler.log"), "w") as log:
@@ -293,13 +489,19 @@ def main(argv=None):
     for arg in ("out", "method", "run", "variant", "before", "after"):
         cmd.add_argument(arg)
     cmd.add_argument("--status")
+    cmd = sub.add_parser("source")
+    cmd.add_argument("base")
+    cmd.add_argument("--source-pcd")
     cmd = sub.add_parser("foreign")
     cmd.add_argument("out")
     cmd.add_argument("names", nargs="+")
     args = parser.parse_args(argv)
     try:
         if args.command == "check":
-            print("variants=" + ",".join(check(args.out, args.variants)[0]))
+            names, _, sources = check(args.out, args.variants)
+            print("variants=" + ",".join(names))
+            if sources:
+                print("no_ndt=" + ",".join(n for n in names if n in NDT_AS))
         elif args.command == "prepare":
             print("variants=" + ",".join(prepare(args.out, args.variants, args.compiler)))
         elif args.command == "paths":
@@ -311,6 +513,8 @@ def main(argv=None):
             print(count_messages(args.bag, args.topic))
         elif args.command == "finish":
             finish(args.run_dir, args.expected, args.node_exited)
+        elif args.command == "source":
+            write_source(args.base, args.source_pcd)
         elif args.command == "foreign":
             add_foreign(args.out, args.names)
         else:
