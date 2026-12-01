@@ -50,6 +50,10 @@ docker compose -f "${repo_root}/docker/sim/compose.yaml" run --rm ${tty_args[@]+
         --exclude "^rig\$" --no-download --density "${density}" --voxel "${voxel}" --seed 42 > "$1/pcd/${pcd}.log"
     done <<< "$2"' _ "/ws/out/${name}/map_sensitivity" "${jobs_list}"
 
+# What the results record about the code (the container has no usable git): the hash of the core tree and the image.
+# A later call with another core or image is refused unless MAP_SENSITIVITY_FORCE=1.
+core_tree="$(git -C "${repo_root}" rev-parse HEAD:glim_localization 2>/dev/null || true)"
+image_id="$(docker image inspect --format '{{.Id}}' "${GLIM_LOC_IMAGE:-glim_localization:dev}" 2>/dev/null || true)"
 force=()
 if [[ "${MAP_SENSITIVITY_FORCE:-}" == 1 ]]; then force=(--force); fi
 echo "sim_map_sensitivity: replaying on out/${name}"
@@ -60,6 +64,6 @@ exec "${repo_root}/scripts/docker_run.sh" bash -c '
     GLIM_LOC_CORE_TESTS=skip scripts/build_core.sh > "/ws/out/$1/build_core_map_sensitivity.log" 2>&1 \
       || { echo "FAIL: build_core.sh (out/$1/build_core_map_sensitivity.log)" >&2; exit 1; }
   fi
-  name="$1"; shift
+  name="$1"; export MAP_SENSITIVITY_CORE_TREE="$2" MAP_SENSITIVITY_IMAGE="$3"; shift 3
   env -u PYTHONPATH "${GLIM_LOC_PYTHON}" sim/scripts/map_sensitivity.py run "/ws/out/${name}" "$@"
-' _ "${name}" ${force[@]+"${force[@]}"} ${cases[@]+"${cases[@]}"}
+' _ "${name}" "${core_tree}" "${image_id}" ${force[@]+"${force[@]}"} ${cases[@]+"${cases[@]}"}

@@ -85,6 +85,9 @@ def test_frames_metrics_look_only_at_rows_from_the_settle_time():
     assert m["states_after_settle"] == {"TRACKING": 1, "DEGRADED": 1}
     assert m["inlier_min"] == 0.5 and m["inlier_mean"] == pytest.approx(0.7)
     assert m["max_tiles_used"] == 5
+    # exactly 3 s after the first estimate counts (integer nanoseconds, no float rounding)
+    edge = ms.frames_metrics(rows([(0.1, "TRACKING", 0.9, 1), (3.1, "DEGRADED", 0.5, 1)]))
+    assert edge["bad_rows_after_settle"] == 1
     early = ms.frames_metrics(rows([(0.1, "INITIALIZING", 0.0, 1), (2.0, "LOST", 0.0, 1), (3.5, "TRACKING", 0.9, 1)]))
     assert early["bad_rows_after_settle"] == 0
 
@@ -108,12 +111,14 @@ def case(verdict="pass", bad=0, reasons=()):
 
 
 def test_tile_reading():
-    assert ms.tile_reading({"base": case(), "grid20_k5": case("miss", reasons=["translation error max 0.2"])})["reading"] == "confirmed"
-    assert ms.tile_reading({"base": case(), "grid20_k5": case(bad=2)})["reading"] == "confirmed"
-    assert ms.tile_reading({"base": case(), "grid20_k5": case()})["reading"] == "not_confirmed"
-    assert ms.tile_reading({"base": case("miss"), "grid20_k5": case("miss")})["reading"] == "no_reading"
-    assert ms.tile_reading({"grid20_k5": case()})["reading"] == "no_reading"
-    assert ms.tile_reading({"base": case()})["reading"] == "no_reading"
+    assert ms.tile_reading({"base": case(), "grid20_k5": case("miss", reasons=["translation error max 0.2"])}, [])["reading"] == "confirmed"
+    assert ms.tile_reading({"base": case(), "grid20_k5": case(bad=2)}, [])["reading"] == "confirmed"
+    assert ms.tile_reading({"base": case(), "grid20_k5": case()}, [])["reading"] == "not_confirmed"
+    assert ms.tile_reading({"base": case(), "grid20_k5": case()}, ["traj_localization.txt: bytes differ"])["reading"] == "no_reading"
+    assert ms.tile_reading({"base": case(), "grid20_k5": case()}, None)["reading"] == "no_reading"
+    assert ms.tile_reading({"base": case("miss"), "grid20_k5": case("miss")}, [])["reading"] == "no_reading"
+    assert ms.tile_reading({"grid20_k5": case()}, [])["reading"] == "no_reading"
+    assert ms.tile_reading({"base": case()}, [])["reading"] == "no_reading"
 
 
 def test_max_tiles_within():
@@ -193,14 +198,18 @@ def write_stored_run(rec, traj="pose 1\n"):
         writer.writerow(["4000000000", "estimated", "TRACKING", "0.8", "3", "9.0", "9.0", "9.0"])
 
 
+def write_pcds(rec):
+    (rec / "config").joinpath("config_a.json").write_text(CONFIG_A.replace('"num_threads": 2', '"num_threads": 1'))
+    os.makedirs(rec / "map_sensitivity" / "pcd", exist_ok=True)
+    for name, _, _ in ms.sdf2map_jobs():
+        (rec / "map_sensitivity" / "pcd" / name).write_bytes(b"# .PCD v0.7\nPOINTS 42\nDATA binary\n")
+
+
 @pytest.fixture
 def recording(tmp_path, monkeypatch):
     rec = tmp_path / "yard"
     write_recording(rec)
-    (rec / "config").joinpath("config_a.json").write_text(CONFIG_A.replace('"num_threads": 2', '"num_threads": 1'))
-    os.makedirs(rec / "map_sensitivity" / "pcd")
-    for name, _, _ in ms.sdf2map_jobs():
-        (rec / "map_sensitivity" / "pcd" / name).write_bytes(b"# .PCD v0.7\nPOINTS 42\nDATA binary\n")
+    write_pcds(rec)
     return rec
 
 
@@ -255,3 +264,84 @@ def test_the_room_recording_is_refused(tmp_path, monkeypatch):
 
 def test_an_unknown_case_is_refused(recording, monkeypatch):
     assert run_main(recording, FakeTools(), monkeypatch, "grid99") == 2
+
+
+def test_force_may_stand_before_the_cases(recording, monkeypatch):
+    write_stored_run(str(recording))
+    assert run_main(recording, FakeTools(), monkeypatch, "base") == 0
+    tools = FakeTools()
+    monkeypatch.setattr(ms, "run", tools)
+    # the order of scripts/sim_map_sensitivity.sh: the recording, then --force, then the cases
+    assert ms.main(["run", str(recording), "--force", "grid20_k5", "base"]) == 0
+    assert [os.path.basename(c[0]) for c in tools.commands].count("map_compiler") == 2
+    assert ms.main(["run", str(recording), "grid20_k9", "--force"]) == 0
+
+
+def test_every_later_call_needs_a_good_base(recording, monkeypatch):
+    write_stored_run(str(recording), traj="other\n")
+    assert run_main(recording, FakeTools(), monkeypatch, "base") == 3  # base differs from the stored run
+    for cases in (("grid20_k5",), ("grid20_k5", "density_25"), ()):
+        tools = FakeTools()
+        assert run_main(recording, tools, monkeypatch, *cases) == 3
+        assert tools.commands == []
+    # no base recorded at all
+    other = recording.parent / "yard2"
+    write_recording(other)
+    write_pcds(other)
+    write_stored_run(str(other))
+    tools = FakeTools()
+    assert run_main(other, tools, monkeypatch, "grid20_k5") == 3 and tools.commands == []
+    # a base that misses
+    miss = recording.parent / "yard3"
+    write_recording(miss)
+    write_pcds(miss)
+    write_stored_run(str(miss))
+    assert run_main(miss, FakeTools(ate=0.3), monkeypatch, "base") == 3
+    tools = FakeTools()
+    assert run_main(miss, tools, monkeypatch, "grid20_k5") == 3 and tools.commands == []
+
+
+def test_results_of_another_core_or_image_are_not_reused(recording, monkeypatch):
+    write_stored_run(str(recording))
+    monkeypatch.setenv("MAP_SENSITIVITY_CORE_TREE", "aaa")
+    assert run_main(recording, FakeTools(), monkeypatch, "base") == 0
+    monkeypatch.setenv("MAP_SENSITIVITY_CORE_TREE", "bbb")
+    tools = FakeTools()
+    assert run_main(recording, tools, monkeypatch, "grid20_k5") == 2 and tools.commands == []
+    assert ms.main(["run", str(recording), "--force", "grid20_k5"]) == 0
+
+
+def test_the_argv_of_every_tool(recording, monkeypatch):
+    write_stored_run(str(recording))
+    tools = FakeTools()
+    assert run_main(recording, tools, monkeypatch, "base", "voxel_0p2", "grid20_k9") == 0
+    by_case = {}
+    work = str(recording / "map_sensitivity")
+    for cmd in tools.commands:
+        tool = os.path.basename(cmd[0])
+        if tool == "map_compiler":
+            case = os.path.basename(os.path.dirname(cmd[2]))
+            by_case[case] = {"compile": cmd}
+            current = case
+        elif tool == "glim_localization_replay":
+            by_case[current]["replay"] = cmd
+        else:
+            by_case[current]["evaluate"] = cmd
+    assert set(by_case) == {"base", "voxel_0p2", "grid20_k9"}
+    for name, tools_argv in by_case.items():
+        dest = os.path.join(work, "cases", name)
+        compile_cmd, replay, evaluate = tools_argv["compile"], tools_argv["replay"], tools_argv["evaluate"]
+        case_def = ms.case_by_name(name)
+        assert compile_cmd[1] == os.path.join(work, "pcd", ms.pcd_name(case_def["density"], case_def["voxel"]))
+        assert compile_cmd[2] == os.path.join(dest, "map") and compile_cmd[3:] == ms.compiler_args(case_def)
+        opt = lambda cmd, flag: cmd[cmd.index(flag) + 1]  # noqa: E731
+        assert opt(replay, "--config") == os.path.join(dest, "config")  # the derived config, not the recording's
+        assert opt(replay, "--map") == os.path.join(dest, "map")
+        assert opt(replay, "--data") == str(recording / "dataset")
+        assert opt(replay, "--out") == os.path.join(dest, "run")
+        assert replay[replay.index("--init-pose") + 1:] == ["4.000000000", "4.000000000", "1.000000000", "0", "0", "0", "1"]
+        assert opt(evaluate, "--est") == os.path.join(dest, "run", "traj_localization.txt")
+        assert opt(evaluate, "--frames") == os.path.join(dest, "run", "frames.csv")
+        assert opt(evaluate, "--gt") == str(recording / "dataset" / "traj_gt.txt")
+        assert (opt(evaluate, "--settle"), opt(evaluate, "--max-trans"), opt(evaluate, "--max-rot-deg")) == ("3", "0.05", "1")
+        assert "--allow-incomplete" not in evaluate

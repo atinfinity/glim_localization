@@ -166,13 +166,13 @@ def pcd_points(path):
 
 def frames_metrics(rows, settle_s=SETTLE_S):
     """From frames.csv rows (dicts): states and inlier ratio of the estimated frames from `settle_s` after the first estimate,
-    the largest tile count a frame used and the number of DEGRADED or LOST rows from then on."""
+    the largest tile count of a frame (num_tiles: the tiles kept by the map_min_overlap filter, not map_max_submaps) and the number of DEGRADED or LOST rows from then on."""
     estimated = [r for r in rows if r["result"] == "estimated"]
     states, inliers, bad = {}, [], 0
     if estimated:
-        t0 = int(estimated[0]["stamp_ns"]) * 1e-9
+        t0, cut = int(estimated[0]["stamp_ns"]), round(settle_s * 1e9)
         for r in estimated:
-            if int(r["stamp_ns"]) * 1e-9 - t0 < settle_s:
+            if int(r["stamp_ns"]) - t0 < cut:
                 continue
             states[r["state"]] = states.get(r["state"], 0) + 1
             inliers.append(float(r["inlier_ratio"]))
@@ -199,20 +199,20 @@ def judge(replay_exit, tracking_ratio, ate_max, rot_max, incomplete):
     return ("miss" if reasons else "pass"), reasons
 
 
-def tile_reading(cases):
+def tile_reading(cases, base_vs_stored):
     """Rule 5: is the defaults trap (tiles smaller than the search radius needs, k = 5) confirmed for accuracy in this world?
     cases: {name: record}. "confirmed" if grid20_k5 misses or has a DEGRADED or LOST row from 3 s on while base passes;
-    "not_confirmed" if it passes with none; "no_reading" when base is not a pass or grid20_k5 is missing."""
+    "not_confirmed" if it passes with none; "no_reading" unless base is a pass equal to the stored run (base_vs_stored == []) and grid20_k5 was run."""
     base, trap = cases.get("base"), cases.get("grid20_k5")
-    if not base or base.get("verdict") != "pass":
-        return {"reading": "no_reading", "why": "base is not a pass"}
+    if not base or base.get("verdict") != "pass" or base_vs_stored != []:
+        return {"reading": "no_reading", "why": "base is not a pass equal to the stored run"}
     if not trap or trap.get("verdict") not in ("pass", "miss"):
         return {"reading": "no_reading", "why": "grid20_k5 was not run"}
     if trap["verdict"] == "miss":
         return {"reading": "confirmed", "why": "grid20_k5 misses: " + "; ".join(trap.get("reasons") or [])}
     if trap.get("bad_rows_after_settle"):
         return {"reading": "confirmed", "why": f"{trap['bad_rows_after_settle']} DEGRADED or LOST rows from 3 s on"}
-    return {"reading": "not_confirmed", "why": "grid20_k5 passes with TRACKING only: the trap costs inlier ratio, not accuracy here"}
+    return {"reading": "not_confirmed", "why": "grid20_k5 passes (error limits kept) with TRACKING only; one recording, one seed, 50 m LiDAR range in a 60 x 40 m yard: this does not show the trap is harmless in a larger world or with a longer range"}
 
 
 def run(cmd, log, timeout):
@@ -325,15 +325,20 @@ def table(results):
 
 
 def write_results(work, results):
-    results["tile_reading"] = tile_reading(results["cases"])
-    with open(os.path.join(work, "results.json"), "w") as handle:
-        json.dump(results, handle, indent=2)
-        handle.write("\n")
-    with open(os.path.join(work, "results.md"), "w") as handle:
-        handle.write(table(results) + "\n\n")
-        base = results.get("base_vs_stored")
-        handle.write("base against the stored run: " + ("not compared" if base is None else "identical" if not base else "DIFFERS: " + "; ".join(base)) + "\n")
-        handle.write(f"tile reading (rule 5): {results['tile_reading']['reading']} ({results['tile_reading']['why']})\n")
+    results["tile_reading"] = tile_reading(results["cases"], results.get("base_vs_stored"))
+    base = results.get("base_vs_stored")
+    markdown = (table(results) + "\n\nbase against the stored run: "
+                + ("not compared" if base is None else "identical" if not base else "DIFFERS: " + "; ".join(base)) + "\n"
+                + f"tile reading (rule 5): {results['tile_reading']['reading']} ({results['tile_reading']['why']})\n")
+    for name, text in (("results.json", json.dumps(results, indent=2) + "\n"), ("results.md", markdown)):
+        with open(os.path.join(work, name + ".tmp"), "w") as handle:  # written whole, then moved over the old file
+            handle.write(text)
+        os.replace(os.path.join(work, name + ".tmp"), os.path.join(work, name))
+
+
+def good_base(results):
+    base = results["cases"].get("base")
+    return bool(base) and base.get("verdict") == "pass" and results.get("base_vs_stored") == []
 
 
 def main_run(args):
@@ -346,8 +351,16 @@ def main_run(args):
     names = sorted(set(names), key=CASE_NAMES.index)  # base first
     results_path = os.path.join(work, "results.json")
     results = read_json(results_path) if os.path.isfile(results_path) else {"cases": {}, "base_vs_stored": None}
+    provenance = {"core_tree": os.environ.get("MAP_SENSITIVITY_CORE_TREE", ""), "image": os.environ.get("MAP_SENSITIVITY_IMAGE", "")}
+    if "provenance" in results and results["provenance"] != provenance and not args.force:
+        print(f"map_sensitivity: the results were made with {results['provenance']}, this is {provenance}: use --force", file=sys.stderr)
+        return 2
+    results["provenance"] = provenance
     start = time.monotonic()
     for name in names:
+        if name != "base" and not good_base(results):  # also on a later call, before any other case
+            print("map_sensitivity: no recorded base that passes and equals the stored run: run base first", file=sys.stderr)
+            return 3
         if name in results["cases"] and not args.force:
             print(f"map_sensitivity: {name} has a result, not run again (--force)")
             continue
@@ -368,19 +381,19 @@ def main_run(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("jobs")
-    run_parser = sub.add_parser("run")
-    run_parser.add_argument("out", help="out/<name> of the yard recording")
-    run_parser.add_argument("cases", nargs="*", help=f"cases to run (default all): {', '.join(CASE_NAMES)}")
-    run_parser.add_argument("--build-dir", default="/ws/build/core")
-    run_parser.add_argument("--force", action="store_true", help="run a case again that has a result")
-    args = parser.parse_args(argv)
-    if args.command == "jobs":
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["jobs"]:
         for name, density, voxel in sdf2map_jobs():
             print(name, f"{density:g}", f"{voxel:g}")
         return 0
+    parser = argparse.ArgumentParser(prog="map_sensitivity.py run", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("out", help="out/<name> of the yard recording")
+    parser.add_argument("cases", nargs="*", help=f"cases to run (default all): {', '.join(CASE_NAMES)}")
+    parser.add_argument("--build-dir", default="/ws/build/core")
+    parser.add_argument("--force", action="store_true", help="run a case again that has a result")
+    if argv[:1] != ["run"]:
+        parser.error("the command is `jobs` or `run`")
+    args = parser.parse_intermixed_args(argv[1:])  # --force may stand between the recording and the cases
     try:
         return main_run(args)
     except (ValueError, KeyError) as error:

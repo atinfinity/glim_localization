@@ -163,7 +163,18 @@ Result of 2026-12-01 (one recording, sdf2map seed 42; details and provenance in 
 | `grid20_k9` | 589532 | 20 | 0.0046 / 0.0204 | 0.099 | 0.285 / 0.730 | up to 20 |
 | `grid50_k9` | 589532 | 6 | 0.0037 / 0.0080 | 0.070 | 0.906 / 0.961 | no |
 
-All ten pass, including the sparsest maps (density 25, or voxel 0.4 m with 38663 map points). Accuracy does not depend on the map density or voxel here; the largest maximum error among them is 0.0113 m. With 20 m tiles the maximum error rises to 0.0204 m (still a pass) and the lowest inlier ratio falls from 0.906 to 0.285, with `map_max_submaps` 5 or 9 alike, so by rule 5 the defaults trap is **not confirmed for accuracy** in this world: it costs inlier ratio, not accuracy. This is one recording of one world, with no timing, so it justifies no default change. `grid50_k9` gives the same trajectory bytes as `base`: the warning of `base` does not matter for accuracy here, because a frame never used more than 3 tiles (the `num_tiles` column; 5 at grid 20 for `k` 5 and 9).
+All ten pass, including the sparsest maps (density 25, or voxel 0.4 m with 38663 map points). The density and voxel cases stay inside the 0.05 m limit with a largest maximum error of 0.0113 m (`voxel_0p4`) and an rmse up to 0.0052 m (`density_25`), against 0.0080 m and 0.0037 m for `base`; none of them is a miss. With 20 m tiles the maximum error rises to 0.0204 m (rmse 0.0047 m) and the lowest inlier ratio falls from 0.906 to 0.285, for `map_max_submaps` 5 and 9 alike in these two columns; 3 frames of `grid20_k5` (at 36.4, 36.7 and 37.0 s) are below the `degraded_inlier_ratio` of 0.3 and stay `TRACKING`, because `degraded_frames` 5 needs consecutive frames. By rule 5 the defaults trap is **not confirmed** on this recording: `grid20_k5` passes with the error limits kept and `TRACKING` only. The bounds: LiDAR range 50 m, a yard of 60 x 40 m, one recording, one seed. This does not show that the trap is harmless in a larger world or with a longer range, it justifies no default change, and no timing was measured. `grid50_k9` gives the same trajectory bytes as `base`.
+
+**Why `k` 5 and 9 look alike (an observation on this recording, 4 extra replays on the `grid20` map, not part of the tool).** The `num_tiles` column of `frames.csv` and the inlier ratio count the tiles kept by the `map_min_overlap` filter (0.1, `map_factor_builder.cpp`), so `map_max_submaps` 9 is applied but the filter hides it. With the filter at 0.0 the number of tiles is 5 in every frame for `k` 5 and 9 for `k` 9:
+
+| `map_min_overlap` | `k` | tiles per frame (from 3 s) | inlier min / mean | ATE rmse / max [m] |
+| --- | --- | --- | --- | --- |
+| 0.1 (shipped; reproduces the published bytes) | 5 | 1 to 5 | 0.285 / 0.718 | 0.0047 / 0.0204 |
+| 0.1 | 9 | 1 to 5 | 0.285 / 0.730 | 0.0046 / 0.0204 |
+| 0.0 | 5 | 5 | 0.556 / 0.782 | 0.0045 / 0.0170 |
+| 0.0 | 9 | 9 | 0.768 / 0.889 | 0.0043 / 0.0086 |
+
+So with every tile counted, the nearest 5 tiles of the 20 m grid give a lower inlier ratio than 9, and the maximum error follows (0.0170 against 0.0086 m, `base`: 0.0080 m). One recording; no default change.
 
 ## Rendering
 
