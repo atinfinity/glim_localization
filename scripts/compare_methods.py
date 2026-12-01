@@ -727,9 +727,10 @@ def main_maps(args, gt):
         control = {"ok": None, "error": 'no passing glim run on "same": control not evaluated'}
         if not any(x["outcome"] == "error" for x in cells.get(("same", "glim"), {}).values()):
             unknown.append(control["error"])
+    unknown += [f"{key}: not recorded in host.json" for key in ("runs", "methods", "variants") if key not in host]
     errors = [f"{v}/{m}/{r}: {x['error']}" for (v, m), runs in cells.items() for r, x in runs.items() if x["outcome"] == "error"]
     report = {"settle_s": args.settle, "variants": variants, "methods": methods, "runs": run_names,
-              "expected_recorded": sorted(host), "session_valid": False if reasons else None if unknown else True,
+              "expected_recorded": sorted(host), "session_valid": False if reasons else None if unknown or errors else True,
               "session_invalid_reasons": reasons, "session_not_judged": unknown, "not_started": sorted("/".join(map(str, x)) for x in missing),
               "shifted_control": control, "errors": errors,
               "cells": {f"{v}/{m}": {"runs": runs, "summary": summarize(list(runs.values()))} for (v, m), runs in cells.items()}}
@@ -738,8 +739,10 @@ def main_maps(args, gt):
         handle.write("\n")
     text = maps_table(cells, variants, methods)
     text += ("\nSession: INVALID (load or harness), nothing is concluded:\n" if reasons else
-             "\nSession: CANNOT BE JUDGED, nothing is concluded:\n" if unknown else "\nSession: valid\n")
+             "\nSession: CANNOT BE JUDGED, nothing is concluded:\n" if unknown else
+             "\nSession: NOT COMPLETE, nothing is concluded:\n" if errors else "\nSession: valid\n")
     text += "".join(f"- {x}\n" for x in reasons) + "".join(f"- cannot be judged: {x}\n" for x in unknown)
+    text += f"- not complete: {len(errors)} runs are errors (below)\n" if errors else ""
     text += "".join(f"Not started (load), missing: {x}\n" for x in report["not_started"])
     text += f"Shifted control (glim, same): {'ok' if control['ok'] else 'FAILED' if control['ok'] is False else 'not evaluated'} {json.dumps({k: x for k, x in control.items() if k != 'ok'})}\n"
     text += expected_note(host, ("runs", "methods", "variants"))

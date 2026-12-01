@@ -369,6 +369,10 @@ def load_entry(variant, method, run, before="0.10", status=None):
 
 def write_host(tmp_path, loads, **extra):
     host = {"load_limit": 1.0, "expected_containers": [], "loads": loads}
+    runs = list((tmp_path / "bench" / "maps").glob("*/*/run*"))
+    if runs:  # what the session was started with
+        host.update(runs=max(int(r.name[3:]) for r in runs), methods=sorted({r.parent.name for r in runs}),
+                    variants=sorted({r.parent.parent.name for r in runs}))
     with open(tmp_path / "bench" / "host.json", "w") as handle:
         json.dump({k: v for k, v in dict(host, **extra).items() if v is not None}, handle)
 
@@ -557,6 +561,27 @@ def test_maps_received_columns_and_the_transport_loss_label(tmp_path, capsys):
     assert "| 3 incomplete |" in out and "unknown [0 of 3 runs]" in out and "transport loss" not in out
 
 
+def test_maps_only_an_incomplete_run_gets_the_label(tmp_path, capsys):
+    off, gone = (lambda i: (0.1 * i + 0.3, 0, 1, 0, 0, 0, 1)), (lambda i: (0.1 * i + 2, 0, 1, 0, 0, 0, 1))
+    args = make_maps(tmp_path, bad={("walls", "glim", "run1"): {"pose": off}, ("walls", "glim", "run2"): {"pose": gone}})
+    for k in (1, 2, 3):
+        set_input(tmp_path, "walls", "glim", f"run{k}", 101)  # a known count of 0 received without a pose
+    assert compare_methods.main(args) == 0
+    assert "transport loss" not in capsys.readouterr().out
+    cell = report_of(tmp_path)["cells"]["walls/glim"]
+    assert cell["summary"]["outcomes"] == {"inaccurate": 1, "diverged": 1, "pass": 1}
+    assert not any("label" in r for r in cell["runs"].values())
+
+
+def test_maps_with_an_error_the_session_is_not_complete(tmp_path, capsys):
+    args = make_maps(tmp_path)
+    os.remove(tmp_path / "bench" / "maps" / "walls" / "glim" / "run2" / "resources.json")
+    assert compare_methods.main(args) == 1
+    out = capsys.readouterr().out
+    assert "Session: NOT COMPLETE" in out and "not complete: 1 runs are errors" in out and "Session: valid" not in out
+    assert report_of(tmp_path)["session_valid"] is None
+
+
 def test_maps_missing_run_or_method_is_an_error(tmp_path, capsys):
     args = make_maps(tmp_path)
     import shutil
@@ -699,8 +724,11 @@ def test_host_json_lists_the_expected_runs_and_methods(tmp_path):
 
 def test_maps_host_json_lists_the_expected_runs_and_variants(tmp_path, capsys):
     args = make_maps(tmp_path)
-    assert compare_methods.main(args) == 0
-    assert "not recorded in host.json" in capsys.readouterr().out
+    for key in ("runs", "methods", "variants"):
+        write_host(tmp_path, all_loads(), **{key: None})
+        assert compare_methods.main(args) == 3 and report_of(tmp_path)["session_valid"] is None
+        out = capsys.readouterr().out
+        assert "CANNOT BE JUDGED" in out and f"cannot be judged: {key}: not recorded in host.json" in out
     json.dump({"runs": 4, "methods": ["glim", "lidarloc", "lidarloc_noimu"], "variants": ["same", "walls", "added"]},
               open(tmp_path / "bench" / "host.json", "w"))
     assert compare_methods.main(args) == 1
