@@ -27,11 +27,22 @@ above (BLOCK_S = 600 s each: seconds 0..599, 600..1199, ... of the stamps relati
 samples, as above). "Grows" = the last block value is more than 10 % above the first AND at least 4 of the 5 steps
 from one block value to the next go up (strictly); otherwise "bounded" (over the length of the run). A series that
 does not reach 3590 s is "no_data". Prediction: bounded (the rise of the first 10 min is the allocator filling up).
-Standard library only.
+
+The third mode, "judge-node" (issue 146, docs/sim_eval.md "Node memory"), judges the ROS 2 node of a benchmark run
+(sim/scripts/bench_run.sh) with the "hour" rule above, unchanged, on a series that is already in data time: the node is
+fed at rate 1.0, so a sample's data time is its monotonic time minus the receive time of the first cloud (times --rate
+when the player ran slower: 0.5 is half a data second per wall second). Block 0 starts at the first cloud. Only the RSS of the node executable is judged.
+A run is "invalid" (never "bounded") with the reasons listed unless every block holds: at least 95 % of its scans have
+a pose, p95 of the latency below 100 ms, no LOST in the diagnostics (sim/scripts/diag_log.py), samples and diagnostics
+present, and the whole run has ATE of at most 0.1 m and 1 deg, the node did not exit, and the run reaches the end.
+Mode "pilot" is one block of 300 s and has only that gate ("pilot_pass" or "invalid"). Exit code: 0 bounded or
+pilot_pass, 1 grows, 3 invalid. Standard library only.
 """
 import argparse
+import bisect
 import csv
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -208,6 +219,196 @@ def judge_hour(seconds):
             "block_median_mib": [statistics.median(b) / 1024.0 for b in blocks]}
 
 
+NODE_MODES = {"hour": (BLOCK_S, HOUR_BLOCKS), "pilot": (300, 1)}  # block length [data s], number of blocks
+NODE_POSE_PERCENT = 95
+NODE_P95_MS = 100.0
+NODE_ATE_TRANS_M = 0.1
+NODE_ATE_ROT_DEG = 1.0
+NODE_STAMP_TOL_NS = 1000000
+NODE_END_SLACK_S = 10
+NODE_MAX_GAP_S = 10  # in every block: the largest gap of RSS samples, diagnostics entries and clouds, edges included
+
+
+class Invalid(Exception):
+    """A file of the run is missing or malformed: the run is invalid, with this reason."""
+
+
+def read_columns(path, columns):
+    """Rows of a CSV as tuples of int/float for the named columns; Invalid for a missing file or column."""
+    try:
+        with open(path, newline="") as handle:
+            reader = csv.DictReader(handle)
+            missing = [c for c in columns if c not in (reader.fieldnames or [])]
+            if missing:
+                raise Invalid(f"{os.path.basename(path)} has no column {', '.join(missing)}")
+            return [tuple(int(row[c]) for c in columns) for row in reader]
+    except OSError as error:
+        raise Invalid(f"cannot read {os.path.basename(path)}: {error.strerror}")
+    except (ValueError, TypeError):
+        raise Invalid(f"{os.path.basename(path)} has a row that is not numbers")
+
+
+def read_node_run(run_dir):
+    """{"rss": [(monotonic ns, kB)], "clouds": [(stamp, recv)], "poses": [(stamp, recv)], "node_exited": bool}."""
+    try:
+        with open(os.path.join(run_dir, "resources.json")) as handle:
+            resources = json.load(handle)
+        rss = [(int(ns), int(kb)) for ns, kb in resources["rss_kb"] if kb is not None]
+    except OSError:
+        raise Invalid("resources.json is missing (the run is not complete)")
+    except (ValueError, KeyError, TypeError):
+        raise Invalid("resources.json has no usable rss_kb series")
+    return {"rss": rss, "node_exited": bool(resources.get("node_exited")),
+            "clouds": read_columns(os.path.join(run_dir, "clouds.csv"), ("stamp_ns", "recv_ns")),
+            "poses": read_columns(os.path.join(run_dir, "poses.csv"), ("stamp_ns", "recv_ns"))}
+
+
+def read_diag(path):
+    """Entries of the diagnostics log (diag_log.py), one JSON object per line: recv_ns and state / received / missing_by_stamp."""
+    entries = []
+    try:
+        with open(path) as handle:
+            for line in handle:
+                if line.strip():
+                    entry = json.loads(line)
+                    entries.append(dict(entry, recv_ns=int(entry["recv_ns"])))
+    except OSError:
+        raise Invalid("the diagnostics log is missing")
+    except (ValueError, KeyError, TypeError):
+        raise Invalid("the diagnostics log has a line that is not an entry")
+    return sorted(entries, key=lambda e: e["recv_ns"])
+
+
+def read_ate(path):
+    """(max translation error [m], max rotation error [deg]) of an evaluate.py eval.json."""
+    try:
+        with open(path) as handle:
+            errors = json.load(handle)["errors"]
+        return float(errors["ate_trans_m"]["max"]), float(errors["ate_rot_deg"]["max"])
+    except OSError:
+        raise Invalid("eval.json is missing")
+    except (ValueError, KeyError, TypeError):
+        raise Invalid("eval.json has no ATE maxima")
+
+
+def pose_receive_times(clouds, poses, tol_ns=NODE_STAMP_TOL_NS):
+    """For every cloud, in the order of its stamp: (stamp, recv_ns, receive time of its pose or None). A pose belongs to the
+    cloud of the nearest stamp within tol_ns, each cloud takes the first pose that arrives (as compare_methods.latency)."""
+    ordered = sorted(clouds)
+    stamps = [c[0] for c in ordered]
+    taken = {}
+    for stamp, recv in poses:
+        i = bisect.bisect_left(stamps, stamp)
+        near = [j for j in (i - 1, i) if 0 <= j < len(stamps)]
+        best = min(near, key=lambda j: abs(stamps[j] - stamp)) if near else None
+        if best is not None and abs(stamps[best] - stamp) <= tol_ns and best not in taken:
+            taken[best] = recv
+    return [(c[0], c[1], taken.get(i)) for i, c in enumerate(ordered)]
+
+
+def percentile(values, q):
+    """Linear interpolation between the closest ranks (numpy's default)."""
+    v = sorted(values)
+    k = (len(v) - 1) * q / 100.0
+    lo = int(math.floor(k))
+    hi = min(lo + 1, len(v) - 1)
+    return v[lo] + (v[hi] - v[lo]) * (k - lo)
+
+
+def largest_gap(times, lo, hi):
+    """The largest gap of the sorted times inside [lo, hi), counting the two edges of the interval as points."""
+    pts = [lo] + sorted(t for t in times if lo <= t < hi) + [hi]
+    return max(b - a for a, b in zip(pts, pts[1:]))
+
+
+def judge_node(run, diag, ate, mode="hour", rate=1.0):
+    """The rule and the validity gate on one run (see the docstring). Returns a dict with "outcome" and "reasons"."""
+    block_s, count = NODE_MODES[mode]
+    total = block_s * count
+    reasons = []
+    result = {"mode": mode, "rate": rate, "block_s": block_s, "blocks": [], "reasons": reasons}
+    if not run["clouds"]:
+        reasons.append("the run has no clouds")
+        result["outcome"] = "invalid"
+        return result
+    origin = min(r for _, r in run["clouds"])
+    data_t = lambda ns: (ns - origin) / 1e9 * rate
+    if run["node_exited"]:
+        reasons.append("the node exited during the run")
+    if not all(math.isfinite(v) for v in ate):
+        reasons.append(f"ATE is not a finite number ({ate[0]}, {ate[1]})")
+    final_counted = [e for e in diag if e.get("received") is not None]
+    if any(b["received"] < a["received"] for a, b in zip(final_counted, final_counted[1:])):
+        reasons.append("the received count of the diagnostics goes backwards (the node restarted?)")
+    final = final_counted[-1] if final_counted else None
+    result["received_total"] = final["received"] if final else None
+    result["missing_by_stamp_total"] = final.get("missing_by_stamp") if final else None
+    rss_times = [data_t(ns) for ns, _ in run["rss"]]
+    cloud_times = [data_t(recv) for _, recv in run["clouds"]]
+    diag_times = [data_t(e["recv_ns"]) for e in diag]
+    series = [(data_t(ns), kb) for ns, kb in run["rss"] if data_t(ns) >= 0]
+    seconds = per_second(series)
+    paired = pose_receive_times(run["clouds"], run["poses"])
+    scans = [(data_t(recv), pose) for _, recv, pose in paired]
+    last_scan = max(t for t, _ in scans)
+    last_rss = seconds[-1][0] if seconds else 0
+    if last_scan < total - NODE_END_SLACK_S or last_rss < total - NODE_END_SLACK_S:
+        reasons.append(f"short run: the last cloud is at {last_scan:.0f} s and the last RSS sample at {last_rss} s of {total} s")
+    latencies = [(t, (pose - recv) * 1e-6) for (t, _), (_, recv, pose) in zip(scans, paired) if pose is not None]
+    previous = 0
+    for b in range(count):
+        lo, hi = b * block_s, (b + 1) * block_s
+        in_block = [pose for t, pose in scans if lo <= t < hi]
+        lat = [ms for t, ms in latencies if lo <= t < hi]
+        values = [v for s, v in seconds if lo <= s < hi]
+        entries = [e for e in diag if lo <= data_t(e["recv_ns"]) < hi]
+        states = [e["state"] for e in entries if "state" in e]
+        # the last block takes the FINAL entry of the log, the others the last one before their end
+        counted = [e for e in final_counted if b == count - 1 or data_t(e["recv_ns"]) < hi]
+        received = counted[-1]["received"] if counted else None
+        block = {"block": b, "scans": len(in_block), "scans_with_pose": sum(p is not None for p in in_block),
+                 "rss_max_mib": max(values) / 1024.0 if values else None, "rss_seconds": len(values),
+                 "latency_p95_ms": percentile(lat, 95) if lat else None, "lost_states": states.count("LOST"),
+                 "states_seen": len(states), "received_total": received,
+                 "received_in_block": None if received is None else received - previous,
+                 "missing_by_stamp_total": counted[-1].get("missing_by_stamp") if counted else None}
+        previous = received if received is not None else previous
+        result["blocks"].append(block)
+        if not in_block:
+            reasons.append(f"block {b}: no scan")
+        elif block["scans_with_pose"] * 100 < NODE_POSE_PERCENT * len(in_block):
+            reasons.append(f"block {b}: {block['scans_with_pose']} of {len(in_block)} scans have a pose (below {NODE_POSE_PERCENT} %)")
+        if not values:
+            reasons.append(f"block {b}: no RSS sample")
+        if not lat:
+            reasons.append(f"block {b}: no latency (no scan with a pose)")
+        elif not block["latency_p95_ms"] < NODE_P95_MS:
+            reasons.append(f"block {b}: latency p95 {block['latency_p95_ms']:.1f} ms is not below {NODE_P95_MS:.0f} ms")
+        if not states:
+            reasons.append(f"block {b}: no status in the diagnostics")
+        if block["lost_states"]:
+            reasons.append(f"block {b}: the status was LOST {block['lost_states']} times")
+        if received is None:
+            reasons.append(f"block {b}: no received count in the diagnostics")
+        for what, times in (("RSS samples", rss_times), ("diagnostics entries", diag_times), ("clouds", cloud_times)):
+            gap = largest_gap(times, lo, hi)
+            block["largest_gap_" + what.split()[0].lower() + "_s"] = gap
+            if gap > NODE_MAX_GAP_S:
+                reasons.append(f"block {b}: a gap of {gap:.1f} s between {what} (edges included, limit {NODE_MAX_GAP_S} s)")
+    if ate[0] > NODE_ATE_TRANS_M or ate[1] > NODE_ATE_ROT_DEG:
+        reasons.append(f"ATE max {ate[0]:.4f} m / {ate[1]:.3f} deg is above {NODE_ATE_TRANS_M} m / {NODE_ATE_ROT_DEG} deg")
+    result["ate_max_m_deg"] = list(ate)
+    if reasons:
+        result["outcome"] = "invalid"
+    elif mode == "pilot":
+        result["outcome"] = "pilot_pass"
+    else:
+        rule = judge_hour(seconds)
+        result["hour"] = rule
+        result["outcome"] = rule["outcome"]
+    return result
+
+
 def judge(samples_path, frames_path, rule="long"):
     samples = read_samples(samples_path)
     frames = read_frames(frames_path)
@@ -226,7 +427,7 @@ def judge(samples_path, frames_path, rule="long"):
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="mode", required=True)
+    sub = parser.add_subparsers(dest="verb", required=True)
     p_run = sub.add_parser("run")
     p_run.add_argument("--out", required=True)
     p_run.add_argument("--interval", type=float, default=0.2)
@@ -236,8 +437,27 @@ def main(argv):
     p_judge.add_argument("--frames", required=True)
     p_judge.add_argument("--out")
     p_judge.add_argument("--rule", choices=("long", "hour"), default="long")
+    p_node = sub.add_parser("judge-node")
+    p_node.add_argument("--run", required=True, help="a run directory of bench_run.sh (resources.json, clouds.csv, poses.csv)")
+    p_node.add_argument("--diag", required=True, help="the log of sim/scripts/diag_log.py")
+    p_node.add_argument("--eval", required=True, help="eval.json of scripts/evaluate.py for the run")
+    p_node.add_argument("--mode", choices=sorted(NODE_MODES), default="hour")
+    p_node.add_argument("--rate", type=float, default=1.0, help="the playback rate (data seconds per wall second; 0.5 = half speed)")
+    p_node.add_argument("--out")
     args = parser.parse_args(argv)
-    if args.mode == "run":
+    if args.verb == "judge-node":
+        if not args.rate > 0:
+            parser.error("--rate must be positive")
+        try:
+            result = judge_node(read_node_run(args.run), read_diag(args.diag), read_ate(args.eval), args.mode, args.rate)
+        except Invalid as error:
+            result = {"outcome": "invalid", "reasons": [str(error)], "blocks": []}
+        print(json.dumps(result, indent=2))
+        if args.out:
+            with open(args.out, "w") as handle:
+                json.dump(result, handle, indent=2)
+        return {"bounded": 0, "pilot_pass": 0, "grows": 1}.get(result["outcome"], 3)
+    if args.verb == "run":
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         if not command or args.interval <= 0:
             parser.error("a command after -- and a positive --interval are required")

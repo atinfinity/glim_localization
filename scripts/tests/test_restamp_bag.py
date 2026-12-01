@@ -46,3 +46,24 @@ def test_select_fails_without_messages_or_without_the_reference_topic():
         restamp_bag.select([], [("/tf_static", b"t")])
     with pytest.raises(ValueError, match="no message with a header"):
         restamp_bag.select([], [])
+
+
+def test_stream_sorted_orders_within_the_window_and_holds_only_the_window():
+    msgs = [(10, "/imu", b"a"), (30, "/points", b"c"), (20, "/points", b"b"), (50, "/imu", b"e"), (40, "/imu", b"d"), (70, "/imu", b"f")]
+    out = list(restamp_bag.stream_sorted(iter(msgs), 15))
+    assert [m[0] for m in out] == [10, 20, 30, 40, 50, 70] and out[1] == (20, "/points", b"b")
+    assert list(restamp_bag.stream_sorted(iter([]), 15)) == []
+    assert [m[2] for m in restamp_bag.stream_sorted(iter([(5, "/a", b"1"), (5, "/b", b"2")]), 1)] == [b"1", b"2"]  # equal stamps keep their order
+
+
+def test_stream_sorted_is_lazy_and_refuses_a_message_older_than_one_already_written():
+    pulled = []
+
+    def source():
+        for m in [(10, "/a", b"1"), (100, "/a", b"2"), (200, "/a", b"3")]:
+            pulled.append(m[0])
+            yield m
+    stream = restamp_bag.stream_sorted(source(), 20)
+    assert next(stream)[0] == 10 and pulled == [10, 100]  # 10 left the window when 100 arrived, nothing was read ahead
+    with pytest.raises(ValueError, match="window of 2e-08 s is too small"):
+        list(restamp_bag.stream_sorted(iter([(10, "/a", b"1"), (100, "/a", b"2"), (200, "/a", b"3"), (50, "/a", b"4")]), 20))

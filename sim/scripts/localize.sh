@@ -85,6 +85,9 @@ if [[ "${#compile_threads[@]}" -gt 0 ]]; then  # every num_threads key of the co
 fi
 
 # 4. Localize from the exact initial pose: the ground truth at the first frame (the rig is still for 2 s).
+# LOCALIZE_PREPARE_ONLY=1 (scripts/sim_node_memory.sh): the dataset, map and config only, no replay
+[[ "${LOCALIZE_PREPARE_ONLY:-0}" != 1 ]] || exit 0
+
 init_pose="$(py - "${out}/dataset/traj_gt.txt" <<'PY'
 import sys
 row = next(l for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")).split()
