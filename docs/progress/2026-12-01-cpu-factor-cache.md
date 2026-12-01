@@ -35,6 +35,25 @@ Two threads, two runs each (no byte rule): the same accuracy with and without th
 
 Tests: `test_cached_factor` (10 tests) and `LocalizationOdometryTest.CachedMapFactorsDoNotChangeTheResult` (one thread, on and off, with a degraded window and a wrong initial pose; 9 of 1308 factors linearized again at a changed pose). Twelve mutants, each killed (library checksum changed every time and was back after the restore): tolerance, cache shared by `clone`, pose not compared, wrapped factor still called on a hit, finite check removed, hit not a copy, kept without a copy, cache not emptied on a miss, rotation not compared, first or last double of the key not compared, wrapper not applied.
 
+## Online check (amd64, 2026-12-01)
+
+The `same` map of the benchmark, CPU odometry, six interleaved runs (main first in each pair): main 4d48255 against ddc4c4c, same base image and flags, session valid by the rules of [#135](https://github.com/atinfinity/glim_localization/pull/135). A stall is counted as in the [GPU benchmark entry](2026-12-01-gpu-benchmark.md). The evaluation and the predictions were fixed before the runs; one attempt.
+
+| Run | Stalls | Median [ms] | p95 [ms] | Max [ms] | Not received | Received, no pose | ATE rmse / max [mm] |
+|---|---|---|---|---|---|---|---|
+| main 1 | 11 | 40.1 | 314.9 | 541.0 | 20 | 0 | 3.45 / 8.97 |
+| cache 1 | 0 | 39.0 | 42.0 | 46.9 | 7 | 0 | 3.46 / 8.05 |
+| main 2 | 13 | 39.9 | 334.7 | 541.9 | 5 | 0 | 3.48 / 8.85 |
+| cache 2 | 0 | 40.7 | 44.7 | 56.6 | 21 | 0 | 3.48 / 8.80 |
+| main 3 | 12 | 40.1 | 329.1 | 545.6 | 8 | 0 | 3.49 / 8.57 |
+| cache 3 | 0 | 39.4 | 42.6 | 49.3 | 14 | 0 | 3.45 / 8.05 |
+
+- The predictions on the change are met: at most 1 stall per run, maximum below 150 ms, median within 5 ms (39.4 against 40.1 ms, medians of the run medians), "received, no pose" not higher (0 in all runs). The prediction for main, 11 or 12 stalls, is **not met** in one run (13).
+- "Not received" is 33 scans on main and 42 with the cache, over three runs each, with a large spread between runs. It was not predicted and its cause was not examined.
+- The CPU time per scan was 134 to 139 ms on main and 124 ms with the cache (observed, not predicted).
+- The load was still falling from the builds: 5-minute load 5.8 at the first run and 2.0 at the last, 1-minute load below 1.0 at every start. The map and the restamped bag are copies from the session of [#111](https://github.com/atinfinity/glim_localization/issues/111).
+- The benchmark tables were not measured again. Not run: the GPU odometry, other maps, a longer bag.
+
 ## Open
 
-- The online check on the benchmark's `same` map (amd64) was not run ([#141](https://github.com/atinfinity/glim_localization/issues/141)). Nothing here says what the online latency is.
+- A GTSAM build with TBB was not measured. A run in which poses are relinearized often was replayed once only (the `offsets` case).
