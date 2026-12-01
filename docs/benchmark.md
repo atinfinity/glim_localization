@@ -158,7 +158,7 @@ What it shows:
 - The recovered runs of `yaw_30` of both odometries are still `diverged` in the existing classifier (from 2 s on, more than 1 m or 10 deg: they settle at 8.0 to 9.6 s), so the two labels do not contradict. NDT run 1 settles at 1.8 s and is `pass`.
 
 What it does not show:
-- **A speed comparison.** "Settled at" is the time of the first pose after the last bad one. glim_localization publishes the initial pose itself at 0.1 s, NDT's first pose is at 0.1 to 0.8 s and is not the given one (in `x_2` it is 2.48 m off after a start 2 m off), so the column is not like for like between the methods.
+- **A speed comparison.** "Settled at" is the time of the first pose after the last bad one. glim_localization publishes the initial pose itself at 0.1 s, NDT's first pose is at 0.1 to 0.8 s and is not the given one (in `x_2` it is 2.48 m off after a start 2 m off in 5 of 6 runs), so the column is not like for like between the methods.
 - **Why** a case fails, for any method: no cause was measured.
 - **A ranking, a rate or the size of the basin:** one room, one trajectory, 3 runs, 5 offsets that were chosen with the offline results of glim_localization known and none of the NDT known, the defaults of both packages. Other rooms, offsets and settings (the yaw search, a larger search of the baseline) were not run.
 
