@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -18,6 +19,7 @@
 #include <glim/util/config.hpp>
 
 #include <glim_localization/map/map_manager.hpp>
+#include <glim_localization/odometry/cached_factor.hpp>
 #include <glim_localization/odometry/odometry_estimation_localization_cpu.hpp>
 #include <glim_localization/odometry/weighted_factor.hpp>
 
@@ -587,12 +589,13 @@ public:
   using OdometryEstimationLocalizationCPU::current_map_factors_;
 };
 
-// The weight of every map factor in the graph: 1 for a bare factor (create_map_factors wraps only a weight other than
-// 1), the WeightedFactor weight otherwise. -1 if the factors disagree or the graph is empty.
+// The weight of every map factor in the graph (inside its CachedFactor): 1 for a bare factor (create_map_factors wraps
+// only a weight other than 1), the WeightedFactor weight otherwise. -1 if the factors disagree or the graph is empty.
 double map_factor_weight_of(const gtsam::NonlinearFactorGraph& factors) {
   double weight = -1.0;
   for (const auto& factor : factors) {
-    const auto weighted = std::dynamic_pointer_cast<WeightedFactor>(factor);
+    const auto cached = std::dynamic_pointer_cast<CachedFactor>(factor);
+    const auto weighted = std::dynamic_pointer_cast<WeightedFactor>(cached ? cached->factor() : factor);
     const double w = weighted ? weighted->weight() : 1.0;
     if (weight >= 0.0 && w != weight) {
       return -1.0;
@@ -671,6 +674,71 @@ TEST_F(LocalizationOdometryTest, EntersAndRecoversFromDegraded) {
   EXPECT_TRUE(degraded_seen);
   EXPECT_EQ(odometry.status().state, LocalizationState::TRACKING);
   EXPECT_EQ(odometry.status().reset_count, 0);  // Recovered by itself, without a reset
+}
+
+// One thread: the cache of the map factors must not change one bit, with a reduced weight (DEGRADED) on the way
+TEST_F(LocalizationOdometryTest, CachedMapFactorsDoNotChangeTheResult) {
+  struct Run {
+    std::vector<double> bits;
+    size_t factors = 0;
+    size_t hits = 0;
+    size_t misses = 0;
+    bool degraded = false;
+  };
+  const auto run = [&](bool cache) {
+    auto params = reset_test_params();
+    params.estimate_init_state = false;
+    params.init_T_world_imu = synthetic_T_world_imu(0.0) * initial_error();
+    params.init_v_world_imu.setZero();
+    params.num_threads = 1;
+    params.map_factors.num_threads = 1;
+    EXPECT_TRUE(params.cache_map_factors);  // The default
+    params.cache_map_factors = cache;
+    FactorProbe odometry(params, *map_);
+    Run result;
+    std::vector<std::shared_ptr<CachedFactor>> kept;
+    size_t imu_cursor = 0;
+    std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+    for (size_t i = 0; i < frames_->size(); i++) {
+      const auto frame = i >= 40 && i < 55 ? with_structure_off_the_map((*frames_)[i], 4) : (*frames_)[i];
+      feed_imu(odometry, *imu_, imu_cursor, frame->stamp);
+      const auto estimate = odometry.insert_frame(frame, marginalized);
+      if (!estimate) {
+        ADD_FAILURE() << "i=" << i;
+        return result;
+      }
+      const auto add = [&](const auto& matrix) { result.bits.insert(result.bits.end(), matrix.data(), matrix.data() + matrix.size()); };
+      add(estimate->T_world_imu.matrix());
+      add(estimate->v_world_imu);
+      add(estimate->imu_bias);
+      const auto status = odometry.status();
+      result.bits.push_back(status.inlier_ratio);
+      result.bits.push_back(status.residual);
+      result.bits.push_back(status.num_map_factors);
+      result.degraded |= status.state == LocalizationState::DEGRADED;
+      for (const auto& factor : odometry.current_map_factors_.factors) {
+        result.factors++;
+        if (const auto cached = std::dynamic_pointer_cast<CachedFactor>(factor)) {
+          kept.push_back(cached);
+        }
+      }
+    }
+    EXPECT_EQ(kept.size(), cache ? result.factors : 0u);
+    for (const auto& factor : kept) {
+      result.hits += factor->hits();
+      result.misses += factor->misses();
+    }
+    return result;
+  };
+  const Run on = run(true);
+  const Run off = run(false);
+  ASSERT_FALSE(off.bits.empty());
+  ASSERT_EQ(on.bits.size(), off.bits.size());
+  EXPECT_EQ(std::memcmp(on.bits.data(), off.bits.data(), sizeof(double) * on.bits.size()), 0);
+  EXPECT_TRUE(on.degraded);
+  std::cout << "factors=" << on.factors << ", hits=" << on.hits << ", misses=" << on.misses << std::endl;
+  EXPECT_GT(on.hits, 0u);
+  EXPECT_GT(on.misses, on.factors) << "the first frames must be linearized again at a changed pose, or only hits are compared";
 }
 
 TEST_F(LocalizationOdometryTest, ConvergesWithLocalModel) {

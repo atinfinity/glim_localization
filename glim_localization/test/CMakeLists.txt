@@ -40,6 +40,10 @@ add_executable(test_map_factor test_map_factor.cpp)
 target_link_libraries(test_map_factor PRIVATE glim_localization_synthetic GTest::gtest_main)
 gtest_discover_tests(test_map_factor PROPERTIES TIMEOUT 120)
 
+add_executable(test_cached_factor test_cached_factor.cpp)
+target_link_libraries(test_cached_factor PRIVATE glim_localization GTest::gtest_main)
+gtest_discover_tests(test_cached_factor)
+
 add_executable(test_quality_monitor test_quality_monitor.cpp)
 target_link_libraries(test_quality_monitor PRIVATE glim_localization GTest::gtest_main)
 gtest_discover_tests(test_quality_monitor)

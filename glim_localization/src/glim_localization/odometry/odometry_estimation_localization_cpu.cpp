@@ -17,6 +17,8 @@
 
 #include <glim/util/config.hpp>
 
+#include <glim_localization/odometry/cached_factor.hpp>
+
 #ifdef GTSAM_USE_TBB
 #include <tbb/task_arena.h>
 #endif
@@ -83,6 +85,12 @@ gtsam::NonlinearFactorGraph OdometryEstimationLocalizationCPU::create_factors(
   gtsam::Values& new_values) {
   const auto& p = cpu_params();
   current_map_factors_ = create_map_factors(*map(), X(current), frames[current]->frame, frames[current]->T_world_imu, p.map_factors, map_factor_weight());
+  if (p.cache_map_factors) {
+    // Here and not in create_map_factors, which the yaw search shares. Wraps the WeightedFactor too: its weight is fixed.
+    for (auto& factor : current_map_factors_.factors) {
+      factor = std::make_shared<CachedFactor>(factor);
+    }
+  }
   // Empty unless wheel_odom_enabled. Gated against the IMU prediction, so before the local model refines it.
   const gtsam::NonlinearFactorGraph wheel_factors = create_wheel_factors(current);
   if (!p.use_keyframes) {
