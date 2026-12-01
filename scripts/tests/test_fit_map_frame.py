@@ -175,3 +175,33 @@ def test_malformed_input_is_an_error_with_the_line(tmp_path, capsys):
     assert fmf.main(["--est", str(tmp_path / "est.txt"), "--gt", str(tmp_path / "gt.txt"), "--out", str(tmp_path / "f.json")]) == 2
     (tmp_path / "est.txt").write_text("1.0 0 0 nan 0 0 0 1\n")
     assert fmf.main(["--est", str(tmp_path / "est.txt"), "--gt", str(tmp_path / "gt.txt"), "--out", str(tmp_path / "f.json")]) == 2
+
+
+def test_a_mapper_pose_without_a_ground_truth_partner_fails_the_gate(tmp_path):
+    gt = world_trajectory()
+    est = transformed(gt)
+    code, frame = run(tmp_path, est, gt[:150])  # a ground truth that ends early
+    assert code == 1 and frame["gate"]["failed"] == ["unmatched poses"]
+    assert frame["gate"]["matched"] == 150 and frame["gate"]["est_poses"] == 200 and not frame["gate"]["all_est_matched"]
+    (tmp_path / "f.json").unlink()
+    code, frame = run(tmp_path, est, gt[:80] + gt[120:])  # a gap in the middle
+    assert code == 1 and frame["gate"]["failed"] == ["unmatched poses"] and frame["gate"]["matched"] == 160
+    (tmp_path / "f.json").unlink()
+    code, frame = run(tmp_path, est, gt)
+    assert code == 0 and frame["gate"]["all_est_matched"]
+
+
+def test_apply_warns_when_the_gate_did_not_pass_and_refuses_a_file_that_is_not_an_object(tmp_path, capsys):
+    gt = world_trajectory()
+    write_tum(tmp_path / "in.txt", gt)
+    frame = {"T_map_world": {"translation": [0, 0, 0], "quaternion_xyzw": [0, 0, 0, 1]}, "gate": {"passed": False}}
+    (tmp_path / "f.json").write_text(json.dumps(frame))
+    assert fmf.main(["--frame", str(tmp_path / "f.json"), "--apply", str(tmp_path / "in.txt"), str(tmp_path / "o1.txt")]) == 0
+    assert "warning" in capsys.readouterr().err
+    frame["gate"]["passed"] = True
+    (tmp_path / "f.json").write_text(json.dumps(frame))
+    assert fmf.main(["--frame", str(tmp_path / "f.json"), "--apply", str(tmp_path / "in.txt"), str(tmp_path / "o2.txt")]) == 0
+    assert "warning" not in capsys.readouterr().err
+    (tmp_path / "f.json").write_text("[1, 2]")
+    assert fmf.main(["--frame", str(tmp_path / "f.json"), "--apply", str(tmp_path / "in.txt"), str(tmp_path / "o3.txt")]) == 2
+    assert "not a JSON object" in capsys.readouterr().err

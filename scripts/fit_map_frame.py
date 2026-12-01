@@ -10,7 +10,7 @@ of the mapper's own trajectory, over every pose that has both (the stamps match 
 recording only. map_frame.json holds the transform, its residuals (the error of the mapper's trajectory against the
 ground truth, not of every map point), the tilt (the angle between the z axes) and the yaw of the transform, the
 transform of the first matched pose alone beside it, and the SHA-256 of both inputs. The exit code is 1 when a gate
-fails (--max-rmse, --max-max, --min-t); the file is written either way. --apply writes a TUM trajectory in the map
+fails (--max-rmse, --max-max, --min-t, or a mapper pose without a ground-truth partner); the file is written either way. --apply writes a TUM trajectory in the map
 frame, T_map_imu = T_map_world * T_world_imu (position and orientation, 9 decimals), for the ground truth of a
 recording that is localized on that map.
 """
@@ -184,10 +184,12 @@ def main(argv=None):
             failed = [name for name, bad in (
                 ("translation rmse", res["translation_rmse_m"] > args.max_rmse),
                 ("translation max", res["translation_max_m"] > args.max_max),
-                ("translation norm", frame["translation_norm_m"] < args.min_t)) if bad]
+                ("translation norm", frame["translation_norm_m"] < args.min_t),
+                ("unmatched poses", frame["matched"] < frame["est_poses"])) if bad]
             frame.update({
                 "gate": {"max_rmse_m": args.max_rmse, "max_max_m": args.max_max, "min_translation_m": args.min_t,
-                         "tolerance_s": args.tolerance, "passed": not failed, "failed": failed},
+                         "tolerance_s": args.tolerance, "matched": frame["matched"], "est_poses": frame["est_poses"],
+                         "all_est_matched": frame["matched"] == frame["est_poses"], "passed": not failed, "failed": failed},
                 "inputs": {"est_sha256": sha256(args.est), "gt_sha256": sha256(args.gt)},
                 "note": "the residuals are the error of the mapper's trajectory against the ground truth, not of every map point"})
             if os.path.exists(args.out):
@@ -204,6 +206,10 @@ def main(argv=None):
         else:
             with open(args.frame) as handle:
                 frame = json.load(handle)
+            if not isinstance(frame, dict):
+                raise ValueError(f"{args.frame}: not a map_frame.json (not a JSON object)")
+            if not frame.get("gate", {}).get("passed", False):
+                print(f"fit_map_frame: warning: {args.frame} has a gate that did not pass (or has no gate)", file=sys.stderr)
         if args.apply:
             header, rows = read_tum(args.apply[0])
             if os.path.exists(args.apply[1]):

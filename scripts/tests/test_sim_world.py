@@ -562,7 +562,7 @@ def test_the_map_world_starts_at_least_1_m_from_the_origin_closes_the_first_lap_
         assert gap > 2.0, (name, gap)
 
 
-def test_the_map_world_ends_at_rest_far_from_the_yard_lap_and_never_passes_the_start_straight_a_third_time():
+def test_the_map_world_ends_at_rest_far_from_the_yard_lap_and_drives_2_3_m_of_the_start_straight_a_third_time():
     _, segments = motion(YARD_MAP)
     start = [float(v) for v in world(YARD_MAP).find("include/pose").text.split()]
     points = integrate(segments, start[0], start[1])
@@ -571,10 +571,15 @@ def test_the_map_world_ends_at_rest_far_from_the_yard_lap_and_never_passes_the_s
     bench = integrate(yard_segments, yard_start[0], yard_start[1])[::10]
     far = lambda p: min(math.hypot(p[0] - x, p[1] - y) for x, y in bench)
     assert far(points[-1]) >= 5.0                                  # the end point is beyond the reach of the ground returns (4.5 m)
-    assert all(points[-k] == points[-1] for k in (1, 100, 1999))   # 20 s of rest at the end point
-    # the spur turns away right after the leave point: its turn swings out less than 5 m east of the leave point, so the start straight (to x = 23) is not driven a third time
+    assert all(points[-k] == points[-1] for k in (1, 100, 1999))   # at rest at the end point
+    # The second lap is shortened, not removed: it joins the start straight again and the spur leaves it after about 2.3 m
+    # (x 7.2 to 9.5, y within 0.15 m of the straight), a third pass over a stretch that the first two laps drove.
+    # Its turn swings out less than 5 m east of the leave point, so the straight is not driven to its end (x = 23).
     before, lap1, lap2, spur = map_laps()
     spur_points = points[int(round(sum(s[0] for s in before + lap1 + lap2) / 0.01)):]
+    later = points[int(round(sum(s[0] for s in before + lap1 + lap2[:-1]) / 0.01)):]  # the last turn of the second lap and the spur
+    third = [x for x, y in later if abs(y - start[1]) < 0.15 and x >= 7.2]
+    assert third and 2.1 < max(third) - 7.2 < 2.5, max(third) - 7.2
     assert max(x for x, _ in spur_points) < spur_points[0][0] + 5.0 and min(y for _, y in spur_points) < start[1] - 8
 
 
