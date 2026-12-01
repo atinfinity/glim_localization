@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the parameters of lidar_localization_ros2 for the Gazebo bag (sim/scripts/bench_run.sh).
 
-  bench_params.py <default yaml> <out dir> <bag> <dest dir> [--no-imu]
+  bench_params.py <default yaml> <out dir> <bag> <dest dir> [--no-imu] [--gt <tum>]
 
 <default yaml> is the shipped param/localization.yaml of lidar_localization_ros2. Writes, in <dest>:
 - localization.yaml: the default file with the overrides below, under the same `/**` key;
@@ -10,10 +10,12 @@
 The overrides are the fewest that the bag needs: the map, the initial pose (the ground truth at the first
 frame, <out>/traj_gt.txt), the base frame (the IMU frame, which the ground truth and glim_localization
 use), simulation time, and the ones forced by the data (FORCED). --no-imu also turns the IMU
-preintegration off. The map is converted to float32 (<dest>/map_f4.pcd, see to_float32_pcd). Runs in the
-baseline image (python3-yaml, python3-numpy, rosbag2_py).
+preintegration off. --gt takes the initial pose from another reference (one in the frame of the map) and
+adds its path and sha256 to overrides.json (gt). The map is converted to float32 (<dest>/map_f4.pcd, see
+to_float32_pcd). Runs in the baseline image (python3-yaml, python3-numpy, rosbag2_py).
 """
 import argparse
+import hashlib
 import json
 import os
 
@@ -82,10 +84,12 @@ def main():
     parser.add_argument("--map", help="the map PCD (default <out>/map_export.pcd)")
     parser.add_argument("--cloud-topic", default="/sim_eval/lidar/points")
     parser.add_argument("--no-imu", action="store_true")
+    parser.add_argument("--gt", help="the reference (TUM, default <out>/traj_gt.txt)")
     args = parser.parse_args()
 
-    with open(os.path.join(args.out, "traj_gt.txt")) as handle:
-        row = next(line for line in handle if line.strip() and not line.startswith("#")).split()
+    with open(args.gt or os.path.join(args.out, "traj_gt.txt"), "rb") as handle:
+        gt = handle.read()
+    row = next(line for line in gt.decode().splitlines() if line.strip() and not line.startswith("#")).split()
     x, y, z, qx, qy, qz, qw = (float(v) for v in row[1:8])
     os.makedirs(args.dest, exist_ok=True)
     source_map = args.map or os.path.join(args.out, "map_export.pcd")
@@ -122,6 +126,8 @@ def main():
         "cloud_frame_id": first_cloud_frame(args.bag, args.cloud_topic),
         "overrides": {name: {"value": value, "reason": reason} for name, (value, reason) in overrides.items()},
     }
+    if args.gt:  # what the node really starts from, read back by bench_maps.py ref
+        record["gt"] = {"file": args.gt, "sha256": hashlib.sha256(gt).hexdigest()}
     with open(os.path.join(args.dest, "overrides.json"), "w") as handle:
         json.dump(record, handle, indent=2)
         handle.write("\n")

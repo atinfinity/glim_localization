@@ -308,12 +308,16 @@ def test_count_counts_only_the_topic(monkeypatch):
 REPO = os.path.join(os.path.dirname(__file__), "..", "..")
 SHIM = """#!/bin/bash
 # python3 of the tests: what needs ROS is replaced, the rest runs.
+SHA='import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())'
 case "$1" in
   */bench_params.py)
     dest="$5"; src="$3/map_export.pcd"
     for ((i = 1; i < $#; i++)); do [[ "${!i}" == --map ]] && j=$((i + 1)) && src="${!j}"; done
-    mkdir -p "$dest"; printf '{"source_map": "%s"}' "$src" > "$dest/overrides.json"; echo lidar ;;
-  */ros_config.py) mkdir -p "$3"; echo "${@:4}" > "$STUB_DIR/ros_config.args" ;;
+    mkdir -p "$dest"; echo "${@:6}" > "$STUB_DIR/bench_params.args"; gt=
+    [[ " $* " != *" --gt "* ]] || gt=", \\"gt\\": {\\"sha256\\": \\"$("$REAL_PY" -c "$SHA" "${!#}")\\"}"
+    printf '{"source_map": "%s"%s}' "$src" "$gt" > "$dest/overrides.json"; echo lidar ;;
+  */ros_config.py) mkdir -p "$3"; echo "${@:4}" > "$STUB_DIR/ros_config.args"
+    [[ " $* " != *" --gt "* ]] || printf '{"sha256": "%s"}' "$("$REAL_PY" -c "$SHA" "${!#}")" > "$3/gt_ref.json" ;;
   */bench_maps.py) if [[ "$2" == count ]]; then echo "${FAKE_BAG_CLOUDS:-5}"; else exec "$REAL_PY" "$@"; fi ;;
   *) exec "$REAL_PY" "$@" ;;
 esac
@@ -406,9 +410,9 @@ def harness(tmp_path, rec):
                GLIM_LOC_PYTHON=str(bin_dir / "python3"), BENCH_COLCON_SETUP=str(stubs / "setup.bash"),
                BENCH_BASELINE_SETUP=str(stubs / "setup.bash"))
 
-    def run(method, variant=None, run_no=1, **extra):
+    def run(method, variant=None, run_no=1, gt=None, **extra):
         cmd = ["bash", str(repo / "sim" / "scripts" / "bench_run.sh"), str(rec), method, str(run_no)]
-        done = subprocess.run(cmd + ([variant] if variant else []), env=dict(env, **extra), capture_output=True,
+        done = subprocess.run(cmd + ([variant] if variant else []) + (["--gt", str(gt)] if gt else []), env=dict(env, **extra), capture_output=True,
                               text=True, check=False, timeout=60)
         run.node_left = False
         try:  # in the container the orphan ends with it
@@ -1093,3 +1097,132 @@ def test_ros_config_gpu_edits_the_gpu_odometry_only(tmp_path):
     os.remove(tmp_path / "config" / (edited % "gpu"))
     done = subprocess.run(tool + [str(tmp_path / "old"), "--gpu"], capture_output=True, text=True, check=False)
     assert done.returncode == 1 and "old recording" in done.stderr
+
+
+# ---- --gt: the reference of a run, the shipped threads ----
+SQ = 0.5 ** 0.5
+
+
+def write_tum(path, moved=False, rows=5, twist=0.0, stamp=0.0):
+    """A path in the world, or the same one after T_map_world (90 deg about z, then 3 -2 1)."""
+    with open(path, "w") as handle:
+        for i in range(rows):
+            x, y, z = 10.0 + i, 5.0 + 0.1 * i * i, 1.0
+            p, q = ((3.0 - y, -2.0 + x, 1.0 + z + twist * i), (0, 0, SQ, SQ)) if moved else ((x, y, z), (0, 0, 0, 1))
+            handle.write(f"{i + stamp:.9f} " + " ".join(f"{v:.9f}" for v in p + tuple(q)) + "\n")
+
+
+@pytest.mark.parametrize("method,file", [("glim", "ros_config"), ("glim_gpu", "ros_config"), ("lidarloc", "bench_params"),
+                                         ("lidarloc_noimu", "bench_params")])
+def test_bench_run_passes_the_reference_on_and_records_it(rec, harness, method, file):
+    gt = rec / "bench" / "maps" / "walls" / "traj_gt.txt"
+    write_tum(gt, moved=True)
+    os.remove(rec / "traj_gt.txt")  # not needed, not read
+    done, base = gpu_run(rec, harness, "walls", gt=gt) if method == "glim_gpu" else harness(method, "walls", gt=gt)
+    assert done.returncode == 0, done.stderr
+    stubs = rec.parent / "stubs"
+    assert (stubs / f"{file}.args").read_text().split()[-2:] == ["--gt", str(gt)]
+    assert json.loads((base / "map_ref.json").read_text())["gt_sha256"] == sha(gt.read_bytes())
+    tiles = "--node-tiles" in (stubs / "recorder.args").read_text().split()
+    resources = json.loads((base / "resources.json").read_text())
+    assert (tiles, resources.get("tile_warning")) == ((True, False) if file == "ros_config" else (False, None))
+
+
+def test_bench_run_records_the_tile_warning_and_needs_the_reference(rec, harness):
+    warning = "[warn] 72 map tiles are within map_search_radius"
+    done, base = harness("glim", "walls", gt=rec / "traj_gt.txt", STUB_BACKEND=warning)
+    assert json.loads((base / "resources.json").read_text())["tile_warning"] is True
+    done, base = harness("glim", "walls", STUB_BACKEND=warning)  # without --gt: as before
+    assert json.loads((base / "resources.json").read_text()) == {"pid": 1}
+    assert "--node-tiles" not in (rec.parent / "stubs" / "recorder.args").read_text()
+    done, _ = harness("glim", "walls", gt=rec / "no_such.txt")
+    assert done.returncode != 0 and "no_such.txt is missing" in done.stderr
+
+
+def test_the_tiles_are_sampled_from_the_localization_entry(monkeypatch):
+    rec = recorder_module(monkeypatch)
+    assert rec.tiles_from_status({"num_tiles": "9"}) == 9
+    assert [rec.tiles_from_status(v) for v in ({}, {"num_tiles": "0"}, {"num_tiles": "n/a"})] == [None] * 3
+    assert rec.tiles_result([]) is None
+    assert rec.tiles_result([5, 2, 9]) == {"samples": 3, "min": 2, "median": 5, "max": 9}
+
+
+def test_ros_config_gt_is_the_initial_pose_and_is_recorded(tmp_path):
+    import shutil
+
+    shutil.copytree(os.path.join(REPO, "glim_localization", "config"), tmp_path / "config",
+                    ignore=lambda d, names: [n for n in names if not n.endswith(".json")])
+    write_tum(tmp_path / "traj_gt.txt")
+    write_tum(tmp_path / "moved.txt", moved=True)
+    tool = [sys.executable, os.path.join(REPO, "sim", "scripts", "ros_config.py"), str(tmp_path)]
+    for name, args in (("plain", []), ("own", ["--gt", str(tmp_path / "traj_gt.txt")]), ("moved", ["--gt", str(tmp_path / "moved.txt")])):
+        subprocess.run(tool + [str(tmp_path / name)] + args, check=True)
+    odometry = "config_odometry_localization_cpu.json"
+    assert "-2.000000000" not in (tmp_path / "plain" / odometry).read_text()
+    assert '"init_T_world_imu": [-2.000000000, 8.000000000, 2.000000000, 0.000000000, 0.000000000, 0.707106781, 0.707106781],' \
+        in (tmp_path / "moved" / odometry).read_text()
+    assert json.loads((tmp_path / "moved" / "gt_ref.json").read_text())["sha256"] == sha((tmp_path / "moved.txt").read_bytes())
+    assert not (tmp_path / "plain" / "gt_ref.json").exists()
+    for path in (p for p in (tmp_path / "plain").rglob("*") if p.is_file()):  # the same files but for the record
+        assert path.read_bytes() == (tmp_path / "own" / path.relative_to(tmp_path / "plain")).read_bytes()
+
+
+def test_bench_params_gt_is_the_initial_pose_and_is_recorded(tmp_path, monkeypatch):
+    import types
+
+    pytest.importorskip("numpy")
+    monkeypatch.setitem(sys.modules, "yaml", types.SimpleNamespace(  # not in every environment
+        safe_load=lambda handle: json.load(handle), safe_dump=lambda data, handle, sort_keys: json.dump(data, handle)))
+    sys.modules.pop("bench_params", None)
+    import bench_params
+
+    monkeypatch.setattr(bench_params, "first_cloud_frame", lambda *a: "lidar")
+    (tmp_path / "default.yaml").write_text(json.dumps({"/**": {"ros__parameters": {}}}))
+    (tmp_path / "map_export.pcd").write_bytes(b"FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nPOINTS 1\nDATA binary\n" + bytes(12))
+    write_tum(tmp_path / "traj_gt.txt")
+    write_tum(tmp_path / "moved.txt", moved=True)
+    found = {}
+    for name, args in (("plain", []), ("moved", ["--gt", str(tmp_path / "moved.txt")])):
+        monkeypatch.setattr(sys, "argv", ["x", str(tmp_path / "default.yaml"), str(tmp_path), "bag", str(tmp_path / name)] + args)
+        bench_params.main()
+        found[name] = json.loads((tmp_path / name / "overrides.json").read_text())
+        params = json.loads((tmp_path / name / "localization.yaml").read_text())["/**"]["ros__parameters"]
+        pose = [params[f"initial_pose_{k}"] for k in ("x", "y", "z", "qx", "qy", "qz", "qw")]
+        assert pose == pytest.approx([-2, 8, 2, 0, 0, SQ, SQ] if args else [10, 5, 1, 0, 0, 0, 1])
+    assert list(found["plain"]) == ["default_yaml", "source_map", "cloud_frame_id", "overrides"]
+    assert found["moved"]["gt"]["sha256"] == sha((tmp_path / "moved.txt").read_bytes())
+
+
+@pytest.mark.parametrize("extra", [[], ["--gpu"]])
+def test_ros_config_takes_the_shipped_threads_and_nothing_else(tmp_path, extra):
+    import shutil
+
+    import scenarios
+
+    tool = os.path.join(REPO, "sim", "scripts", "ros_config.py")
+    for world in ("room", "yard"):  # the config as localize.sh writes it: the rig extrinsic, one thread in the yard
+        out = tmp_path / world
+        shutil.copytree(os.path.join(REPO, "glim_localization", "config"), out / "config",
+                        ignore=lambda d, names: [n for n in names if not n.endswith(".json")])
+        sensors = out / "config" / "config_sensors.json"
+        text = re.sub(r'"T_lidar_imu"\s*:\s*\[[^\]]*\]', '"T_lidar_imu": [-0.1, 0.0, -0.2, 0.0, 0.0, 0.0, 1.0]', sensors.read_text())
+        sensors.write_text(text)
+        if world == "yard":
+            shutil.move(out / "config", out / "shipped")
+            rewritten = scenarios.one_thread_config(str(out / "shipped"), str(out / "config"))
+            assert {(r["file"], r["key"]) for r in rewritten if r["old"] != 1} >= {
+                (f"config_odometry_localization_{unit}.json", key) for unit in ("cpu", "gpu")
+                for key in ("num_threads", "init_yaw_search_num_threads")} | {("config_preprocess.json", "num_threads")}
+        write_tum(out / "traj_gt.txt")
+        before = {p.name: p.read_bytes() for p in (out / "config").iterdir()}
+        subprocess.run([sys.executable, tool, str(out), str(out / "dest")] + extra, check=True)
+        assert before == {p.name: p.read_bytes() for p in (out / "config").iterdir()}  # the recording's config stays
+    files = [{str(p.relative_to(d)): p.read_bytes() for p in d.rglob("*") if p.is_file()}
+             for d in (tmp_path / "room" / "dest", tmp_path / "yard" / "dest")]
+    assert files[0] == files[1]
+    shipped = open(os.path.join(REPO, "glim_localization", "config", "config_preprocess.json"), "rb").read()
+    assert files[1]["config_preprocess.json"] == shipped and b"-0.1, 0.0, -0.2" in files[1]["config_sensors.json"]
+    path = tmp_path / "yard" / "config" / "config_preprocess.json"
+    path.write_text(path.read_text().replace('"num_threads"', '"old_num_threads"'))
+    done = subprocess.run([sys.executable, tool, str(tmp_path / "yard"), str(tmp_path / "x")], capture_output=True, text=True, check=False)
+    assert done.returncode == 1 and "old_num_threads" in done.stderr
