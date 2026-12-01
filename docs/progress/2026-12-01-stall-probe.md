@@ -16,7 +16,7 @@
 
 Prediction (written before the runs): the stalls follow exactly one of `lru_thresh` (first stall near frame 50 and none in 601 frames) and `smoother_lag` (period about 30 and 80 frames), `lru_thresh` the more likely.
 
-Result: the stall rows follow `smoother_lag`. The arm that was held more likely is void. `isam2_relinearize_skip` 10 moved nothing, its trajectory is byte-identical to the base.
+Result: the stall rows follow `smoother_lag`. The arm that was held more likely is void. `isam2_relinearize_skip` 10 moved nothing, its trajectory is byte-identical to the base, so it is not shown that the key had any effect in this run, and it is no evidence about relinearization.
 
 | Arm | Change | Verdict | Stalls | Median / p95 / max [ms] | Stall rows (index in `frames.csv`, frames at 10 Hz) |
 | --- | --- | --- | --- | --- | --- |
