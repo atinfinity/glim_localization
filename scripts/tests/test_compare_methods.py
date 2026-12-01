@@ -877,3 +877,133 @@ def test_maps_glim_gpu_without_the_gpu_record_is_an_error(tmp_path, capsys):
     args = ["--maps", "--bench", str(tmp_path / "bench"), "--gt", str(tmp_path / "gt.txt")]
     assert compare_methods.main(args) == 1
     assert "walls/glim_gpu/run1: resources.json has no GPU record" in capsys.readouterr().out
+
+
+# ---- per-variant references (prepared maps, sim/scripts/bench_maps.py) ----
+def moved_pose(i, dz=0.0):
+    """Pose i of make_run in the map frame: 90 deg about z, then 30 -20 1."""
+    return (30.0, -20.0 + 0.1 * i, 2.0 + dz, 0, 0, 0.5 ** 0.5, 0.5 ** 0.5)
+
+
+def make_prepared(tmp_path, runs=("run1", "run2", "run3")):
+    """A session on sdf, dump and dump_pcd; every method is 3 mm off its reference, in the z that the turn keeps."""
+    write_gt(tmp_path / "gt.txt", 12)
+    loads = []
+    for v in ("sdf", "dump", "dump_pcd"):
+        base = tmp_path / "bench" / "maps" / v
+        os.makedirs(base)
+        gt = "".join(f"{i * 0.01:.9f} " + " ".join(f"{x:.9f}" for x in moved_pose(0.1 * i)) + "\n" for i in range(1201))
+        (base / "traj_gt.txt").write_text((tmp_path / "gt.txt").read_text() if v == "sdf" else gt)
+        sha = compare_methods.hashlib.sha256((base / "traj_gt.txt").read_bytes()).hexdigest()
+        ref = dict(MAP_JSON, variant=v, gt_sha256=sha)
+        info = dict(ref, frame="world" if v == "sdf" else "map", submaps=4, points=1000, **({"ndt_as": "dump_pcd"} if v == "dump" else {}))
+        (base / "map.json").write_text(json.dumps(info))
+        for m in ("glim",) if v == "dump" else ("glim", "lidarloc"):
+            for r in runs:
+                make_run(base / m / r, map_ref=ref, pose=lambda i: (
+                    (0.1 * i, 0, 1.003, 0, 0, 0, 1) if v == "sdf" else moved_pose(i, 0.003)))
+                loads.append(load_entry(v, m, r))
+                if m == "glim":
+                    path = base / m / r / "resources.json"
+                    path.write_text(json.dumps(dict(json.loads(path.read_text()), tile_warning=v == "dump" and r == "run1",
+                                                    tiles={"samples": 60, "min": 2, "median": 5, "max": 9})))
+    write_host(tmp_path, loads)
+    return ["--maps", "--bench", str(tmp_path / "bench"), "--gt", str(tmp_path / "gt.txt")]
+
+
+def test_prepared_each_variant_is_judged_in_its_own_frame(tmp_path, capsys):
+    assert compare_methods.main(make_prepared(tmp_path)) == 0
+    out, report = capsys.readouterr().out, report_of(tmp_path)
+    assert "Session: valid" in out and "Shifted control (glim, sdf): ok" in out
+    assert report["variants"][0] == report["control"] == "sdf" and len(report["cells"]) == 5
+    ate = {c: x["summary"]["ate_trans_rmse_mm"]["median"] for c, x in report["cells"].items()}
+    for cell in ate:
+        assert ate[cell] == pytest.approx(ate["sdf/glim"], abs=1e-6) and ate[cell] == pytest.approx(3.0, abs=1e-6)
+    row = next(x for x in out.splitlines() if x.startswith("| dump | lidar"))
+    assert "| 0 | not run: as dump_pcd | -" in row and row.count("|") == out.splitlines()[0].count("|")
+    assert report["maps"]["dump"]["frame"] == "map" and report["maps"]["dump"]["submaps"] == 4
+    assert report["maps"]["dump"]["tiles"]["glim"] == {"runs": 3, "runs_with_tiles": 3, "runs_with_warning": 1, "warning_known": 3,
+                                                       "samples": 180, "min": 2, "median": 5.0, "max": 9}
+    assert "Map dump: reference in the map frame, 4 submaps, 1000 points" in out
+    assert "Map dump, glim: tiles used per frame 2 to 9, median 5 (180 samples), 3 of 3 runs; tile count warning in 1 of 3 runs" in out
+    assert "frame" not in out.splitlines()[0]  # no new column
+
+
+def test_prepared_the_wrong_reference_diverges(tmp_path):
+    """Why a fallback to --gt must not happen: the runs on the dump against the world reference."""
+    args = make_prepared(tmp_path)
+    gt = compare_methods.evaluate.read_tum(args[-1], "gt")
+    assert compare_methods.run_metrics(str(tmp_path / "bench/maps/dump/glim/run1"), gt, 2.0, MS)["outcome"] == "diverged"
+
+
+@pytest.mark.parametrize("what,text", [("edited", "traj_gt.txt disagrees with gt_sha256"), ("gone", "traj_gt.txt is missing"),
+                                       ("no_sha", "traj_gt.txt disagrees with gt_sha256")])
+def test_prepared_a_reference_that_is_not_that_of_the_map_is_an_error(tmp_path, what, text):
+    args = make_prepared(tmp_path)
+    base = tmp_path / "bench" / "maps" / "dump_pcd"
+    if what == "edited":
+        (base / "traj_gt.txt").write_text((tmp_path / "gt.txt").read_text())
+    elif what == "gone":
+        os.remove(base / "traj_gt.txt")
+    else:
+        record = json.loads((base / "map.json").read_text())
+        del record["gt_sha256"]
+        (base / "map.json").write_text(json.dumps(record))
+    assert compare_methods.main(args) == 1
+    errors = report_of(tmp_path)["errors"]
+    assert len(errors) == 6 and all(e.startswith("dump_pcd/") and text in e for e in errors)
+
+
+@pytest.mark.parametrize("change", ["x" * 64, None])
+def test_prepared_a_run_from_another_reference_is_an_error(tmp_path, change):
+    args = make_prepared(tmp_path)
+    path = tmp_path / "bench/maps/dump/glim/run2/map_ref.json"
+    ref = dict(json.loads(path.read_text()), gt_sha256=change)
+    path.write_text(json.dumps({k: v for k, v in ref.items() if v}))
+    assert compare_methods.main(args) == 1
+    assert report_of(tmp_path)["errors"] == ["dump/glim/run2: map_ref.json disagrees with map.json: gt_sha256"]
+
+
+def test_a_run_with_a_reference_on_a_map_without_one_is_an_error(tmp_path):
+    args = make_maps(tmp_path, bad={})
+    make_run(tmp_path / "bench/maps/walls/glim/run1", map_ref=dict(MAP_JSON, variant="walls", gt_sha256="a" * 64))
+    assert compare_methods.main(args) == 1
+    assert "gt_sha256" in report_of(tmp_path)["errors"][0]
+
+
+def test_prepared_an_ndt_run_on_the_dump_is_an_error(tmp_path):
+    args = make_prepared(tmp_path)
+    make_run(tmp_path / "bench/maps/dump/lidarloc/run1")
+    assert compare_methods.main(args) == 1
+    assert report_of(tmp_path)["errors"] == ["dump/lidarloc/run1: a run that must not be there (as dump_pcd)"]
+
+
+def test_prepared_an_ndt_cell_is_only_dropped_for_a_map_of_the_session(tmp_path):
+    args = make_prepared(tmp_path)
+    path = tmp_path / "bench/maps/dump/map.json"
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), ndt_as="other")))
+    assert compare_methods.main(args) == 1
+    assert "ndt_as other is not a map of the session" in report_of(tmp_path)["errors"][0]
+
+
+def test_prepared_the_control_is_sdf_and_5_not_started_runs_void_the_session(tmp_path):
+    args = make_prepared(tmp_path)
+    host = json.loads((tmp_path / "bench/host.json").read_text())
+    late = [load_entry(v, "glim", r, "3.5", "not run: load") for v in ("dump", "dump_pcd") for r in ("run1", "run2", "run3")]
+    for n, code in ((4, 0), (5, 3)):
+        write_host(tmp_path, late[:n] + host["loads"])
+        assert compare_methods.main(args) == code
+    assert "5 runs not started for load at the first attempt, more than 4" in report_of(tmp_path)["session_invalid_reasons"]
+    write_host(tmp_path, host["loads"])
+    make_run(tmp_path / "bench/maps/sdf/lidarloc/run1", pose=lambda i: (0.1 * i + 0.3, 0, 1, 0, 0, 0, 1),
+             map_ref=json.loads((tmp_path / "bench/maps/sdf/lidarloc/run1/map_ref.json").read_text()))
+    assert compare_methods.main(args) == 3
+    assert report_of(tmp_path)["session_invalid_reasons"] == ["sdf/lidarloc/run1: inaccurate"]
+
+
+def test_without_references_the_report_has_no_new_key(tmp_path, capsys):
+    assert compare_methods.main(make_maps(tmp_path)) == 0
+    assert list(report_of(tmp_path)) == ["settle_s", "variants", "methods", "runs", "expected_recorded", "session_valid",
+                                         "session_invalid_reasons", "session_not_judged", "not_started", "shifted_control",
+                                         "errors", "cells"]
+    assert "Map " not in capsys.readouterr().out.replace("| Map |", "")

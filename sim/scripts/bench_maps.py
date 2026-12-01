@@ -31,6 +31,7 @@ baseline image).
 - load appends the load averages before and after a run to bench/host.json ("loads", every run of the session;
   <variant> is empty without maps and then null). With --status (a run that was not started: "not run: load")
   the entry has "status" and the loads are those of the last reading before it gave up (after: []).
+- ref adds gt_sha256 and finish adds tile_warning to a run that got --gt (bench_run.sh).
 - foreign writes the names of the unexpected (or missing) containers to host.json ("foreign_containers"), the
   reason the session stopped (scripts/bench_session.sh).
 """
@@ -50,6 +51,7 @@ METHODS = ("glim", "glim_gpu", "lidarloc", "lidarloc_noimu")
 COMPILER = "/ws/build/core/tools/map_compiler"
 # localize.sh's arguments; --num-threads 1 is not needed for a reproducible compile since #106 (docs/maps.md)
 COMPILER_ARGS = ["--grid-size", "50", "--voxel-size", "0.1", "--num-threads", "1", "--export-pcd"]
+TILE_WARNING = "map tiles are within map_search_radius"  # the tile count warning in node.log
 
 
 class SetupError(Exception):
@@ -178,10 +180,34 @@ def written_map(run_dir):
     return os.path.join(os.path.dirname(source), "map"), source
 
 
+def written_gt(run_dir):
+    """sha256 of the reference that --gt gave the node (ros_config.py, bench_params.py), None without --gt."""
+    for name in (os.path.join("config", "gt_ref.json"), os.path.join("params", "overrides.json")):
+        path = os.path.join(run_dir, name)
+        if os.path.isfile(path):
+            with open(path) as handle:
+                data = json.load(handle)
+            data = data.get("gt") if name.endswith("overrides.json") else data
+            return data["sha256"] if data else None
+    return None
+
+
+def tile_warning(run_dir):
+    """Whether the tile count warning is in node.log of a run with --gt on a glim method; None for other runs."""
+    path = os.path.join(run_dir, "config", "gt_ref.json")
+    if not os.path.isfile(path):
+        return None
+    with open(os.path.join(run_dir, "node.log"), errors="replace") as handle:
+        return TILE_WARNING in handle.read()
+
+
 def write_ref(variant, run_dir):
     map_dir, export = written_map(run_dir)
-    write_json(os.path.join(run_dir, "map_ref.json"), {
-        "variant": variant, "export_sha256": sha256_file(export), "map_tree_sha256": tree_sha256(map_dir)})
+    ref = {"variant": variant, "export_sha256": sha256_file(export), "map_tree_sha256": tree_sha256(map_dir)}
+    gt = written_gt(run_dir)
+    if gt is not None:
+        ref["gt_sha256"] = gt
+    write_json(os.path.join(run_dir, "map_ref.json"), ref)
 
 
 def count_messages(bag, topic):
@@ -205,10 +231,14 @@ def finish(run_dir, expected, node_exited):
             received = sum(1 for _ in handle) - 1
         if received != int(expected):
             raise RuntimeError(f"{run_dir}: the recorder got {received} clouds, the bag has {expected}")
-        if node_exited == "1":
+        warned = tile_warning(run_dir)
+        if node_exited == "1" or warned is not None:
             with open(resources) as handle:
                 data = json.load(handle)
-            data["node_exited"] = True
+            if node_exited == "1":
+                data["node_exited"] = True
+            if warned is not None:
+                data["tile_warning"] = warned
             write_json(resources, data)
     except BaseException:
         if os.path.exists(resources):

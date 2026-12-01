@@ -112,6 +112,10 @@ The third argument is a comma list of the variants of [`sim/scripts/world_varian
 
 The rule below holds for every run, with or without maps, and is a change of the plain benchmark: a run exists (`resources.json`) only when the recorder got as many clouds as the bag has and the run finished; `"node_exited": true` is added when the node died during the playback. A run that fails or is stopped half-way leaves no `resources.json`. `bench/host.json` also lists `methods` and, with maps, `variants`.
 
+### A reference in the frame of the map
+
+`bench_run.sh ... [variant] --gt <tum>` (also `ros_config.py --gt` and `bench_params.py --gt`) starts the node from the first pose of that trajectory instead of `out/<name>/traj_gt.txt`, for a map that has its own frame. `map_ref.json` then has the sha256 of the file the node was given (`gt_sha256`), and a glim_localization run also has the tiles used per frame (sampled from `/diagnostics`, about once per second) and whether the [tile count warning](maps.md) was logged. `compare_methods.py --maps` judges a map with `bench/maps/<map>/traj_gt.txt` against that file; it must have the `gt_sha256` of `map.json` and of every run. A difference, or only one of the files, is an error; `--gt` is never used in its place. Without these files every output is as before.
+
 ### Session validity
 
 For a session on changed maps, `compare_methods.py --maps` reads the result files and says `valid`, `INVALID` or `CANNOT BE JUDGED` (the last two exit 3, and nothing is concluded). With an `error` run on a changed map and neither of the last two it says `NOT COMPLETE`: the cells without an error are read, the error stays in the table. (An `error` on `same` is neither `pass` nor `incomplete`, so it voids the session.) Any `error` run exits 1:
@@ -184,7 +188,7 @@ The output is in `bench/<method>/run<k>`: `launch.txt` (the exact command), `nod
 
 The launch arguments of `lidar_localization.launch.py` set the topics, `lidar_frame_id` (the frame of the clouds, `rig/imu_link/lidar`) and the LiDAR extrinsic (`lidar_tf_x/y/z`). Nothing else was needed. For example, `use_continuous_time_deskew` stays on: it falls back to the raw scan because the clouds have no per-point time.
 
-glim_localization runs `localization.launch.py` of glim_localization_ros2 with the config that `sim/scripts/ros_config.py` writes, the helper that [`scripts/sim_viz.sh`](sim_eval.md#rviz2-capture) also uses: the Gazebo topics, `global_shutter_lidar`, and the initial pose. Nothing else is changed (the benchmark leaves `map_cloud_voxel` at its default; sim_viz.sh coarsens it for the display).
+glim_localization runs `localization.launch.py` of glim_localization_ros2 with the config that `sim/scripts/ros_config.py` writes, the helper that [`scripts/sim_viz.sh`](sim_eval.md#rviz2-capture) also uses: the Gazebo topics, `global_shutter_lidar`, the initial pose, and every `*num_threads` value from the shipped config (outside the room `localize.sh` writes 1 for its reproducible replay; the recording's own config is not touched). Nothing else is changed (the benchmark leaves `map_cloud_voxel` at its default; sim_viz.sh coarsens it for the display).
 
 ## Baselines
 

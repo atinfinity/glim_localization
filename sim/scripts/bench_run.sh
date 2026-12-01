@@ -1,6 +1,6 @@
 #!/bin/bash
 # One benchmark run of one method on the Gazebo bag (scripts/sim_benchmark.sh, docs/benchmark.md):
-#   sim/scripts/bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant]
+#   sim/scripts/bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>]
 # glim runs in the development image (glim_localization:dev, after scripts/build_core.sh and
 # scripts/build_colcon.sh), lidarloc and lidarloc_noimu in the baseline image
 # (glim_localization:baseline-lidarloc). glim_gpu (scripts/sim_benchmark.sh with SIM_BENCH_GPU=1) is glim with the GPU
@@ -10,23 +10,38 @@
 # With a variant (scripts/sim_benchmark.sh <name> <runs> <maps>) the map and its PCD are those of
 # <out>/bench/maps/<variant> (sim/scripts/bench_maps.py prepare), the run goes to
 # <out>/bench/maps/<variant>/<method>/run<run>, and map_ref.json records the hashes of the files it used.
+# --gt: the reference in the frame of the map (default <out>/traj_gt.txt). The node starts from its first pose, map_ref.json
+# records its sha256, and the glim runs also record the tiles used per frame and whether the tile count warning was logged.
 # Steps: start the node from the ground truth at the first frame, wait until it is active, start the
 # recorder, play the bag at 1x with --clock (the two sensor topics only), stop.
 set -eo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-usage="usage: bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant]"
+usage="usage: bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>]"
 out="${1:?${usage}}"
 method="${2:?${usage}}"
 run="${3:?${usage}}"
-variant="${4:-}"
+shift 3
+variant=""
+gt=""
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == --gt ]]; then
+    gt="${2:?${usage}}"
+    shift 2
+  else
+    variant="$1"
+    shift
+  fi
+done
+gt_args=()
+[[ -z "${gt}" ]] || gt_args=(--gt "${gt}")
 bag="${out}/bench/bag"
 # The recording's own map or that of the variant, one function (bench_maps.py paths): map, PCD, run directory.
 paths_out="$(python3 "${repo_root}/sim/scripts/bench_maps.py" paths "${out}" "${method}" "${run}" ${variant:+"${variant}"})"
 { IFS= read -r map_dir; IFS= read -r map_pcd; IFS= read -r dir; } <<< "${paths_out}"
 cloud_topic=/sim_eval/lidar/points
 imu_topic=/sim_eval/imu
-for f in "${out}/config" "${map_dir}" "${map_pcd}" "${out}/traj_gt.txt" "${out}/bench/bag"; do
+for f in "${out}/config" "${map_dir}" "${map_pcd}" "${gt:-${out}/traj_gt.txt}" "${out}/bench/bag"; do
   test -e "${f}" || { echo "FAIL: ${f} is missing (run scripts/sim_benchmark.sh)" >&2; exit 1; }
 done
 rm -rf "${dir}"
@@ -48,12 +63,12 @@ case "${method}" in
       gpu_args=(--gpu)
     fi
     env -u PYTHONPATH "${GLIM_LOC_PYTHON}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${dir}/config" \
-      ${gpu_args[@]+"${gpu_args[@]}"}
+      ${gpu_args[@]+"${gpu_args[@]}"} ${gt_args[@]+"${gt_args[@]}"}
     launch=(ros2 launch glim_localization_ros2 localization.launch.py use_sim_time:=true
             config_path:="${config}" map_path:="${map_dir}")
     exe=lib/glim_localization_ros2/glim_localization_node
     pose_topic=/glim_localization/pose
-    recorder_args=(--node-input)  # the node's own count of received clouds (/diagnostics, bench_recorder.py)
+    recorder_args=(--node-input ${gt:+--node-tiles})  # the node's own count of received clouds (/diagnostics, bench_recorder.py)
     ready() { grep -q "active: waiting for" "${dir}/node.log"; }
     ;;
   lidarloc | lidarloc_noimu)
@@ -65,7 +80,7 @@ case "${method}" in
     no_imu=()
     [[ "${method}" == lidarloc_noimu ]] && no_imu=(--no-imu)
     frame="$(python3 "${repo_root}/sim/scripts/bench_params.py" "${share}/param/localization.yaml" "${out}" \
-      "${bag}" "${dir}/params" --map "${map_pcd}" ${no_imu[@]+"${no_imu[@]}"})"
+      "${bag}" "${dir}/params" --map "${map_pcd}" ${no_imu[@]+"${no_imu[@]}"} ${gt_args[@]+"${gt_args[@]}"})"
     # The LiDAR in the IMU frame (the base frame), same axes: T_IMU_LIDAR of sim/scripts/localize.sh.
     launch=(ros2 launch lidar_localization_ros2 lidar_localization.launch.py
             localization_param_dir:="${dir}/params/localization.yaml"
