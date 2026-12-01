@@ -3,7 +3,7 @@
 A manual comparison of glim_localization with other LiDAR localization packages on the same data and the same map ([#80](https://github.com/atinfinity/glim_localization/issues/80)). It does not run in CI. Step 1 covers one baseline, [rsasaki0109/lidar_localization_ros2](https://github.com/rsasaki0109/lidar_localization_ros2) (NDT scan-to-map registration on a PCD map), on the Gazebo bag of [`scripts/sim_eval.sh`](sim_eval.md).
 
 > [!NOTE]
-> The Gazebo bag is the easy case: the scans are instantaneous and almost noise-free, the motion is planar and slow, the map matches the scene exactly (except in [Changed maps](#results-changed-maps)), and the initial pose is the ground truth (see [Simulation evaluation](sim_eval.md)). The conditions where the methods should differ most are absent, and the defaults of both methods are used without tuning. The results say little about real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)).
+> The Gazebo bag is the easy case: the scans are instantaneous and almost noise-free, the motion is planar and slow, the map matches the scene exactly (except in [Changed maps](#results-changed-maps) and [A map built by GLIM](#results-a-map-built-by-glim)), and the initial pose is the ground truth (see [Simulation evaluation](sim_eval.md)). The conditions where the methods should differ most are absent, and the defaults of both methods are used without tuning. The results say little about real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)).
 
 ## Results (Gazebo bag)
 
@@ -69,6 +69,49 @@ What it does not show:
 - **A ranking, or anything outside this case:** one small room, one recording, 3 runs, the exact initial pose, slow planar motion, almost noise-free scans. The baseline's settings (1.0 m NDT resolution, 0.2 m scan voxel, at most 35 iterations and the rest) are its defaults and were not tuned ([below](#fairness)); whether another setting passes is not known.
 - **Timing:** no latency, CPU or memory is claimed from the changed maps.
 - **Differences in "Tracked share" and "Not received"** say nothing about accuracy or the odometry: all scans that glim_localization received got a pose ("Received, no pose" is 0 in all 24 runs), so its missing scans were lost before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)). The baseline has no such count. See the warning in the section above.
+
+## Results (a map built by GLIM)
+
+The same four methods in the Gazebo yard, on a map that GLIM itself built ([#147](https://github.com/atinfinity/glim_localization/issues/147)): one session (2026-12-02, 00:29 to 01:25 JST, commit `eeef24a`, the host of the table above), 3 maps, 3 runs per cell, valid by the [rule fixed before it](#session-validity). The scans are those of one 60 s lap; only the map changes. Each map is judged [in its own frame](#prepared-maps): the ground truth is moved, the map is not.
+
+| Map | What | Submaps or tiles | Points | Tiles used per frame, sampled at about 1 Hz (min to max, median) |
+|---|---|---|---|---|
+| `sdf` (control) | sampled from the world file, compiled, frame `world` | 6 | 589532 | 1 to 3, 2 |
+| `dump_pcd` | the cloud exported from `dump`, compiled, frame `map` | 6 | 158085 | 1 to 4, 2 |
+| `dump` | the map directory as GLIM wrote it, frame `map` | 10 | 194691 | 5 to 5, 5 |
+
+The map's own error is reported apart: the mapper's trajectory against the ground truth of its recording, after the fit of the frame, is 23.4 mm RMSE and 69.6 mm at most (2019 of 2019 poses). It is the error of that trajectory, not of every map point, and it is not subtracted from the ATE below. The map of this table is the **third** mapping recording; the first two failed the same gate of the fit ([entry](progress/2026-12-01-sim-dump-map.md)). Every run and the predictions made before are in the [progress entry](progress/2026-12-02-bench-glim-map.md).
+
+> [!NOTE]
+> Read the rows only against each other. It is another world, recording and session than the tables above, so the numbers cannot be compared with them. Median over the runs, with the range in brackets when the runs differ. The GPU row uses the CUDA image and the GPU besides the CPU; the hardware note of the first table applies. The load before a run was 0.31 to 0.99 (1 min).
+
+| Map | Method | Outcomes | Tracked share | ATE trans RMSE [mm] | ATE max [mm] | ATE rot RMSE [deg] | Latency median [ms] | Latency p95 [ms] | Latency max [ms] | CPU per scan [ms] | Peak RSS [MiB] | Peak GPU memory [MiB] | Not received | Received, no pose |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| sdf | glim_localization | 3 pass | 0.964 (0.960 to 0.972) | 3.8 | 8.3 (8.3 to 8.7) | 0.029 | 40.0 (39.6 to 40.1) | 45.4 (44.4 to 46.4) | 51.3 (47.8 to 51.6) | 122.9 (122.5 to 124.2) | 885 (835 to 887) | n/a | 23 (18 to 24) | 0 |
+| sdf | glim_localization (GPU) | 3 pass | 0.995 (0.995 to 0.998) | 3.8 | 8.7 | 0.029 | 24.0 (24.0 to 24.1) | 29.0 (28.4 to 29.0) | 152.7 (150.5 to 154.1) | 104.2 (104.2 to 104.5) | 580 (578 to 587) | 254 (254 to 257) | 4 (2 to 4) | 0 |
+| sdf | NDT (IMU, default) | 3 pass | 0.993 (0.955 to 0.995) | 14.4 (14.3 to 14.5) | 24.5 (24.5 to 25.0) | 0.050 (0.049 to 0.050) | 29.3 (29.1 to 30.3) | 33.8 (33.8 to 34.3) | 38.7 (36.2 to 42.0) | 164.3 (159.0 to 164.7) | 120 (120 to 121) | n/a | n/a | n/a |
+| sdf | NDT, no IMU | 3 pass | 0.991 (0.990 to 0.995) | 13.8 (13.8 to 13.9) | 28.9 (28.9 to 29.0) | 0.054 (0.052 to 0.056) | 28.2 (27.9 to 28.3) | 34.4 (34.2 to 34.5) | 41.9 (41.3 to 42.3) | 201.4 (200.7 to 201.5) | 120 | n/a | n/a | n/a |
+| dump_pcd | glim_localization | 3 pass | 0.967 (0.960 to 0.986) | 11.7 | 24.5 (24.3 to 24.5) | 0.101 (0.100 to 0.101) | 37.7 (37.5 to 37.8) | 43.7 (42.9 to 44.0) | 51.5 (48.0 to 51.6) | 121.0 (120.3 to 123.0) | 841 (826 to 850) | n/a | 21 (9 to 24) | 0 |
+| dump_pcd | glim_localization (GPU) | 3 pass | 0.995 (0.985 to 0.998) | 11.8 (11.7 to 11.8) | 24.5 (24.3 to 24.5) | 0.101 (0.100 to 0.101) | 24.5 (24.5 to 24.7) | 29.3 (28.9 to 29.6) | 91.7 (62.3 to 93.8) | 104.7 (103.9 to 105.0) | 442 (441 to 443) | 222 (222 to 225) | 4 (3 to 10) | 0 |
+| dump_pcd | NDT (IMU, default) | 3 pass | 0.997 (0.997 to 0.998) | 17.8 (17.7 to 17.8) | 37.6 (37.6 to 38.0) | 0.117 (0.116 to 0.118) | 27.6 (27.3 to 27.9) | 30.8 (30.5 to 31.4) | 34.9 (33.9 to 35.6) | 159.3 (158.8 to 160.8) | 96 (94 to 96) | n/a | n/a | n/a |
+| dump_pcd | NDT, no IMU | 3 pass | 0.990 (0.988 to 0.993) | 17.6 | 37.3 (37.3 to 38.3) | 0.113 (0.113 to 0.118) | 25.8 (25.7 to 26.0) | 31.0 (30.7 to 31.0) | 38.3 (38.3 to 39.1) | 189.3 (188.5 to 192.1) | 95 (93 to 95) | n/a | n/a | n/a |
+| dump | glim_localization | 1 pass, 2 incomplete: transport loss | 0.898 (0.874 to 0.912) | not given | not given | not given | 62.1 (60.6 to 63.2) | 77.0 (76.5 to 79.0) | 89.1 (89.0 to 93.6) | 149.0 (148.7 to 153.8) | 1164 (1156 to 1189) | n/a | 62 (53 to 74) | 0 |
+| dump | glim_localization (GPU) | 3 pass | 0.995 (0.988 to 0.997) | 13.8 | 30.6 (30.4 to 30.6) | 0.125 | 25.8 (25.6 to 26.0) | 30.2 (30.0 to 30.9) | 102.3 (72.5 to 103.9) | 105.4 (105.4 to 105.8) | 508 (504 to 509) | 286 (254 to 286) | 4 (3 to 8) | 0 |
+| dump | NDT (IMU, default) and no IMU | not run: as dump_pcd | - | - | - | - | - | - | - | - | - | - | - | - |
+
+> [!WARNING]
+> **glim_localization with the CPU odometry on `dump` is 1 `pass` and 2 `incomplete: transport loss`, so this cell has no accuracy number** (the accuracy of a cell is given only when every run of it tracked). The node got no cloud for 74, 53 and 62 of the 601 scans; every scan it received got a pose (0 without). The tracked share is 0.874, 0.912 and 0.898 (the limit of a complete run is 0.90 of the scans answered).
+
+What it shows:
+- **glim_localization on a map built by GLIM** passes 9 of 9 runs of the GPU odometry and 7 of 9 of the CPU odometry over the three maps; the two that do not are the `dump` runs of the warning. No run of any method is `diverged`, `stopped` or `inaccurate`.
+- **The error on a map of this origin is larger than on the map sampled from the world:** GPU odometry 3.8 mm on `sdf`, 11.8 mm on `dump_pcd`, 13.8 mm on `dump`; CPU odometry 3.8 and 11.7 mm; NDT 14.4 and 13.8 mm on `sdf`, 17.8 and 17.6 mm on `dump_pcd`. What in the map (its trajectory error, its points, its density) makes the difference is not separated.
+- **The map as GLIM wrote it costs the CPU odometry more:** median latency 62 ms against 38 ms on `dump_pcd` and 40 ms on `sdf`, 149 ms of CPU per scan against 121 and 123 ms, peak RSS 1164 MiB against 841 and 885 MiB. The GPU odometry: 25.8 ms against 24.5 and 24.0 ms, 105 against 105 and 104 ms of CPU, 508 against 442 and 580 MiB host RSS. The largest latency of the CPU odometry on `dump` is 94 ms (p95 76.5 to 79.0 ms): **no answered scan took more than the 100 ms period**. The maximum of the GPU odometry is in the first answered scan of each run.
+- **The tiles used** are 5 in every sample of `dump` (the shipped limit `map_max_submaps` 5), and 1 to 4 on the compiled maps. The [tile count warning](maps.md) was logged for the two compiled maps in every run, and for `dump` in none (it is for compiled maps only).
+
+What it does not show:
+- **Why the CPU cell of `dump` lost 53 to 74 scans.** The scans did not reach the callback of the node; whether the mechanism is that of [#129](https://github.com/atinfinity/glim_localization/issues/129) was not tested. They come in single scans over the whole run (two pairs in run 1 and one in run 2, the rest single), with fewer in the last 10 s, and mostly not the same scans in the three runs (they share 5 to 10 scans pairwise, about what chance gives), and the median latency of the scan before a gap is no more than 3 ms above that of the others. The cell is also the slowest and uses the most CPU of all glim_localization cells; loss and cost were not separated, and no other QoS or setting was run. The GPU cell lost 3 to 8 and the CPU cells of the other maps 9 to 24.
+- **A ranking, or real maps:** one yard, one recording, one map, the exact initial pose, 3 runs, almost noise-free scans, the defaults of both packages. Nothing is said about maps of real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)), the quality of GLIM's mapping, or a map with a larger frame offset than this one (26.4 m, tilt 0.18 deg, yaw about 0: a wrong yaw is not exercised). NDT's IMU gravity is fixed in the map frame ([entry](progress/2026-12-01-bench-reference-per-map.md)), so the tilt can affect its IMU row; the effect was not measured.
+- **"Not received" and "Tracked share"** as in [the warning above](#results-gazebo-bag): no advantage of an odometry is read from them, [#129](https://github.com/atinfinity/glim_localization/issues/129).
 
 ## Run
 
@@ -231,6 +274,7 @@ The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a wrong initial pose;
 - one tuned setting per method, and throughput (playback as fast as possible);
 - whether the RSS of glim_localization (the node) is bounded on long runs, and what grows: one offline replay of a simulated 1 h loop was bounded by its rule (10 min maxima 911 to 924 MiB, the last 1.5 % above the first, see [Long run (memory)](sim_eval.md#long-run-memory)), but the node, runs longer than 1 h and a creep of a few MiB per 10 min are not covered;
+- a map built by GLIM: [one yard map](#results-a-map-built-by-glim) only. The accuracy of the CPU odometry on `dump` in the benchmark, why its scans are lost there and real maps ([#5](https://github.com/atinfinity/glim_localization/issues/5)) are not covered;
 - the changed maps with the cache of [#142](https://github.com/atinfinity/glim_localization/pull/142) (only the Gazebo bag table was measured again);
 - the scans that the node loses before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)): a [second experiment](progress/2026-12-01-points-qos-experiment.md) found which settings the loss follows in this setup; the rows keep the shipped QoS.
 
@@ -240,4 +284,4 @@ The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 
 **Changed maps:** [above](#results-changed-maps). Two earlier sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered); they stay invalid, also after the [rule was replaced](#session-validity); nothing is concluded from them, and their numbers are not mixed with the table. The table covers four maps of one room.
 
-Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-benchmark-with-cache.md), the [one before it](progress/2026-12-01-gpu-benchmark.md) (commit `19d0905`), the [changed maps](progress/2026-12-01-bench-changed-maps.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
+Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-benchmark-with-cache.md), the [one before it](progress/2026-12-01-gpu-benchmark.md) (commit `19d0905`), the [changed maps](progress/2026-12-01-bench-changed-maps.md), the [map built by GLIM](progress/2026-12-02-bench-glim-map.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
