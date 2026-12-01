@@ -46,9 +46,9 @@ The `same` map of the benchmark, CPU odometry, six interleaved runs (main first 
 | main 2 | 13 | 39.9 | 334.7 | 541.9 | 5 | 0 | 3.48 / 8.85 |
 | cache 2 | 0 | 40.7 | 44.7 | 56.6 | 21 | 0 | 3.48 / 8.80 |
 | main 3 | 12 | 40.1 | 329.1 | 545.6 | 8 | 0 | 3.49 / 8.57 |
-| cache 3 | 0 | 39.4 | 42.6 | 49.3 | 14 | 0 | 3.45 / 8.05 |
+| cache 3 | 0 | 39.3 | 42.6 | 49.3 | 14 | 0 | 3.45 / 8.05 |
 
-- The predictions on the change are met: at most 1 stall per run, maximum below 150 ms, median within 5 ms (39.4 against 40.1 ms, medians of the run medians), "received, no pose" not higher (0 in all runs). The prediction for main, 11 or 12 stalls, is **not met** in one run (13).
+- The predictions on the change are met: at most 1 stall per run, maximum below 150 ms, median within 5 ms (39.3 against 40.1 ms, medians of the run medians), "received, no pose" not higher (0 in all runs). The prediction for main, 11 or 12 stalls, is **not met** in one run (13).
 - "Not received" is 33 scans on main and 42 with the cache, over three runs each, with a large spread between runs. It was not predicted and its cause was not examined.
 - The CPU time per scan was 134 to 139 ms on main and 124 ms with the cache (observed, not predicted).
 - The load was still falling from the builds: 5-minute load 5.8 at the first run and 2.0 at the last, 1-minute load below 1.0 at every start. The map and the restamped bag are copies from the session of [#111](https://github.com/atinfinity/glim_localization/issues/111).
