@@ -24,9 +24,9 @@ Outcome **bounded**, exit 0; 04:37 to 06:15 (5879 s in all: 590 s of simulation 
 | 40 to 50 | 6000 | 5746 | **95.77 %** | 924.7 | 905.7 | 44.7 |
 | 50 to 60 | 6000 | 5852 | 97.53 % | 919.1 | 905.7 | 44.7 |
 
-- **Received share**: 35105 of 36001 scans have a pose (97.51 %); 895 clouds were not received by the node (`missing_by_stamp`; with scan 0, which no stamp gap can show, 896 scans without a pose). That is 2.49 % over the hour.
+- **Received share**: 35105 of 36001 scans have a pose (97.51 %); 896 clouds were not received by the node (`missing_by_stamp` 895, plus scan 0, which no stamp gap can show). That is 2.49 % over the hour.
 - **Block 5 of 6 (40 to 50 min) is close to the gate**: 5746 of 6000 is 95.77 % against the 95 % gate, 46 scans above the limit (254 without a pose, 4.23 %; the other blocks have 1.7 to 2.6 %). It passed; 47 more lost clouds in that block and the run would have been invalid. Why that block lost more is not known and was not looked into.
-- **Memory**: after about 5 min the node's RSS sits at 905.6 to 905.7 MiB in every block (the per-second median); the block maximum comes from excursions of 5 to 26 s (28 of them after 6 min) to at most 19 MiB above that level. The recorder's high-water mark (`VmHWM`) of the node is 945020 kB (922.9 MiB), 1.8 MiB below the highest sample (924.7 MiB); why the two differ was not looked into, and the rule uses the samples. The first minutes are not flat (817 MiB at 10 s, 866 MiB at 1 min, 905 MiB at 5 min).
+- **Memory**: after about 6 min the node's RSS sits at 905.6 to 905.7 MiB in every block (the per-second median); the block maximum comes from excursions of 5 to 26 s (28 of them after 6 min) to at most 19 MiB above that level. The last one is cut by the end of the run, so the hour does not end at the level. The recorder's high-water mark (`VmHWM`) of the node is 945020 kB (922.9 MiB), 1.8 MiB below the highest sample (924.7 MiB); why the two differ was not looked into, and the rule uses the samples. The first minutes are not flat (817 MiB at 10 s, 866 MiB at 1 min, 905 MiB at 5 min).
 - **Latency**: p95 44.7 to 45.2 ms per block. This is about twice the 21.8 ms of the Mac pilot. Nothing here explains it: the two machines, the odometry threads and the images were not compared, and no claim is made about the cause.
 
 ## The predictions, one by one
