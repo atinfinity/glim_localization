@@ -32,6 +32,11 @@ pin of its case by an explicit rule (pin_results), whatever its exit code or sum
 starts before 0.5 s or ends later than 1 s before the last frame, or that removes the first or the last frame, is refused (the sum of
 num_imu_fed does not follow the removed samples there).
 
+The places above are the room's. The yard (sim/worlds/sim_eval_yard.sdf, 2 m/s) has its own profile in PROFILES, chosen by the
+first ground-truth position, with the places hold (1.0), ramp (centre of the speed ramp 0 -> 2 m/s, segment time 3.5), straight
+(12.0), turn (22.0) and slalom (44.0) and the abort case at straight; a ramp case also records the error of the first estimate after the
+window (error_after_end_m), and results.json gets places.profile. Every other start is refused (exit 2).
+
 Pins (the other cases are recorded): 0.02 s: exit 0, 0 resets. 0.1, 0.3, 0.45 s: imu_gap_resets exactly 1, and at all four places
 the error stays below 0.05 m from at most 3.0 s after the window end on (the estimates after the window end, settled_at of
 scenarios.py with limit 0.05). 0.6, 2.0 s and the abort case: exit 3. frames_*_1 and keep_2: replay exit 0, evaluate.py --settle 3
@@ -64,15 +69,30 @@ rr = sc.rr
 DROP_TOOL = os.path.join(rr.REPO_ROOT, "scripts", "replay_drop.py")
 NS = 10**9
 
-PLACES = ("hold", "slalom", "turn", "t20")
-CENTRED = ("slalom", "turn")  # the IMU window is centred on the place, and the frame drops start at its centre
-SEGMENT_TIME_S = {"slalom": Decimal("9.0"), "turn": Decimal("16.5")}  # sim/worlds/sim_eval_room.sdf segment list
-FIXED_PLACE_S = {"hold": Decimal("1.0"), "t20": Decimal("20.0")}  # time since the first frame
-TURN_BUMP_HALF_S = 2.5  # the bump segment lasts 5 s
+ROOM, YARD = "sim_eval_room", "sim_eval_yard"
+# What is tied to a world (docs/sim_eval.md, "Drops in the yard"), chosen by the first ground-truth position. start = that position;
+# ramp = (peak speed in m/s, duration in s) of the cosine speed ramp that starts RAMP_START_S into the scripted motion;
+# segment_time_s = the centres of the places in segment time (the <segment> list of sim/worlds/<world>.sdf), converted with the measured
+# offset; fixed_place_s = places in seconds since the first frame; places = the cases' order; centred = places whose IMU window is
+# centred on the place (the others start at it); frames = places of the frame drops, which start at the centre;
+# turn_bump_half_s = half the bump segment; abort = place and duration of the abort case. scripts/tests/test_sim_drops.py checks the
+# table against the segment list of the world file.
+PROFILES = {
+    ROOM: {"start": (3.0, 3.0, 1.0), "ramp": (1.0, 2.0),
+           "segment_time_s": {"slalom": Decimal("9.0"), "turn": Decimal("16.5")},
+           "fixed_place_s": {"hold": Decimal("1.0"), "t20": Decimal("20.0")},  # t20 is inside the straight of 19 to 25 s
+           "places": ("hold", "slalom", "turn", "t20"), "centred": ("slalom", "turn"), "frames": ("slalom", "turn"),
+           "turn_bump_half_s": 2.5, "abort": ("t20", "0.3")},
+    YARD: {"start": (4.0, 4.0, 1.0), "ramp": (2.0, 3.0),
+           "segment_time_s": {"ramp": Decimal("3.5"), "turn": Decimal("22.0"), "slalom": Decimal("44.0")},
+           "fixed_place_s": {"hold": Decimal("1.0"), "straight": Decimal("12.0")},  # the straight of 5 to 19 s
+           "places": ("hold", "ramp", "straight", "turn", "slalom"), "centred": ("ramp", "turn", "slalom"), "frames": ("turn", "slalom"),
+           "turn_bump_half_s": 3.0, "abort": ("straight", "0.3")},
+}
+START_TOLERANCE_M = 0.01
 IMU_DURATIONS = ("0.02", "0.1", "0.3", "0.45", "0.6", "2.0")
 RESET_DURATIONS = ("0.1", "0.3", "0.45")  # expected: one reset, back below 0.05 m
 ABORT_DURATIONS = ("0.6", "2.0")  # expected: exit 3
-ABORT_CASE = ("t20", "0.3")
 FRAME_COUNTS = (1, 5, 10, 30)
 KEEP_EVERY = (2, 3)
 RANDOM_PS = ("0.1", "0.3")
@@ -89,8 +109,6 @@ BASELINE_QUIET_FROM_S = 3.0  # base_a stays below SETTLE_LIMIT_M from here on
 GUARD_YAW_PEAK_S = 0.1  # the peak of the ground-truth yaw rate within this of the computed turn centre
 RAMP_CROSS_M = 0.5  # the ramp of the speed (segment 2 to 4 s) is placed by the time the pose is this far from the start
 RAMP_START_S = 2.0
-RAMP_END_S = 4.0
-RAMP_END_DISTANCE_M = 1.0  # the distance travelled at the end of the ramp
 RAMP_TOLERANCE_M = 0.05
 HOLD_TOLERANCE_M = 0.01
 
@@ -111,9 +129,9 @@ class SuiteError(RuntimeError):
 # Places and cases
 # ---------------------------------------------------------------------------------------------------------
 
-def ramp_distance(s):
-    """Distance travelled s seconds into the speed ramp 0 -> 1 m/s of the scripted motion (cosine ramp over 2 s)."""
-    return s / 2.0 - math.sin(math.pi * s / 2.0) / math.pi
+def ramp_distance(s, speed=1.0, dur=2.0):
+    """Distance travelled s seconds into the speed ramp 0 -> speed of the scripted motion (cosine ramp over dur s)."""
+    return speed * (s / 2.0 - dur * math.sin(math.pi * s / dur) / (2.0 * math.pi))
 
 
 def read_gt(path):
@@ -122,10 +140,11 @@ def read_gt(path):
     return values[:, 0], values[:, 1:4], values[:, 4:8]
 
 
-def motion_start_s(t, xyz):
+def motion_start_s(t, xyz, profile):
     """The time (gt clock) at which the scripted motion started, from the ground truth: the pose is RAMP_CROSS_M from where it
     stood in the hold at the time the ramp covers that distance. Checks the hold (still until 1.5 s into the motion) and the
-    distance at the end of the ramp. Raises SuiteError if the profile does not fit."""
+    distance at the end of the ramp (profile["ramp"]). Raises SuiteError if the profile does not fit."""
+    speed, dur = profile["ramp"]
     start = xyz[t <= t[0] + 0.5]
     p0 = np.median(start[:, :2], axis=0)
     dist = np.linalg.norm(xyz[:, :2] - p0, axis=1)
@@ -134,12 +153,12 @@ def motion_start_s(t, xyz):
         raise SuiteError("the ground truth never moves 0.5 m from its start (or already has at its first pose)")
     i = over[0]
     t_cross = t[i - 1] + (t[i] - t[i - 1]) * (RAMP_CROSS_M - dist[i - 1]) / (dist[i] - dist[i - 1])
-    lo, hi = 0.0, 2.0
+    lo, hi = 0.0, dur
     for _ in range(60):
         mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if ramp_distance(mid) < RAMP_CROSS_M else (lo, mid)
+        lo, hi = (mid, hi) if ramp_distance(mid, speed, dur) < RAMP_CROSS_M else (lo, mid)
     start_t = t_cross - RAMP_START_S - lo
-    for when, expected, what in ((start_t + 1.5, 0.0, "the hold"), (start_t + RAMP_END_S, RAMP_END_DISTANCE_M, "the end of the ramp")):
+    for when, expected, what in ((start_t + 1.5, 0.0, "the hold"), (start_t + RAMP_START_S + dur, speed * dur / 2, "the end of the ramp")):
         at = float(np.interp(when, t, dist))
         limit = HOLD_TOLERANCE_M if expected == 0.0 else RAMP_TOLERANCE_M
         if abs(at - expected) > limit:
@@ -164,17 +183,28 @@ def yaw_rate_peak_s(t, quat, lo, hi, half=0.25):
     return float(t[index])
 
 
-def measure_places(gt_path, first_ns):
+def choose_profile(gt_path):
+    """(name, profile) of the world whose start position is the first ground-truth position; SuiteError for any other start."""
+    first = read_gt(gt_path)[1][0]
+    for name, profile in PROFILES.items():
+        if np.allclose(first, profile["start"], atol=START_TOLERANCE_M, rtol=0):
+            return name, profile
+    known = ", ".join(f"{n} {tuple(p['start'])}" for n, p in PROFILES.items())
+    raise SuiteError(f"the ground truth starts at {first.round(3).tolist()}, which is no known world ({known})")
+
+
+def measure_places(gt_path, first_ns, profile=None):
     """(offset, places, guard): offset = first frame stamp - motion start in ms-exact Decimal seconds; places = the centre or
     start of each place in seconds since the first frame; guard = the measured and computed turn centre."""
+    profile = profile or choose_profile(gt_path)[1]
     t, xyz, quat = read_gt(gt_path)
     first_s = first_ns / NS
-    offset = Decimal(f"{first_s - motion_start_s(t, xyz):.3f}")
-    places = {name: FIXED_PLACE_S[name] for name in FIXED_PLACE_S}
-    for name, segment in SEGMENT_TIME_S.items():
+    offset = Decimal(f"{first_s - motion_start_s(t, xyz, profile):.3f}")
+    places = dict(profile["fixed_place_s"])
+    for name, segment in profile["segment_time_s"].items():
         places[name] = segment - offset
     turn = float(places["turn"])
-    peak = yaw_rate_peak_s(t - first_s, quat, turn - TURN_BUMP_HALF_S, turn + TURN_BUMP_HALF_S)
+    peak = yaw_rate_peak_s(t - first_s, quat, turn - profile["turn_bump_half_s"], turn + profile["turn_bump_half_s"])
     guard = {"turn_centre_s": turn, "yaw_rate_peak_s": peak, "limit_s": GUARD_YAW_PEAK_S}
     if abs(peak - turn) > GUARD_YAW_PEAK_S:
         raise SuiteError(f"the peak of the ground-truth yaw rate ({peak:.3f} s) is not within {GUARD_YAW_PEAK_S} s of the "
@@ -192,21 +222,22 @@ def tag(value):
     return str(value).replace(".", "p")
 
 
-def make_cases(places, last_rel_s):
+def make_cases(places, last_rel_s, profile=None):
     """The cases of the suite in report order, with the arguments of replay_drop.py and the pins. Raises SuiteError for a case
     definition that is refused (IMU window too early or too late)."""
+    profile = profile or PROFILES[ROOM]
     cases = [{"name": "control_nothing", "kind": "control", "tool_args": [], "pins": []}]
-    for place in PLACES:
+    for place in profile["places"]:
         for dur in IMU_DURATIONS:
-            half = Decimal(dur) / 2 if place in CENTRED else Decimal(0)
+            half = Decimal(dur) / 2 if place in profile["centred"] else Decimal(0)
             start = places[place] - half
             cases.append({
                 "name": f"imu_{place}_{tag(dur)}", "kind": "imu", "place": place, "dur_s": dur, "start_s": text(start),
                 "tool_args": ["--drop-imu", f"{text(start)}:{dur}"], "on_imu_gap": "reset", "pins": imu_pins(dur)})
-    place, dur = ABORT_CASE
+    place, dur = profile["abort"]
     cases.append({"name": f"abort_{place}_{tag(dur)}", "kind": "imu", "place": place, "dur_s": dur, "start_s": text(places[place]),
                   "tool_args": ["--drop-imu", f"{text(places[place])}:{dur}"], "on_imu_gap": "abort", "pins": [PIN_EXIT3]})
-    for place in CENTRED:
+    for place in profile["frames"]:
         for count in FRAME_COUNTS:
             cases.append({"name": f"frames_{place}_{count}", "kind": "frames", "place": place, "count": count,
                           "start_s": text(places[place]), "tool_args": ["--drop-frames", f"{text(places[place])}:{count}"],
@@ -506,6 +537,9 @@ def judge(case, rc, run, source, base, removed_stamps, imu_removed, gt, ctx):
             stamps, errs = pair_errors(traj, gt)
             end = Decimal(case["start_s"]) + Decimal(case["dur_s"])
             record["settled_after_end_s"] = settled_after(stamps, errs, float(end), source["first_ns"] / NS) if len(stamps) else None
+            if case["place"] == "ramp":  # the speed changes in the gap: the error of the first estimate after it (the yard only)
+                after = errs[stamps - source["first_ns"] / NS >= float(end)]
+                record["error_after_end_m"] = float(after[0]) if len(after) else None
     if problems:
         return record
     if record["outcome"] != "lost":
@@ -737,8 +771,9 @@ def run(args):
         data = os.path.join(rec, "dataset")
         source = load_source(data)
         last_rel = Decimal(source["last_ns"] - source["first_ns"]) / NS
-        offset, places, guard = measure_places(os.path.join(data, "traj_gt.txt"), source["first_ns"])
-        cases = make_cases(places, text(last_rel))
+        profile_name, profile = choose_profile(os.path.join(data, "traj_gt.txt"))
+        offset, places, guard = measure_places(os.path.join(data, "traj_gt.txt"), source["first_ns"], profile)
+        cases = make_cases(places, text(last_rel), profile)
         ctx = {"out": out, "replay": replay_bin, "data": data, "map": os.path.join(rec, "map"), "config": os.path.join(out, "config"),
                "stamps_ns": source["stamps"], "timeout": args.timeout}
         thread_keys = sc.one_thread_config(os.path.join(rec, "config"), ctx["config"])
@@ -801,7 +836,7 @@ def run(args):
         "core_tree": os.environ.get("SIM_SCENARIOS_CORE_TREE"), "image_id": os.environ.get("SIM_SCENARIOS_IMAGE"),
         "threads": {"rewritten": thread_keys, "config_sha256": sc.tree_sha256(ctx["config"])},
         "places": {"segment_to_first_frame_offset_s": str(offset), "since_first_frame_s": {k: str(v) for k, v in places.items()},
-                   "yaw_rate_guard": guard},
+                   "yaw_rate_guard": guard, **({} if profile_name == ROOM else {"profile": profile_name})},
         "source": {"frames": len(source["stamps"]), "imu_samples": len(source["imu"]), "first_stamp_ns": source["first_ns"],
                    "last_stamp_ns": source["last_ns"]},
         "baseline": {k: v for k, v in base.items() if k != "rows"},
