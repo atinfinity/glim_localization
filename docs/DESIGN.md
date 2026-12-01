@@ -61,6 +61,8 @@ flowchart TD
 
 With the CPU default (`use_keyframes: false`), the map factors are the only scan constraints, and outside the map the state is propagated by the IMU alone.
 
+The CPU module wraps each map factor in a `CachedFactor`, which returns the last Hessian again when the pose is bit for bit the same ([#141](https://github.com/atinfinity/glim_localization/issues/141)). The batch steps of the smoother linearize every map factor of the window again, so without it each of them repeats that work at unchanged poses.
+
 ## 4. Modules (new, modified, reused)
 
 | Module | Kind | Source / existing parts used | Role | Status |
