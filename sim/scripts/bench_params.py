@@ -18,9 +18,13 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 
 import numpy as np
 import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_init  # noqa: E402
 
 # Forced by the Gazebo data, not tuning. Each one is recorded in docs/benchmark.md.
 FORCED = {}
@@ -85,12 +89,16 @@ def main():
     parser.add_argument("--cloud-topic", default="/sim_eval/lidar/points")
     parser.add_argument("--no-imu", action="store_true")
     parser.add_argument("--gt", help="the reference (TUM, default <out>/traj_gt.txt)")
+    parser.add_argument("--init-offset", choices=bench_init.CASES, default="exact", help="a wrong initial pose (default: none)")
     args = parser.parse_args()
 
     with open(args.gt or os.path.join(args.out, "traj_gt.txt"), "rb") as handle:
         gt = handle.read()
     row = next(line for line in gt.decode().splitlines() if line.strip() and not line.startswith("#")).split()
-    x, y, z, qx, qy, qz, qw = (float(v) for v in row[1:8])
+    x, y, z, qx, qy, qz, qw = (float(v) for v in bench_init.offset_row(row[1:8], args.init_offset))
+    why = "the ground truth at the first frame"
+    if args.init_offset != "exact":
+        why += f", moved by the initial offset {args.init_offset} (bench_init.py)"
     os.makedirs(args.dest, exist_ok=True)
     source_map = args.map or os.path.join(args.out, "map_export.pcd")
     map_f4 = os.path.join(args.dest, "map_f4.pcd")
@@ -99,13 +107,13 @@ def main():
         "map_path": (map_f4, f"the map_compiler export of the same map ({source_map}), converted to float32: "
                      "pcl::loadPCDFile into PointXYZ does not read the float64 fields "
                      f"(largest coordinate {max_abs:.1f} m)"),
-        "initial_pose_x": (x, "the ground truth at the first frame"),
-        "initial_pose_y": (y, "the ground truth at the first frame"),
-        "initial_pose_z": (z, "the ground truth at the first frame"),
-        "initial_pose_qx": (qx, "the ground truth at the first frame"),
-        "initial_pose_qy": (qy, "the ground truth at the first frame"),
-        "initial_pose_qz": (qz, "the ground truth at the first frame"),
-        "initial_pose_qw": (qw, "the ground truth at the first frame"),
+        "initial_pose_x": (x, why),
+        "initial_pose_y": (y, why),
+        "initial_pose_z": (z, why),
+        "initial_pose_qx": (qx, why),
+        "initial_pose_qy": (qy, why),
+        "initial_pose_qz": (qz, why),
+        "initial_pose_qw": (qw, why),
         "base_frame_id": ("imu_link", "the pose is T_map_imu, as the ground truth (the IMU is the base frame)"),
         "use_sim_time": (True, "the bag is played with --clock"),
     }

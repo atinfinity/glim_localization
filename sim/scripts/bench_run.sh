@@ -1,6 +1,7 @@
 #!/bin/bash
 # One benchmark run of one method on the Gazebo bag (scripts/sim_benchmark.sh, docs/benchmark.md):
 #   sim/scripts/bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>]
+#   sim/scripts/bench_run.sh <out dir> <method> <run> --init-offset <case>
 # glim runs in the development image (glim_localization:dev, after scripts/build_core.sh and
 # scripts/build_colcon.sh), lidarloc and lidarloc_noimu in the baseline image
 # (glim_localization:baseline-lidarloc). glim_gpu (scripts/sim_benchmark.sh with SIM_BENCH_GPU=1) is glim with the GPU
@@ -12,21 +13,28 @@
 # <out>/bench/maps/<variant>/<method>/run<run>, and map_ref.json records the hashes of the files it used.
 # --gt: the reference in the frame of the map (default <out>/traj_gt.txt). The node starts from its first pose, map_ref.json
 # records its sha256, and the glim runs also record the tiles used per frame and whether the tile count warning was logged.
+# --init-offset: a wrong initial pose (a case of sim/scripts/bench_init.py, the same for every method). The run goes to
+# <out>/bench/offsets/<case>/<method>/run<run>, and init_ref.json records the pose the node was given. Not with a variant or
+# --gt, and refused (exit 2) beside runs without an offset, and the other way round.
 # Steps: start the node from the ground truth at the first frame, wait until it is active, start the
 # recorder, play the bag at 1x with --clock (the two sensor topics only), stop.
 set -eo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-usage="usage: bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>]"
+usage="usage: bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>] | --init-offset <case>"
 out="${1:?${usage}}"
 method="${2:?${usage}}"
 run="${3:?${usage}}"
 shift 3
 variant=""
 gt=""
+init_offset=""
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == --gt ]]; then
     gt="${2:?${usage}}"
+    shift 2
+  elif [[ "$1" == --init-offset ]]; then
+    init_offset="${2:?${usage}}"
     shift 2
   else
     variant="$1"
@@ -35,10 +43,18 @@ while [[ $# -gt 0 ]]; do
 done
 gt_args=()
 [[ -z "${gt}" ]] || gt_args=(--gt "${gt}")
+init_args=()
+if [[ -n "${init_offset}" ]]; then
+  [[ -z "${variant}${gt}" ]] || { echo "${usage}" >&2; exit 2; }
+  init_args=(--init-offset "${init_offset}")
+fi
 bag="${out}/bench/bag"
 # The recording's own map or that of the variant, one function (bench_maps.py paths): map, PCD, run directory.
 paths_out="$(python3 "${repo_root}/sim/scripts/bench_maps.py" paths "${out}" "${method}" "${run}" ${variant:+"${variant}"})"
 { IFS= read -r map_dir; IFS= read -r map_pcd; IFS= read -r dir; } <<< "${paths_out}"
+# One bench directory holds the runs of one session: with offsets or without (exit 2, nothing is touched).
+python3 "${repo_root}/sim/scripts/bench_init.py" guard "${out}" "${method}" "${run}" ${init_offset:+"${init_offset}"}
+[[ -z "${init_offset}" ]] || dir="${out}/bench/offsets/${init_offset}/${method}/run${run}"
 cloud_topic=/sim_eval/lidar/points
 imu_topic=/sim_eval/imu
 for f in "${out}/config" "${map_dir}" "${map_pcd}" "${gt:-${out}/traj_gt.txt}" "${out}/bench/bag"; do
@@ -63,7 +79,7 @@ case "${method}" in
       gpu_args=(--gpu)
     fi
     env -u PYTHONPATH "${GLIM_LOC_PYTHON}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${dir}/config" \
-      ${gpu_args[@]+"${gpu_args[@]}"} ${gt_args[@]+"${gt_args[@]}"}
+      ${gpu_args[@]+"${gpu_args[@]}"} ${gt_args[@]+"${gt_args[@]}"} ${init_args[@]+"${init_args[@]}"}
     launch=(ros2 launch glim_localization_ros2 localization.launch.py use_sim_time:=true
             config_path:="${config}" map_path:="${map_dir}")
     exe=lib/glim_localization_ros2/glim_localization_node
@@ -80,7 +96,8 @@ case "${method}" in
     no_imu=()
     [[ "${method}" == lidarloc_noimu ]] && no_imu=(--no-imu)
     frame="$(python3 "${repo_root}/sim/scripts/bench_params.py" "${share}/param/localization.yaml" "${out}" \
-      "${bag}" "${dir}/params" --map "${map_pcd}" ${no_imu[@]+"${no_imu[@]}"} ${gt_args[@]+"${gt_args[@]}"})"
+      "${bag}" "${dir}/params" --map "${map_pcd}" ${no_imu[@]+"${no_imu[@]}"} ${gt_args[@]+"${gt_args[@]}"} \
+      ${init_args[@]+"${init_args[@]}"})"
     # The LiDAR in the IMU frame (the base frame), same axes: T_IMU_LIDAR of sim/scripts/localize.sh.
     launch=(ros2 launch lidar_localization_ros2 lidar_localization.launch.py
             localization_param_dir:="${dir}/params/localization.yaml"
@@ -101,6 +118,8 @@ echo >> "${dir}/launch.txt"
 # The map the node is launched with, read back from launch.txt or overrides.json (not from the variables above):
 # scripts/compare_methods.py checks it against bench/maps/<variant>/map.json.
 [[ -z "${variant}" ]] || python3 "${repo_root}/sim/scripts/bench_maps.py" ref "${variant}" "${dir}"
+# The initial pose, read back from the file the node is launched with (not from the variables above).
+[[ -z "${init_offset}" ]] || python3 "${repo_root}/sim/scripts/bench_init.py" ref "${init_offset}" "${method}" "${dir}"
 
 # Background jobs of a script ignore SIGINT, so they are stopped with SIGTERM.
 sampler=
