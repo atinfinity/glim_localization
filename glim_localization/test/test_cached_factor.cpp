@@ -99,12 +99,40 @@ TEST(CachedFactorTest, OneBitOfThePoseMisses) {
   cached.linearize(values_at(test_pose()));
   EXPECT_EQ(inner->calls, 3);
 
-  // One bit of one rotation element too
-  gtsam::Matrix3 R = test_pose().rotation().matrix();
-  R(2, 1) = std::nextafter(R(2, 1), 2.0);
-  cached.linearize(values_at(gtsam::Pose3(gtsam::Rot3(R), test_pose().translation())));
-  EXPECT_EQ(inner->calls, 4);
   EXPECT_EQ(cached.hits(), 1u);
+}
+
+// Every double of the key, one at a time: the rotation elements (column by column), then the translation
+TEST(CachedFactorTest, OneBitOfAnyPoseElementMisses) {
+  const auto stored = [](const gtsam::Pose3& pose) {
+    const gtsam::Matrix3 R = pose.rotation().matrix();
+    const gtsam::Vector3 t = pose.translation();
+    std::vector<double> elements(R.data(), R.data() + 9);
+    elements.insert(elements.end(), t.data(), t.data() + 3);
+    return elements;
+  };
+  for (int i = 0; i < 12; i++) {
+    gtsam::Matrix3 R = test_pose().rotation().matrix();
+    gtsam::Point3 t = test_pose().translation();
+    const gtsam::Pose3 pose(gtsam::Rot3(R), t);
+    double& element = i < 9 ? R.data()[i] : t.data()[i - 9];
+    element = std::nextafter(element, 10.0);
+    const gtsam::Pose3 moved(gtsam::Rot3(R), t);
+    const auto a = stored(pose);
+    const auto b = stored(moved);
+    for (int k = 0; k < 12; k++) {
+      ASSERT_EQ(a[k] != b[k], k == i) << "the pose must store the changed bit and nothing else, element " << i;
+    }
+
+    auto inner = std::make_shared<CountingFactor>();
+    const CachedFactor cached(inner);
+    cached.linearize(values_at(pose));
+    cached.linearize(values_at(pose));
+    ASSERT_EQ(inner->calls, 1) << "element " << i;
+    cached.linearize(values_at(moved));
+    EXPECT_EQ(inner->calls, 2) << "element " << i;
+    EXPECT_EQ(cached.hits(), 1u) << "element " << i;
+  }
 }
 
 TEST(CachedFactorTest, NonFinitePoseNeverHits) {

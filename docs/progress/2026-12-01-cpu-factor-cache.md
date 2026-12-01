@@ -10,7 +10,7 @@
   - No tolerance. A non-finite pose never hits. One pose per factor object; a miss runs the wrapped factor as before. `clone()` starts with an empty cache. The wrapper is freed with the factor.
   - The weight is fixed when a factor is made (`WeightedFactor` has no setter), so a degraded weight is a new factor with an empty cache.
   - `error()` after a hit: the VGICP factor reads the correspondences left by its last `linearize()`, and they depend only on the pose and on immutable points and voxels. A hit leaves those of the same pose. A test compares Hessian and error with a factor that does the work again.
-  - Threads: the cache is guarded by a mutex, which is not held while the wrapped factor runs (it may start TBB tasks). As before this change, one factor object must not be linearized from two threads. The smoother linearizes each factor once per pass. The confirmation runs had no overlap, with GTSAM built without TBB; a TBB build was not measured.
+  - Threads: the cache is guarded by a mutex, which is not held while the wrapped factor runs (it may start TBB tasks). As before this change, one factor object must not be linearized from two threads. The smoother linearizes each factor once per pass. With the shipped two threads the instrumented loop run (lag 5 s) had no overlap in 116970 `linearize()` calls, and no `error()` calls. That is with GTSAM built without TBB; a TBB build was not measured.
   - With two threads a new linearization can differ from the kept one in the last bits (26408 of 69027 repeats did), so a hit returns the earlier bits. Byte comparisons hold with one thread only.
   - The switch for comparisons is `Params::cache_map_factors` (default true), not a config key.
 
@@ -33,7 +33,7 @@ The `drops` base runs use the same data and the same configuration as the room a
 
 Two threads, two runs each (no byte rule): the same accuracy with and without the cache. ATE is 0.0025 m (max 0.0074) in the room and 0.0040 m (max 0.0085) in the yard, all 600 of 600 frames estimated. Stalls 12 to 0 in every pair, max 200 to 213 ms to 9 to 11 ms. The median was 3 to 8 % higher with the cache in these four pairs; a check with one binary switched on and off (three runs each) had the medians of both overlapping (yard 6.8 to 7.2 off, 6.7 to 7.0 on; room 6.8 to 7.4 off, 7.2 to 7.3 on), so no difference is claimed.
 
-Tests: `test_cached_factor` (9 tests) and `LocalizationOdometryTest.CachedMapFactorsDoNotChangeTheResult` (one thread, on and off, with a degraded window and a wrong initial pose; 9 of 1308 factors linearized again at a changed pose). Ten mutants, each killed (library checksum changed every time and was back after the restore): tolerance, cache shared by `clone`, pose not compared, wrapped factor still called on a hit, finite check removed, hit not a copy, kept without a copy, cache not emptied on a miss, rotation not compared, wrapper not applied.
+Tests: `test_cached_factor` (10 tests) and `LocalizationOdometryTest.CachedMapFactorsDoNotChangeTheResult` (one thread, on and off, with a degraded window and a wrong initial pose; 9 of 1308 factors linearized again at a changed pose). Twelve mutants, each killed (library checksum changed every time and was back after the restore): tolerance, cache shared by `clone`, pose not compared, wrapped factor still called on a hit, finite check removed, hit not a copy, kept without a copy, cache not emptied on a miss, rotation not compared, first or last double of the key not compared, wrapper not applied.
 
 ## Open
 
