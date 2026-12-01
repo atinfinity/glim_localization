@@ -10,6 +10,7 @@ import stat
 import struct
 import sys
 import textwrap
+import xml.etree.ElementTree as ET
 from decimal import Decimal
 
 import numpy as np
@@ -30,7 +31,14 @@ SEGMENTS = (  # duration, v0, v1, yaw shape (sim/worlds/sim_eval_room.sdf)
 )
 
 
-def gt_rows(motion_start=0.0, until=31.0, bump_shift=0.0):
+def sdf_segments(world):
+    """The <segment> list of sim/worlds/<world>.sdf as (duration, v0, v1, yaw shape) of SEGMENTS."""
+    root = ET.parse(os.path.join(REPO, "sim", "worlds", f"{world}.sdf")).getroot()
+    return [(float(e.get("duration")), float(e.get("v0")), float(e.get("v1")),
+             (e.get("w"), float(e.get("w_amp")), float(e.get("w_cycles", 1))) if e.get("w") else None) for e in root.iter("segment")]
+
+
+def gt_rows(motion_start=0.0, until=31.0, bump_shift=0.0, segments=SEGMENTS, origin=3.0):
     """Ground truth at 100 Hz in the scripted profile; the motion starts motion_start s after the first stamp."""
     dt = 0.001
     n = int(round(until / dt)) + 1
@@ -39,7 +47,7 @@ def gt_rows(motion_start=0.0, until=31.0, bump_shift=0.0):
     rate = np.zeros(n)
     seg_t = t - motion_start
     start = 0.0
-    for duration, v0, v1, shape in SEGMENTS:
+    for duration, v0, v1, shape in segments:
         inside = (seg_t >= start) & (seg_t < start + duration)
         s = np.clip((seg_t - start) / duration, 0, 1)
         speed[inside] = (v0 + (v1 - v0) * (1 - np.cos(np.pi * s)) / 2)[inside]
@@ -51,10 +59,10 @@ def gt_rows(motion_start=0.0, until=31.0, bump_shift=0.0):
                 w = shape[1] * (1 - np.cos(2 * np.pi * s2)) / 2
             rate[inside] = w[inside]
         start += duration
-    speed[seg_t >= start] = 0.0 if SEGMENTS[-1][2] == 0 else SEGMENTS[-1][2]
+    speed[seg_t >= start] = segments[-1][2]
     yaw = np.cumsum(rate) * dt
-    x = 3.0 + np.cumsum(speed * np.cos(yaw)) * dt
-    y = 3.0 + np.cumsum(speed * np.sin(yaw)) * dt
+    x = origin + np.cumsum(speed * np.cos(yaw)) * dt
+    y = origin + np.cumsum(speed * np.sin(yaw)) * dt
     keep = np.arange(0, n, 10)
     return [(float(t[i]), float(x[i]), float(y[i]), 1.0, float(yaw[i])) for i in keep]
 
@@ -70,7 +78,7 @@ def cloud(stamp):
     return struct.pack("<4sIqIIII", b"GLRP", 1, stamp, 1, 3, 20, 0) + bytes(20)
 
 
-def write_dataset(root, motion_start=0.0, bump_shift=0.0, frames=FRAMES):
+def write_dataset(root, motion_start=0.0, bump_shift=0.0, frames=FRAMES, **world):
     (root / "points").mkdir(parents=True)
     for k in range(frames):
         stamp = k * FRAME_PERIOD_NS
@@ -79,7 +87,7 @@ def write_dataset(root, motion_start=0.0, bump_shift=0.0, frames=FRAMES):
     rows = ["stamp_ns,acc_x,acc_y,acc_z,gyro_x,gyro_y,gyro_z"]
     rows += [f"{s},0.1,0.2,9.8,0.001,0.002,0.003" for s in range(0, last + 1, IMU_PERIOD_NS)]
     (root / "imu.csv").write_text("\n".join(rows) + "\n")
-    write_gt(root / "traj_gt.txt", gt_rows(motion_start, (frames - 1) / 10.0, bump_shift))
+    write_gt(root / "traj_gt.txt", gt_rows(motion_start, (frames - 1) / 10.0, bump_shift, **world))
     (root / "meta.json").write_text(json.dumps({
         "format": "glim_localization_replay", "version": 1, "stamp_definition": "first_point", "per_point_time": False,
         "num_frames": frames, "num_imu": len(rows) - 1, "conversion": {"bag": "bag"}}, indent=2) + "\n")
@@ -167,7 +175,7 @@ FAKE_REPLAY = textwrap.dedent('''\
             if result != "estimated" or t not in gt:
                 continue
             g = gt[t]
-            error = 0.001 + (1.0 if bad_after and rc >= 1 else 0.0) + (0.07 if env("FAKE_QUIET_ERROR") else 0.0)
+            error = 0.001 + (1.0 if bad_after and rc >= 1 else 0.0) + (0.07 if env("FAKE_QUIET_ERROR") else 0.0) + (t / 1e13 if env("FAKE_STAMP_ERROR") else 0.0)
             f.write(" ".join([g[0], f"{{float(g[1]) + error:.9f}}", *g[2:]]) + "\\n")
     if aborted:
         sys.exit(3)
@@ -184,9 +192,9 @@ FAKE_REPLAY = textwrap.dedent('''\
 ''')
 
 
-def write_recording(tmp_path, motion_start=0.0, bump_shift=0.0):
+def write_recording(tmp_path, motion_start=0.0, bump_shift=0.0, **world):
     rec = tmp_path / "rec"
-    write_dataset(rec / "dataset", motion_start, bump_shift)
+    write_dataset(rec / "dataset", motion_start, bump_shift, **world)
     (rec / "map").mkdir()
     (rec / "map" / "map.pcd").write_text("map\n")
     (rec / "config").mkdir()
@@ -227,7 +235,7 @@ def load_report(rec):
 def only(monkeypatch, *names):
     """Run the suite on a subset of the cases (a mutation test needs the one case it is about)."""
     original = drops.make_cases
-    monkeypatch.setattr(drops, "make_cases", lambda places, last: [c for c in original(places, last) if c["name"] in names])
+    monkeypatch.setattr(drops, "make_cases", lambda places, last, profile=None: [c for c in original(places, last, profile) if c["name"] in names])
 
 
 def by_name(report):
@@ -297,7 +305,7 @@ def test_the_cases_are_the_designed_set():
 
 def test_the_pins_are_the_pinned_ones():
     by = {c["name"]: c["pins"] for c in drops.make_cases(PLACES, "60.0")}
-    for place in drops.PLACES:
+    for place in drops.PROFILES[drops.ROOM]["places"]:
         assert by[f"imu_{place}_0p02"] == ["exit_0", "resets_0"]
         for dur in ("0p6", "2p0"):
             assert by[f"imu_{place}_{dur}"] == ["exit_3"]
@@ -818,8 +826,8 @@ def test_a_case_that_removes_the_first_frame_is_refused_before_any_replay(tmp_pa
     rec, build = write_recording(tmp_path)
     original = drops.make_cases
 
-    def early(places, last):
-        cases = original(places, last)
+    def early(places, last, profile=None):
+        cases = original(places, last, profile)
         for c in cases:
             if c["name"] == "frames_slalom_1":
                 c["tool_args"] = ["--drop-frames", "0.0:1"]
@@ -1093,3 +1101,148 @@ def test_a_replay_gets_the_exact_first_pose_and_the_recordings_map(tmp_path, sui
     rec, build = write_recording(tmp_path)
     only(suite_env, "control_nothing")
     assert run_suite(rec, build) == 0
+
+
+# --- the yard profile (docs/sim_eval.md, "Drops in the yard") ---------------------------------------------------------
+
+YARD_SEGMENTS = sdf_segments(drops.YARD)
+YARD_PLACES = {"hold": Decimal("1.0"), "ramp": Decimal("3.495"), "straight": Decimal("12.0"), "turn": Decimal("21.995"),
+               "slalom": Decimal("43.995")}  # at the offset 0.005 s
+ROOM_LIST = [  # literal, written from main (0ab8022) before the profile table existed: (name, tool_args, on_imu_gap, pins)
+    ('control_nothing', [], 'reset', []),
+    ('imu_hold_0p02', ['--drop-imu', '1.0:0.02'], 'reset', ['exit_0', 'resets_0']),
+    ('imu_hold_0p1', ['--drop-imu', '1.0:0.1'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_hold_0p3', ['--drop-imu', '1.0:0.3'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_hold_0p45', ['--drop-imu', '1.0:0.45'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_hold_0p6', ['--drop-imu', '1.0:0.6'], 'reset', ['exit_3']),
+    ('imu_hold_2p0', ['--drop-imu', '1.0:2.0'], 'reset', ['exit_3']),
+    ('imu_slalom_0p02', ['--drop-imu', '8.989:0.02'], 'reset', ['exit_0', 'resets_0']),
+    ('imu_slalom_0p1', ['--drop-imu', '8.949:0.1'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_slalom_0p3', ['--drop-imu', '8.849:0.3'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_slalom_0p45', ['--drop-imu', '8.774:0.45'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_slalom_0p6', ['--drop-imu', '8.699:0.6'], 'reset', ['exit_3']),
+    ('imu_slalom_2p0', ['--drop-imu', '7.999:2.0'], 'reset', ['exit_3']),
+    ('imu_turn_0p02', ['--drop-imu', '16.489:0.02'], 'reset', ['exit_0', 'resets_0']),
+    ('imu_turn_0p1', ['--drop-imu', '16.449:0.1'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_turn_0p3', ['--drop-imu', '16.349:0.3'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_turn_0p45', ['--drop-imu', '16.274:0.45'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_turn_0p6', ['--drop-imu', '16.199:0.6'], 'reset', ['exit_3']),
+    ('imu_turn_2p0', ['--drop-imu', '15.499:2.0'], 'reset', ['exit_3']),
+    ('imu_t20_0p02', ['--drop-imu', '20.0:0.02'], 'reset', ['exit_0', 'resets_0']),
+    ('imu_t20_0p1', ['--drop-imu', '20.0:0.1'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_t20_0p3', ['--drop-imu', '20.0:0.3'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_t20_0p45', ['--drop-imu', '20.0:0.45'], 'reset', ['resets_1', 'settled_within_3s']),
+    ('imu_t20_0p6', ['--drop-imu', '20.0:0.6'], 'reset', ['exit_3']),
+    ('imu_t20_2p0', ['--drop-imu', '20.0:2.0'], 'reset', ['exit_3']),
+    ('abort_t20_0p3', ['--drop-imu', '20.0:0.3'], 'abort', ['exit_3']),
+    ('frames_slalom_1', ['--drop-frames', '8.999:1'], 'reset', ['evaluate_pass', 'resets_0']),
+    ('frames_slalom_5', ['--drop-frames', '8.999:5'], 'reset', []),
+    ('frames_slalom_10', ['--drop-frames', '8.999:10'], 'reset', []),
+    ('frames_slalom_30', ['--drop-frames', '8.999:30'], 'reset', []),
+    ('frames_turn_1', ['--drop-frames', '16.499:1'], 'reset', ['evaluate_pass', 'resets_0']),
+    ('frames_turn_5', ['--drop-frames', '16.499:5'], 'reset', []),
+    ('frames_turn_10', ['--drop-frames', '16.499:10'], 'reset', []),
+    ('frames_turn_30', ['--drop-frames', '16.499:30'], 'reset', []),
+    ('keep_2', ['--keep-every', '2'], 'reset', ['evaluate_pass', 'resets_0']),
+    ('keep_3', ['--keep-every', '3'], 'reset', []),
+    ('random_p10', None, 'reset', []),
+    ('random_p30', None, 'reset', []),
+]
+
+
+def yard_gt(tmp_path, name="gt.txt", **kw):
+    write_gt(tmp_path / name, gt_rows(until=60.0, segments=YARD_SEGMENTS, origin=4.0, **kw))
+    return str(tmp_path / name)
+
+
+def test_the_room_cases_are_the_literal_list_of_main():
+    places = {"hold": Decimal("1.0"), "slalom": Decimal("8.999"), "turn": Decimal("16.499"), "t20": Decimal("20.0")}
+    for profile in (None, drops.PROFILES[drops.ROOM]):
+        assert [(c["name"], c["tool_args"], c["on_imu_gap"], c["pins"]) for c in drops.make_cases(places, "60.0", profile)] == ROOM_LIST
+
+
+@pytest.mark.parametrize("world", [drops.ROOM, drops.YARD])
+def test_the_profile_table_follows_the_segment_list_of_its_world_file(world):
+    profile, segs = drops.PROFILES[world], sdf_segments(world)
+    start = [sum(s[0] for s in segs[:i]) for i in range(len(segs))]
+    ramp, bump, sine = (next(i for i, s in enumerate(segs) if test(s)) for test in
+                        (lambda s: s[2] > s[1], lambda s: s[3] and s[3][0] == "bump", lambda s: s[3] and s[3][0] == "sine"))
+    centre = lambda i: Decimal(str(start[i] + segs[i][0] / 2))
+    assert start[ramp] == drops.RAMP_START_S and profile["ramp"] == (segs[ramp][2], segs[ramp][0])
+    assert profile["turn_bump_half_s"] == segs[bump][0] / 2
+    assert profile["segment_time_s"]["turn"] == centre(bump) and profile["segment_time_s"]["slalom"] == centre(sine)
+    assert profile["segment_time_s"].get("ramp", centre(ramp)) == centre(ramp)
+    longest = float(max(Decimal(d) for d in drops.RESET_DURATIONS))
+    for name, at in ((n, float(v)) for n, v in profile["fixed_place_s"].items()):  # the window of a reset case lies inside one segment, straight unless the hold
+        i = max(i for i in range(len(segs)) if start[i] <= at)
+        assert at + longest <= start[i] + segs[i][0] and segs[i][1] == segs[i][2] and (name == "hold" or segs[i][3] is None)
+    assert set(profile["places"]) == set(profile["fixed_place_s"]) | set(profile["segment_time_s"])
+    assert set(profile["centred"]) | set(profile["frames"]) <= set(profile["places"]) and profile["abort"][0] in profile["fixed_place_s"]
+
+
+def test_the_yard_cases_have_these_arguments_at_the_offset_of_5_ms():
+    cases = {c["name"]: c for c in drops.make_cases(YARD_PLACES, "60.0", drops.PROFILES[drops.YARD])}
+    assert len(cases) == 44 and cases["control_nothing"]["tool_args"] == []
+    starts = {"hold": ["1.0"] * 6, "straight": ["12.0"] * 6, "ramp": ["3.485", "3.445", "3.345", "3.27", "3.195", "2.495"],
+              "turn": ["21.985", "21.945", "21.845", "21.77", "21.695", "20.995"],
+              "slalom": ["43.985", "43.945", "43.845", "43.77", "43.695", "42.995"]}
+    for place, at in starts.items():
+        for dur, start in zip(drops.IMU_DURATIONS, at):
+            assert cases[f"imu_{place}_{drops.tag(dur)}"]["tool_args"] == ["--drop-imu", f"{start}:{dur}"]
+    assert cases["abort_straight_0p3"]["tool_args"] == ["--drop-imu", "12.0:0.3"] and cases["abort_straight_0p3"]["on_imu_gap"] == "abort"
+    assert [n for n in cases if n.startswith("frames")] == [f"frames_{p}_{n}" for p in ("turn", "slalom") for n in (1, 5, 10, 30)]
+    assert cases["frames_turn_5"]["tool_args"] == ["--drop-frames", "21.995:5"]
+    assert cases["frames_slalom_30"]["tool_args"] == ["--drop-frames", "43.995:30"]
+    for place in drops.PROFILES[drops.YARD]["places"]:  # the pins of the room, at every place (the ramp's settle pin stays on)
+        assert cases[f"imu_{place}_0p02"]["pins"] == ["exit_0", "resets_0"] and cases[f"imu_{place}_2p0"]["pins"] == ["exit_3"]
+        assert cases[f"imu_{place}_0p45"]["pins"] == ["resets_1", "settled_within_3s"]
+
+
+def test_the_yard_places_are_measured_from_the_ground_truth(tmp_path):
+    offset, places, guard = drops.measure_places(yard_gt(tmp_path), 0)
+    assert abs(offset) <= Decimal("0.01")
+    assert places == {"hold": Decimal("1.0"), "straight": Decimal("12.0"), "ramp": Decimal("3.5") - offset,
+                      "turn": Decimal("22.0") - offset, "slalom": Decimal("44.0") - offset}
+    assert abs(guard["yaw_rate_peak_s"] - 22.0) <= 0.1
+
+
+def test_the_world_is_chosen_by_the_first_position_and_any_other_start_is_refused(tmp_path):
+    write_gt(tmp_path / "room.txt", gt_rows(0.0))
+    assert drops.choose_profile(str(tmp_path / "room.txt"))[0] == drops.ROOM
+    assert drops.choose_profile(yard_gt(tmp_path))[0] == drops.YARD
+    for origin in (5.0, 3.5):
+        write_gt(tmp_path / "other.txt", gt_rows(0.0, origin=origin))
+        for call in (drops.choose_profile, lambda path: drops.measure_places(path, 0)):
+            with pytest.raises(drops.SuiteError, match="no known world"):
+                call(str(tmp_path / "other.txt"))
+
+
+def test_a_yard_recording_with_the_room_profile_is_refused_before_any_place_is_derived(tmp_path):
+    with pytest.raises(drops.SuiteError, match="does not follow the scripted profile"):
+        drops.measure_places(yard_gt(tmp_path), 0, drops.PROFILES[drops.ROOM])
+
+
+def test_the_yard_suite_records_the_profile_and_the_ramp_error_and_the_room_report_has_neither(tmp_path, suite_env, good_report):
+    rec, build = write_recording(tmp_path, frames=601, segments=YARD_SEGMENTS, origin=4.0)
+    only(suite_env, "control_nothing", "imu_ramp_0p3", "imu_turn_0p3", "imu_straight_0p02")
+    assert run_suite(rec, build) == 0
+    report = load_report(rec)
+    results = by_name(report)
+    assert report["places"]["profile"] == drops.YARD and list(report["places"]["since_first_frame_s"]) == [
+        "hold", "straight", "ramp", "turn", "slalom"]
+    assert results["imu_ramp_0p3"]["start_s"] == "3.349" and results["imu_turn_0p3"]["start_s"] == "21.849"
+    assert results["imu_ramp_0p3"]["error_after_end_m"] == pytest.approx(0.001, abs=1e-6)
+    assert all("error_after_end_m" not in r for n, r in results.items() if n != "imu_ramp_0p3")
+    room = good_report[1]
+    assert "profile" not in room["places"] and not any("error_after_end_m" in r for r in room["results"])
+
+
+def test_the_ramp_error_is_that_of_the_first_estimate_at_or_after_the_window_end(tmp_path, suite_env):
+    # an error that grows with the stamp, and a replay that estimates inside the window (no gap rule): the first estimate
+    # at or after the end (3.349 + 0.3 s) is at 3.7 s; neither the first estimate after the start nor the last one gives its error
+    rec, build = write_recording(tmp_path, frames=601, segments=YARD_SEGMENTS, origin=4.0)
+    only(suite_env, "control_nothing", "imu_ramp_0p3")
+    suite_env.setenv("FAKE_STAMP_ERROR", "imu_ramp_0p3")
+    suite_env.setenv("FAKE_NO_GAP_RULE", "imu_ramp_0p3")
+    run_suite(rec, build)
+    assert by_name(load_report(rec))["imu_ramp_0p3"]["error_after_end_m"] == pytest.approx(0.001 + 3.7e9 / 1e13, abs=1e-8)
