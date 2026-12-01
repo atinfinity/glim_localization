@@ -175,7 +175,7 @@ FAKE_REPLAY = textwrap.dedent('''\
             if result != "estimated" or t not in gt:
                 continue
             g = gt[t]
-            error = 0.001 + (1.0 if bad_after and rc >= 1 else 0.0) + (0.07 if env("FAKE_QUIET_ERROR") else 0.0)
+            error = 0.001 + (1.0 if bad_after and rc >= 1 else 0.0) + (0.07 if env("FAKE_QUIET_ERROR") else 0.0) + (t / 1e13 if env("FAKE_STAMP_ERROR") else 0.0)
             f.write(" ".join([g[0], f"{{float(g[1]) + error:.9f}}", *g[2:]]) + "\\n")
     if aborted:
         sys.exit(3)
@@ -1235,3 +1235,14 @@ def test_the_yard_suite_records_the_profile_and_the_ramp_error_and_the_room_repo
     assert all("error_after_end_m" not in r for n, r in results.items() if n != "imu_ramp_0p3")
     room = good_report[1]
     assert "profile" not in room["places"] and not any("error_after_end_m" in r for r in room["results"])
+
+
+def test_the_ramp_error_is_that_of_the_first_estimate_at_or_after_the_window_end(tmp_path, suite_env):
+    # an error that grows with the stamp, and a replay that estimates inside the window (no gap rule): the first estimate
+    # at or after the end (3.349 + 0.3 s) is at 3.7 s; neither the first estimate after the start nor the last one gives its error
+    rec, build = write_recording(tmp_path, frames=601, segments=YARD_SEGMENTS, origin=4.0)
+    only(suite_env, "control_nothing", "imu_ramp_0p3")
+    suite_env.setenv("FAKE_STAMP_ERROR", "imu_ramp_0p3")
+    suite_env.setenv("FAKE_NO_GAP_RULE", "imu_ramp_0p3")
+    run_suite(rec, build)
+    assert by_name(load_report(rec))["imu_ramp_0p3"]["error_after_end_m"] == pytest.approx(0.001 + 3.7e9 / 1e13, abs=1e-8)

@@ -404,7 +404,7 @@ After a reset the states are INITIALIZING x4 then TRACKING. Time origin of all t
 
 ### Drops in the yard
 
-`scripts/sim_scenarios.sh <name> drops` takes a finished yard recording as it is (`SIM_WORLD=sim_eval_yard scripts/sim_eval.sh <name>` first). `PROFILES` in `sim/scripts/drops.py` holds what is tied to a world; the profile is chosen by the first ground-truth position, (3, 3, 1) for the room and (4, 4, 1) for the yard, and any other start is refused (exit 2). A test compares each table with the `<segment>` list of its world file. The room's cases, arguments and pins are unchanged (a literal list in the tests, and its places and case list on a stored room recording are equal to those of the previous code); `results.json` of the yard has `places.profile`, that of the room has not.
+`scripts/sim_scenarios.sh <name> drops` takes a finished yard recording as it is (`SIM_WORLD=sim_eval_yard scripts/sim_eval.sh <name>` first). `PROFILES` in `sim/scripts/drops.py` holds what is tied to a world; the profile is chosen by the first ground-truth position, (3, 3, 1) for the room and (4, 4, 1) for the yard, and any other start is refused (exit 2); a recording that does not start at its world's start position (for example one cut after the motion began) was accepted by the room-only code and is refused now. A test compares each table with the `<segment>` list of its world file. The room's cases, arguments and pins are unchanged (a literal list in the tests, and its places and case list on a stored room recording are equal to those of the previous code); `results.json` of the yard has `places.profile`, that of the room has not.
 
 | Place | Segment time | Window |
 | --- | --- | --- |
@@ -414,23 +414,23 @@ After a reset the states are INITIALIZING x4 then TRACKING. Time origin of all t
 | turn | 22.0 s (centre of the first 90 deg bump, 19 to 25 s, peak 30 deg/s) | centred |
 | slalom | 44.0 s (centre of the sine segment, 39 to 49 s) | centred |
 
-44 cases: `control_nothing`, `imu_<place>_<dur>` for the five places (30), `abort_straight_0p3`, `frames_<turn|slalom>_<1|5|10|30>` (8), `keep_2`, `keep_3`, `random_p10`, `random_p30`. Durations, counts, margins and limits are those of the room. The pins are the room's at every place, the settle pin of the ramp included. The records of the `ramp` cases have `error_after_end_m`, the error of the first estimate at or after the window end (the speed changes in the gap, which the constant-velocity bridge does not model).
+44 cases: `control_nothing`, `imu_<place>_<dur>` for the five places (30), `abort_straight_0p3`, `frames_<turn|slalom>_<1|5|10|30>` (8), `keep_2`, `keep_3`, `random_p10`, `random_p30`. Durations, counts, margins and limits are those of the room. The pins are the room's at every place, the settle pin of the ramp included. The records of the `ramp` cases have `error_after_end_m`, the error of the first published estimate at or after the window end. That estimate is the first frame after the reset (state INITIALIZING), so it is after the registration against the map; it is not the error of the bridged pose.
 
 #### Result (2026-12-01)
 
-One yard recording (dataset sha256 `d462fffb...`), 601 frames, aarch64, one-thread config, one run of the suite (about 6 minutes with 2 parallel jobs). `base_a` equals `base_b` and the stored `run/` trajectory byte for byte (ATE max 0.0080 m); the control equals `base_a` in all five items. All 44 cases pass (35 with pins, 9 recorded).
+One yard recording (dataset sha256 `d462fffb...`), 601 frames, aarch64, one-thread config, one run of the suite (about 6 minutes with 2 parallel jobs). `base_a` equals `base_b` and the stored `run/` trajectory byte for byte (ATE max 0.0080 m); the control equals `base_a` in all five items. All 44 cases pass: 35 `pass` (34 with pins and the control) and 9 `recorded` (no pins).
 
 | Case group | Result |
 | --- | --- |
 | 0.02 s at all five places | exit 0, 0 resets, ATE max 0.0080 m (whole run, as the baseline) |
 | 0.1, 0.3, 0.45 s at hold, straight | exit 0, 1 reset, ATE max 0.0080 m, below 0.05 m 0.1, 0.1, 0.15 s after the window end |
 | 0.1, 0.3, 0.45 s at turn, slalom | exit 0, 1 reset, ATE max 0.0080 m, rotation max 0.07 deg (as the baseline), below 0.05 m 0.151, 0.151, 0.176 s after the window end |
-| 0.1, 0.3, 0.45 s at ramp | exit 0, 1 reset, ATE max 0.0082, 0.0080, 0.0095 m, below 0.05 m 0.151, 0.151, 0.176 s after the window end; error of the first estimate after the window end 0.0061, 0.0050, 0.0095 m |
+| 0.1, 0.3, 0.45 s at ramp | exit 0, 1 reset, ATE max 0.0082, 0.0080, 0.0095 m, below 0.05 m 0.151, 0.151, 0.176 s after the window end; error of the first estimate after the window end 0.0061, 0.0050, 0.0095 m (0.0075 m for 0.02 s, no reset) |
 | 0.6, 2.0 s at all places, `abort_straight_0p3` | exit 3, stopped before the gap |
 | `frames_*_1`, `keep_2` | pass, 0 resets |
 | `frames_*_5/10/30`, `keep_3`, `random_p10/p30` | pass in the evaluation limits, 0 resets, ATE max 0.0075 to 0.0080 m |
 
-The bridge keeps the body velocity, so over the ramp the position it carries is off by about 0.5 a t^2 (0.005, 0.047, 0.106 m for 0.1, 0.3, 0.45 s) and the velocity by up to 0.47 m/s. The estimate after the gap does not show it: the first estimate is within 0.0095 m, the same size as the baseline error. The cause was not isolated (the registration against the map after the reset may absorb it). One recording, one speed ramp, one seed. The turn, slalom and ramp rows settle 0.05 s later than the hold and straight rows (0.151 against 0.100 s), as the turn does in the room (0.151 to 0.176 against 0.1 to 0.18 s); the rotation error is the baseline's.
+The bridge keeps the body velocity and turns it with the gyro, from the last pose to the first clean frame (`bridge_with_gyro(..., frames.back()->stamp, frame->stamp)`). The frame at the first stamp after the window is dropped too, so the real spans are 0.3, 0.5 and 0.7 s for the 0.1, 0.3 and 0.45 s windows, not the window lengths. Integrating the scripted ramp over those spans, the bridged position is off by 0.047, 0.130 and 0.252 m and the velocity by 0.31, 0.52 and 0.72 m/s. (The prediction written before the run, 0.005, 0.047 and 0.106 m, used the window only; it was wrong as a model of the bridge, and `error_after_end_m` could not have measured it.) The estimate after the gap is after the registration and stays close to the baseline but not equal: against `base_a` at the same stamp the first estimate after the window differs by 0.97, 3.44 and 9.62 mm for 0.1, 0.3 and 0.45 s, growing with the gap and decaying over the next frames (0.45 s: 9.62, 1.80, 0.29, 0.17 mm); at the other places the first estimate differs by 0.8 mm at most. The ramp 0.45 s case has ATE max 0.0095 m against 0.0080 m of the baseline. One recording, one speed ramp, one seed. The settle times are the 10 Hz frame grid (first published estimate minus window end) and say nothing about the place; the rotation error is the baseline's.
 
 ### Degraded threshold (`calibrate_degraded`)
 
