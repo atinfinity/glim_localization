@@ -7,8 +7,9 @@
 #   sim_eval_yard_mesh  the yard with one mesh piece (STL generated under out/sim_meshes, sim_world_prepare)
 #   sim_eval_yard_loop  the yard with a closed-loop run of 600 s (SIM_DURATION=600; the long-run memory check)
 #   sim_eval_yard_loop_1h  the same loop for 3600 s (SIM_DURATION=3600): loop_world.py writes it under out/sim_worlds
+#   sim_eval_yard_map  the yard with a lap and a half in the opposite direction, ending at rest (SIM_DURATION=205; the map of GLIM in issue 147)
 SIM_WORLD_DEFAULT=sim_eval_room
-SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh sim_eval_yard_loop sim_eval_yard_loop_1h)
+SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh sim_eval_yard_loop sim_eval_yard_loop_1h sim_eval_yard_map)
 
 # True (0) for every world except the room: such a run compiles the map and replays with one thread.
 sim_world_one_thread() {

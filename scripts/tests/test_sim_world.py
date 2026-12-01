@@ -507,3 +507,83 @@ def test_compose_passes_sim_world_to_both_services():
         if re.match(r"^      - SIM_WORLD\s*$", line):
             seen[section] = True
     assert seen.get("sim") and seen.get("loc")
+
+
+# --- the yard for building a map with GLIM (issue 147) -----------------------------------------------------------------
+
+YARD_MAP = os.path.join(WORLDS, "sim_eval_yard_map.sdf")
+
+
+def test_the_map_world_is_the_yard_with_another_run_and_is_selected_with_one_thread():
+    yard, mapped = world(YARD), world(YARD_MAP)
+    assert mapped.get("name") == "sim_eval_yard_map"
+    assert [ET.tostring(m) for m in yard.findall("model")] == [ET.tostring(m) for m in mapped.findall("model")]
+    assert ET.tostring(yard.find("physics")) == ET.tostring(mapped.find("physics"))
+    yard_plugin, _ = motion(YARD)
+    map_plugin, segments = motion(YARD_MAP)
+    for key in ("joint_x", "joint_y", "joint_yaw", "pose_link", "pose_topic", "pose_rate"):
+        assert yard_plugin.find(key).text == map_plugin.find(key).text
+    assert mapped.find("include/uri").text == "model://sim_eval_rig"
+    assert sum(s[0] for s in segments) == pytest.approx(205.4, abs=1e-6)  # SIM_DURATION=205
+    assert select(SIM_WORLD="sim_eval_yard_map")[:2] == (0, ["sim_eval_yard_map", "1"])
+
+
+def map_laps():
+    """(the two segments before the loop, the full first lap, the second lap without its closing straight, the spur and rest)."""
+    _, segments = motion(YARD_MAP)
+    n = 10  # a lap is ten segments: straight, slalom, turn, straight, turn, straight, turn, straight, turn, straight
+    return segments[:2], segments[2:2 + n], segments[2 + n:2 + 2 * n - 1], segments[2 + 2 * n - 1:]
+
+
+def test_the_map_world_drives_a_lap_then_leaves_the_loop_for_a_ramp_and_a_rest():
+    before, lap1, lap2, spur = map_laps()
+    assert [s[:3] for s in before] == [(2, 0, 0), (4, 0, 1.5)]
+    assert lap2 == lap1[:-1] and all(s[1] == s[2] == 1.5 for s in lap1)
+    turns = [s for s in lap1 if s[3] == "bump"]
+    assert len(turns) == 4 and all(s[4] < 0 and abs(s[4]) * s[0] / 2 == pytest.approx(math.pi / 2, abs=1e-3) for s in turns)  # right turns of 90 deg
+    assert sum(s[0] for s in lap1) == pytest.approx(83.88, abs=1e-6)
+    assert [s[:3] for s in spur[1:]] == [(8, 1.5, 0), (20, 0, 0)]  # a ramp of 8 s (6 m) to rest, then 20 s of rest
+    assert spur[0][3] == "bump" and spur[0][4] < 0 and abs(spur[0][4]) * spur[0][0] / 2 == pytest.approx(math.radians(135), abs=1e-3)
+    assert sum(s[0] for s in motion(YARD_MAP)[1]) == pytest.approx(205.4, abs=1e-6)  # SIM_DURATION=205
+
+
+def test_the_map_world_starts_at_least_1_m_from_the_origin_closes_the_first_lap_and_keeps_2_m_from_every_piece():
+    _, segments = motion(YARD_MAP)
+    before, lap1, _, _ = map_laps()
+    start = [float(v) for v in world(YARD_MAP).find("include/pose").text.split()]
+    assert math.hypot(start[0], start[1]) >= 1.0
+    points = integrate(segments, start[0], start[1])
+    t0, lap_s = sum(s[0] for s in before), sum(s[0] for s in lap1)
+    a, b = points[int(round(t0 / 0.01))], points[int(round((t0 + lap_s) / 0.01))]
+    assert math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05
+    assert all(1.0 < x < 59.0 and 1.0 < y < 39.0 for x, y in points)
+    for name, x0, x1, y0, y1, _ in footprints(YARD_MAP):
+        gap = min(math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)) for x, y in points[::5])
+        assert gap > 2.0, (name, gap)
+
+
+def test_the_map_world_ends_at_rest_far_from_the_yard_lap_and_never_passes_the_start_straight_a_third_time():
+    _, segments = motion(YARD_MAP)
+    start = [float(v) for v in world(YARD_MAP).find("include/pose").text.split()]
+    points = integrate(segments, start[0], start[1])
+    _, yard_segments = motion(YARD)
+    yard_start = [float(v) for v in world(YARD).find("include/pose").text.split()]
+    bench = integrate(yard_segments, yard_start[0], yard_start[1])[::10]
+    far = lambda p: min(math.hypot(p[0] - x, p[1] - y) for x, y in bench)
+    assert far(points[-1]) >= 5.0                                  # the end point is beyond the reach of the ground returns (4.5 m)
+    assert all(points[-k] == points[-1] for k in (1, 100, 1999))   # 20 s of rest at the end point
+    # the spur turns away right after the leave point: its turn swings out less than 5 m east of the leave point, so the start straight (to x = 23) is not driven a third time
+    before, lap1, lap2, spur = map_laps()
+    spur_points = points[int(round(sum(s[0] for s in before + lap1 + lap2) / 0.01)):]
+    assert max(x for x, _ in spur_points) < spur_points[0][0] + 5.0 and min(y for _, y in spur_points) < start[1] - 8
+
+
+def test_the_map_path_covers_the_yard_lap_within_one_metre():
+    _, yard_segments = motion(YARD)
+    yard_start = [float(v) for v in world(YARD).find("include/pose").text.split()]
+    _, segments = motion(YARD_MAP)
+    start = [float(v) for v in world(YARD_MAP).find("include/pose").text.split()]
+    bench = integrate(yard_segments, yard_start[0], yard_start[1])[::50]
+    path = integrate(segments, start[0], start[1])[::10]
+    far = max(min(math.hypot(a - x, b - y) for x, y in path) for a, b in bench)
+    assert far < 1.0, far  # the ground returns of the LiDAR reach about 4.5 m, so the map holds every point of the lap

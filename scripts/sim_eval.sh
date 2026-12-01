@@ -7,7 +7,7 @@
 #   3. localize (dev image)  bag_to_replay.py --gt, data checks, map_compiler, replay, evaluate.py (no alignment)
 # Images: glim_localization:sim (docker/sim/Dockerfile, built or refreshed from the cache every run) and
 # glim_localization:dev. Environment passed to the containers: SIM_DURATION, SIM_SEED, SIM_TIMEOUT
-# (record.sh), SIM_WORLD (sim_eval_room, the default, sim_eval_yard, sim_eval_yard_mesh, sim_eval_yard_loop or sim_eval_yard_loop_1h; sim/scripts/sim_world.sh),
+# (record.sh), SIM_WORLD (sim_eval_room, the default, sim_eval_yard, sim_eval_yard_mesh, sim_eval_yard_loop, sim_eval_yard_loop_1h or sim_eval_yard_map (SIM_DURATION=205); sim/scripts/sim_world.sh),
 # SIM_EVAL_MAX_TRANS, SIM_EVAL_MAX_ROT_DEG (localize.sh). COMPOSE_PROJECT_NAME selects the compose project
 # (its volumes and network); the default is glim_localization_sim.
 set -euo pipefail
