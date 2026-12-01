@@ -25,8 +25,10 @@ for a cell only when every run of it is pass or inaccurate; otherwise the cell s
 reads <bench>/maps/<variant>/map.json (keys variant, export_sha256, map_tree_sha256) and
 <bench>/maps/<variant>/<method>/run<k>/ (with map_ref.json, the same three keys), writes
 <bench>/benchmark_maps.json and .md. Exit 1: a run is "error" (also a listed run that is missing, or a
-map_ref.json that disagrees with map.json) or the shifted control fails; exit 3: the session is invalid
-(load or harness: every method must pass on "same" with at least 0.95 of the clouds answered).
+map_ref.json that disagrees with map.json) or the shifted control fails; exit 3: the session is invalid, or the
+result files do not say enough to judge it (session_check; the rule is in docs/benchmark.md, "Session validity").
+A run that host.json records twice as "not run: load" was never started: it is left out and the cell shows its n.
+For glim_localization rows "not received" and "received, no pose" come from "input" of resources.json (input_counts).
 Writes <bench>/benchmark.json (every run and the summary) and <bench>/benchmark.md (one row per method:
 the median over the runs and the range in brackets; a cell where only k of the n runs have a value, for
 example a run without poses, says "[k of n runs]", and "n/a" when none has), and with --svg a bar chart of latency and ATE
@@ -59,7 +61,11 @@ DIVERGED_M, DIVERGED_DEG = 1.0, 10.0
 PASS_M, PASS_DEG = 0.1, 1.0
 STOP_GAP_S = 1.0
 MIN_POSE_SHARE = 0.90
-SESSION_POSE_SHARE = 0.95
+MIN_RUNS = 3  # session validity (docs/benchmark.md): a "same" cell with fewer voids the session
+MAX_NOT_STARTED = 6  # runs not started for load at their first attempt
+TRANSPORT_LOSS_MAX = 1  # scans received without a pose, for "incomplete: transport loss"
+NOT_RUN = "not run: load"  # status in "loads" of host.json
+NODE_INPUT = ("glim", "glim_gpu")  # the methods whose node reports a received count
 GT_TOL_S = 0.01
 TRACKED = ("pass", "inaccurate")
 OUTCOMES = ("pass", "inaccurate", "incomplete", "stopped", "diverged", "no_pose", "error")
@@ -81,6 +87,7 @@ COLUMNS = [
     ("peak_rss_mib", "Peak RSS [MiB]", "{:.0f}"),
     ("pose_fraction", "Scans with a pose", "{:.3f}"),
 ]
+INPUT_COLUMNS = [("not_received", "Not received", "{:.0f}"), ("received_no_pose", "Received, no pose", "{:.0f}")]
 GPU_COLUMN = ("peak_gpu_mib", "Peak GPU memory [MiB]", "{:.0f}")  # only when a method has it
 
 
@@ -274,6 +281,26 @@ def check_traj(run_dir, pose_rows):
     return None
 
 
+def input_counts(record, clouds, num_poses, unmatched_poses):
+    """(not received, received without a pose) of a run, None where unknown: never 0 for unknown, never clipped.
+
+    record: "input" of resources.json. The count is complete only when its entry arrived after the last cloud. A
+    negative difference, and a pose that belongs to no cloud of its own, say that the counts do not fit together.
+    """
+    def count(key):
+        value = record.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    if not isinstance(record, dict) or not clouds or count("received") is None or count("recv_ns") is None:
+        return None, None
+    if count("recv_ns") <= max(recv for _, recv in clouds):
+        return None, None
+    not_received = len({s for s, _ in clouds}) - count("received")
+    no_pose = count("received") - num_poses
+    return (not_received if not_received >= 0 else None,
+            no_pose if not_received >= 0 and no_pose >= 0 and not unmatched_poses else None)
+
+
 def run_metrics(run_dir, gt, settle_s, stamp_tol_ns, method=None):
     clouds = [(int(r["stamp_ns"]), int(r["recv_ns"])) for r in read_csv(os.path.join(run_dir, "clouds.csv"))]
     pose_rows = read_csv(os.path.join(run_dir, "poses.csv"))
@@ -307,6 +334,8 @@ def run_metrics(run_dir, gt, settle_s, stamp_tol_ns, method=None):
     }
     if gpu:
         result["peak_gpu_mib"] = gpu["peak_delta_mib"]
+    if method in NODE_INPUT:
+        result["not_received"], result["received_no_pose"] = input_counts(resources.get("input"), clouds, len(poses), unmatched)
     for key in ("ate_trans_rmse_mm", "ate_trans_max_mm", "ate_rot_rmse_deg", "rpe_trans_rmse_mm", "rpe_rot_rmse_deg"):
         result[key] = None
     result.update(classify([c for c, _ in clouds], pose_rows, gt_arrays(gt), settle_s, stamp_tol_ns,
@@ -319,6 +348,9 @@ def run_metrics(run_dir, gt, settle_s, stamp_tol_ns, method=None):
             result["accuracy_error"] = str(error)
     if result["outcome"] in TRACKED and "accuracy_error" in result:
         return {"outcome": "error", "error": "accuracy: " + result["accuracy_error"]}
+    no_pose = result.get("received_no_pose")
+    if result["outcome"] == "incomplete" and no_pose is not None and no_pose <= TRANSPORT_LOSS_MAX:
+        result["label"] = "incomplete: transport loss"  # the outcome stays: the counts and gates use it
     return result
 
 
@@ -349,7 +381,15 @@ def summarize(runs):
             entry.update(median=float(np.median(valid)), min=min(valid), max=max(valid))
         summary[key] = entry
     summary["outcomes"] = counts
+    labels = [r["label"] for r in runs if "label" in r]
+    if labels:
+        rest = outcome_counts([r for r in runs if "label" not in r])
+        summary["outcome_text"] = counts_text({**rest, **{x: labels.count(x) for x in labels}})
     return summary
+
+
+def outcomes_cell(summary):
+    return summary.get("outcome_text") or counts_text(summary.get("outcomes", {}))
 
 
 def outcome_counts(runs):
@@ -367,10 +407,10 @@ def tracked_cell(summary):
     return bool(counts) and all(o in TRACKED for o in counts)
 
 
-def cell(stat, fmt):
+def cell(stat, fmt, none="n/a"):
     """"median (min to max)", with "[k of n runs]" when only k of the n runs have a value; "n/a" for none."""
     if stat is None or "median" not in stat:
-        return "n/a" if stat is None else f"n/a [0 of {stat['runs']} runs]"
+        return "n/a" if stat is None else f"{none} [0 of {stat['runs']} runs]"
     text = fmt.format(stat["median"])
     if fmt.format(stat["min"]) != fmt.format(stat["max"]):
         text += f" ({fmt.format(stat['min'])} to {fmt.format(stat['max'])})"
@@ -383,16 +423,25 @@ def cell_for(summary, key, fmt):
     """A table cell; ATE and RPE only when every run kept tracking, else the outcome counts."""
     if key in GATED and summary.get("outcomes") and not tracked_cell(summary):
         return counts_text(summary["outcomes"])
-    return cell(summary.get(key), fmt)
+    return cell(summary.get(key), fmt, "unknown" if key in [k for k, _, _ in INPUT_COLUMNS] else "n/a")
+
+
+def input_columns(summaries):
+    """The columns of the received count, only when a method has one (n/a for the others, they publish none)."""
+    return INPUT_COLUMNS if any(INPUT_COLUMNS[0][0] in s for s in summaries) else []
+
+
+def runs_cell(n):
+    return f"n = {n}" if n < MIN_RUNS else str(n)
 
 
 def format_table(summaries, num_runs):
     """A Markdown table, one row per method: the median over the runs and the range in brackets."""
-    columns = COLUMNS + ([GPU_COLUMN] if any(GPU_COLUMN[0] in s for s in summaries.values()) else [])
+    columns = COLUMNS + input_columns(summaries.values()) + ([GPU_COLUMN] if any(GPU_COLUMN[0] in s for s in summaries.values()) else [])
     header = ["Method", "Runs", "Outcomes"] + [title for _, title, _ in columns]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for method, summary in summaries.items():
-        row = [LABELS.get(method, method), str(num_runs[method]), counts_text(summary.get("outcomes", {}))]
+        row = [LABELS.get(method, method), runs_cell(num_runs[method]), outcomes_cell(summary)]
         row += [cell_for(summary, key, fmt) for key, _, fmt in columns]
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines) + "\n"
@@ -516,6 +565,31 @@ def expected_from_host(bench):
     return out
 
 
+def load_records(bench):
+    """host.json and its "loads" as [(variant, method, run name, 1 minute load before, started)]. The records are
+    None when host.json, the list or an entry is missing or malformed: then nothing is known, not "no problem"."""
+    try:
+        host = read_json_dict(os.path.join(bench, "host.json"))
+    except (OSError, ValueError):
+        return {}, None
+    try:
+        records = []
+        for e in host["loads"]:
+            if e.get("status") not in (None, NOT_RUN) or not isinstance(e["method"], str) or not isinstance(e["variant"], (str, type(None))):
+                raise ValueError("load record")
+            records.append((e["variant"], e["method"], f"run{e['run']}", float(e["before"][0]), e.get("status") is None))
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        return host, None
+    return host, records
+
+
+def not_started(records):
+    """The runs that were not started for load at the first attempt and again at the end. A single entry is not
+    enough: that run may have been started again and failed, and a failed run has no load record."""
+    skipped = [r[:3] for r in records or [] if not r[4]]
+    return {key for key in skipped if skipped.count(key) >= 2}
+
+
 def merged(*lists):
     return list(dict.fromkeys(x for lst in lists for x in lst))
 
@@ -550,18 +624,40 @@ def shifted_control(run_dir, gt, settle_s, stamp_tol_ns):
     return {"ok": got == {0.5: "inaccurate", 2.0: "diverged"}, "outcome_shift_0.5m": got[0.5], "outcome_shift_2m": got[2.0]}
 
 
-def session_check(cells):
-    """Reasons why the session is invalid: on "same", every method must pass in every run with at least
-    SESSION_POSE_SHARE of the clouds answered. cells: {(variant, method): {run: metrics}}."""
+def session_check(cells, host, records):
+    """(reasons why the session is invalid, what can not be judged); the rule is in docs/benchmark.md, "Session
+    validity". cells: {(variant, method): {run: metrics}} without the runs that were never started. host, records:
+    load_records. A session without the records (old result files) is never called valid."""
+    reasons, unknown = [], []
     same = {m: runs for (v, m), runs in cells.items() if v == "same"}
     if not same:
-        return ['no "same" runs']
-    reasons = []
+        reasons.append('no "same" runs')
     for method, runs in sorted(same.items()):
-        for name, r in sorted(runs.items()):
-            if r.get("outcome") != "pass" or r.get("window_pose_share", 0.0) < SESSION_POSE_SHARE:
-                reasons.append(f"same/{method}/{name}: {r.get('outcome')}, pose share {r.get('window_pose_share')}")
-    return reasons
+        reasons += [f"same/{method}/{name}: {r.get('outcome')}" for name, r in sorted(runs.items())
+                    if r.get("outcome") not in ("pass", "incomplete")]
+        if len(runs) < MIN_RUNS:
+            reasons.append(f"same/{method}: {len(runs)} runs, fewer than {MIN_RUNS}")
+    if host.get("foreign_containers"):
+        reasons.append(f"foreign containers: {host['foreign_containers']}")
+    elif "expected_containers" not in host:
+        unknown.append("containers: host.json has no record of the check")
+    limit = host.get("load_limit")
+    if records is None or not is_number(limit):
+        unknown.append("load and runs not started: host.json has no usable loads and load_limit")
+        return reasons, unknown
+    skipped = {r[:3] for r in records if not r[4]}
+    if len(skipped) > MAX_NOT_STARTED:
+        reasons.append(f"{len(skipped)} runs not started for load at the first attempt, more than {MAX_NOT_STARTED}")
+    before = {r[:3]: r[3] for r in records if r[4]}
+    for (v, m), runs in cells.items():
+        for name, r in runs.items():
+            if r.get("outcome") == "error":  # reported as an error, a failed run has no load record
+                continue
+            if (v, m, name) not in before:
+                unknown.append(f"load before {v}/{m}/{name}: no record")
+            elif not before[(v, m, name)] < limit:
+                reasons.append(f"{v}/{m}/{name}: load {before[(v, m, name)]} before the run, not below {limit}")
+    return reasons, unknown
 
 
 def maps_table(cells, variants, methods):
@@ -569,18 +665,21 @@ def maps_table(cells, variants, methods):
     ATE RMSE and RPE only for a cell where every run kept tracking."""
     header = ["Map", "Method", "Runs", "Outcomes", "Tracked share (min)", "Time to failure [s]", "ATE max [mm]",
               "ATE trans RMSE [mm]", "ATE rot RMSE [deg]", "RPE trans RMSE [mm/m]", "RPE rot RMSE [deg/m]"]
+    summaries = {key: summarize(list(runs.values())) for key, runs in cells.items()}
+    extra = input_columns(summaries.values())
+    header += [title for _, title, _ in extra]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for v in variants:
         for m in methods:
-            runs = cells[(v, m)]
-            summary = summarize(list(runs.values()))
+            summary = summaries[(v, m)]
             share, ttf, ate_max = summary.get("tracked_share", {}), summary.get("time_to_failure_s", {}), summary.get("ate_trans_max_mm", {})
-            row = [v, LABELS.get(m, m), str(len(runs)), counts_text(summary["outcomes"]),
+            row = [v, LABELS.get(m, m), runs_cell(len(cells[(v, m)])), outcomes_cell(summary),
                    f"{share['min']:.3f}" if "min" in share and share["valid"] == share["runs"] else "n/a",
                    f"{ttf['min']:.1f}" if "min" in ttf else "-",
                    f"{ate_max['max']:.1f}" if "max" in ate_max and tracked_cell(summary) else "n/a"]
             row += [cell_for(summary, key, fmt) for key, fmt in (("ate_trans_rmse_mm", "{:.1f}"), ("ate_rot_rmse_deg", "{:.3f}"),
                                      ("rpe_trans_rmse_mm", "{:.1f}"), ("rpe_rot_rmse_deg", "{:.3f}"))]
+            row += [cell_for(summary, key, fmt) for key, _, fmt in extra]
             lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines) + "\n"
 
@@ -599,6 +698,9 @@ def main_maps(args, gt):
     if not methods or not run_names:
         print(f"compare_methods: no runs in {root}", file=sys.stderr)
         return 2
+    record_host, records = load_records(args.bench)
+    missing = {key for key in not_started(records)
+               if not os.path.isfile(os.path.join(root, str(key[0]), key[1], key[2], "resources.json"))}
     cells, map_json = {}, {}
     for v in variants:
         try:
@@ -610,30 +712,38 @@ def main_maps(args, gt):
         for m in methods:
             cells[(v, m)] = {}
             for r in run_names:
+                if (v, m, r) in missing:
+                    continue
                 if "error" in map_json[v]:
                     cells[(v, m)][r] = {"outcome": "error", "error": map_json[v]["error"]}
                 else:
                     cells[(v, m)][r] = safe_run(os.path.join(root, v, m, r), gt, args.settle, tol, map_json[v], m)
     check_same_clouds([x for runs in cells.values() for x in runs.values()])
-    reasons = session_check(cells)
-    glim_same = sorted(cells.get(("same", "glim"), {}))
-    if glim_same and cells[("same", "glim")][glim_same[0]].get("outcome") == "pass":
+    reasons, unknown = session_check(cells, record_host, records)
+    glim_same = [r for r, x in cells.get(("same", "glim"), {}).items() if x["outcome"] == "pass"]
+    if glim_same:  # the first run that passed: an incomplete run on "same" does not void the session
         control = shifted_control(os.path.join(root, "same", "glim", glim_same[0]), gt, args.settle, tol)
-    else:  # an error shows as an error; a run that is not a pass says the session is invalid, not the control
+    else:  # an error shows as an error; without a passing run the control says nothing, it has not failed
         control = {"ok": None, "error": 'no passing glim run on "same": control not evaluated'}
         if not any(x["outcome"] == "error" for x in cells.get(("same", "glim"), {}).values()):
-            reasons.append(control["error"])
+            unknown.append(control["error"])
+    unknown += [f"{key}: not recorded in host.json" for key in ("runs", "methods", "variants") if key not in host]
     errors = [f"{v}/{m}/{r}: {x['error']}" for (v, m), runs in cells.items() for r, x in runs.items() if x["outcome"] == "error"]
     report = {"settle_s": args.settle, "variants": variants, "methods": methods, "runs": run_names,
-              "expected_recorded": sorted(host), "session_valid": not reasons, "session_invalid_reasons": reasons,
+              "expected_recorded": sorted(host), "session_valid": False if reasons else None if unknown or errors else True,
+              "session_invalid_reasons": reasons, "session_not_judged": unknown, "not_started": sorted("/".join(map(str, x)) for x in missing),
               "shifted_control": control, "errors": errors,
               "cells": {f"{v}/{m}": {"runs": runs, "summary": summarize(list(runs.values()))} for (v, m), runs in cells.items()}}
     with open(os.path.join(args.bench, "benchmark_maps.json"), "w") as handle:
         json.dump(report, handle, indent=2)
         handle.write("\n")
     text = maps_table(cells, variants, methods)
-    text += ("\nSession: valid\n" if not reasons else "\nSession: INVALID (load or harness), nothing is concluded:\n"
-             + "".join(f"- {x}\n" for x in reasons))
+    text += ("\nSession: INVALID (load or harness), nothing is concluded:\n" if reasons else
+             "\nSession: CANNOT BE JUDGED, nothing is concluded:\n" if unknown else
+             "\nSession: NOT COMPLETE, only the cells without an error are read:\n" if errors else "\nSession: valid\n")
+    text += "".join(f"- {x}\n" for x in reasons) + "".join(f"- cannot be judged: {x}\n" for x in unknown)
+    text += f"- not complete: error runs: {len(errors)} (below)\n" if errors else ""
+    text += "".join(f"Not started (load), missing: {x}\n" for x in report["not_started"])
     text += f"Shifted control (glim, same): {'ok' if control['ok'] else 'FAILED' if control['ok'] is False else 'not evaluated'} {json.dumps({k: x for k, x in control.items() if k != 'ok'})}\n"
     text += expected_note(host, ("runs", "methods", "variants"))
     text += "".join(f"ERROR {x}\n" for x in errors)
@@ -642,7 +752,7 @@ def main_maps(args, gt):
     sys.stdout.write(text)
     if errors or control["ok"] is False:
         return 1
-    return 3 if reasons else 0
+    return 3 if reasons or unknown else 0
 
 
 def expected_note(host, keys):
@@ -677,7 +787,10 @@ def main(argv=None):
         return 2
     report = {"settle_s": args.settle, "stamp_tol_s": args.stamp_tol, "alignment": "none", "methods": {},
               "expected_recorded": sorted(host)}
-    runs_of = {m: {r: safe_run(os.path.join(args.bench, m, r), gt, args.settle, tol, method=m) for r in run_names} for m in methods}
+    missing = {key for key in not_started(load_records(args.bench)[1])
+               if not os.path.isfile(os.path.join(args.bench, key[1], key[2], "resources.json"))}
+    runs_of = {m: {r: safe_run(os.path.join(args.bench, m, r), gt, args.settle, tol, method=m) for r in run_names
+                   if (None, m, r) not in missing} for m in methods}
     check_same_clouds([x for runs in runs_of.values() for x in runs.values()])
     summaries, num_runs = {}, {}
     for method, runs in runs_of.items():
