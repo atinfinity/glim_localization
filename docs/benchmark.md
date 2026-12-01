@@ -3,7 +3,7 @@
 A manual comparison of glim_localization with other LiDAR localization packages on the same data and the same map ([#80](https://github.com/atinfinity/glim_localization/issues/80)). It does not run in CI. Step 1 covers one baseline, [rsasaki0109/lidar_localization_ros2](https://github.com/rsasaki0109/lidar_localization_ros2) (NDT scan-to-map registration on a PCD map), on the Gazebo bag of [`scripts/sim_eval.sh`](sim_eval.md).
 
 > [!NOTE]
-> The Gazebo bag is the easy case: the scans are instantaneous and almost noise-free, the motion is planar and slow, the map matches the scene exactly (except in [Changed maps](#results-changed-maps) and [A map built by GLIM](#results-a-map-built-by-glim)), and the initial pose is the ground truth (see [Simulation evaluation](sim_eval.md)). The conditions where the methods should differ most are absent, and the defaults of both methods are used without tuning. The results say little about real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)).
+> The Gazebo bag is the easy case: the scans are instantaneous and almost noise-free, the motion is planar and slow, the map matches the scene exactly (except in [Changed maps](#results-changed-maps) and [A map built by GLIM](#results-a-map-built-by-glim)), and the initial pose is the ground truth (except in [Wrong initial pose](#results-wrong-initial-pose)) (see [Simulation evaluation](sim_eval.md)). The conditions where the methods should differ most are absent, and the defaults of both methods are used without tuning. The results say little about real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)).
 
 ## Results (Gazebo bag)
 
@@ -113,6 +113,55 @@ What it does not show:
 - **A ranking, or real maps:** one yard, one recording, one map, the exact initial pose, 3 runs, almost noise-free scans, the defaults of both packages. Nothing is said about maps of real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)), the quality of GLIM's mapping, or a map with a larger frame offset than this one (26.4 m, tilt 0.18 deg, yaw about 0: a wrong yaw is not exercised). NDT's IMU gravity is fixed in the map frame ([entry](progress/2026-12-01-bench-reference-per-map.md)), so the tilt can affect its IMU row; the effect was not measured.
 - **"Not received" and "Tracked share"** as in [the warning above](#results-gazebo-bag): no advantage of an odometry is read from them, [#129](https://github.com/atinfinity/glim_localization/issues/129).
 
+## Results (wrong initial pose)
+
+The four methods of the first table, each started from a [wrong initial pose](#wrong-initial-poses) ([#145](https://github.com/atinfinity/glim_localization/issues/145)): one session (2026-12-02, 06:33 to 08:37 JST, commit `dfd0832`, the host of the first table), the room recording and map of the [first table](#results-gazebo-bag), 6 cases, 3 runs per cell, 72 runs, valid by the [rule fixed before it](#session-validity). Nothing was tuned: the yaw search of glim_localization is off, as shipped, and the defaults of the baseline have no search. The predictions made before the session and every run are in the [progress entry](progress/2026-12-02-bench-init-offset-results.md).
+
+> [!WARNING]
+> **With the initial pose 1 m off in y, glim_localization is `wrong` in all 6 runs (CPU and GPU), where both NDT rows recover in 3 of 3.** All 6 runs end 2.51 m off in y with the rotation right to 0.1 deg, and no pose of any of them is within 0.1 m. With 2 m off in x it is the other way round: glim_localization recovers in 6 of 6 runs and NDT is `wrong` in 6 of 6.
+
+"Recovery" counts the runs by outcome ([definition](#wrong-initial-poses)): 0.1 m and 1 deg, at most 25 s to settle, to the end of the bag. Median over the runs, with the range in brackets when the runs differ; "Settled at" is of the recovered runs only. "Final error" is the error of the last published pose, whenever that was.
+
+| Case | Method | Recovery | Settled at [s] | First pose at [s] | Final error [m] | Tracked share |
+|---|---|---|---|---|---|---|
+| `exact` | glim_localization | 3 recovered | 0.1 | 0.1 | 0.00 | 0.974 (0.966 to 0.990) |
+| `exact` | glim_localization (GPU) | 3 recovered | 0.1 | 0.1 | 0.00 | 0.997 (0.986 to 0.998) |
+| `exact` | NDT (IMU, default) | 3 recovered | 0.1 (0.1 to 0.8) | 0.1 (0.1 to 0.8) | 0.01 | 0.995 (0.995 to 0.997) |
+| `exact` | NDT, no IMU | 3 recovered | 0.1 | 0.1 | 0.01 | 0.990 (0.990 to 1.000) |
+| `x_0p5` | glim_localization | 3 recovered | 0.2 | 0.1 | 0.00 | 0.957 (0.936 to 0.997) |
+| `x_0p5` | glim_localization (GPU) | 3 recovered | 0.2 | 0.1 | 0.00 | 0.998 (0.993 to 1.000) |
+| `x_0p5` | NDT (IMU, default) | 3 recovered | 0.1 | 0.1 | 0.01 (0.01 to 0.02) | 0.993 (0.991 to 0.993) |
+| `x_0p5` | NDT, no IMU | 3 recovered | 0.1 | 0.1 | 0.01 | 0.991 (0.990 to 1.000) |
+| `x_2` | glim_localization | 3 recovered | 0.6 (0.6 to 0.9) | 0.1 | 0.00 | 0.976 (0.962 to 0.995) |
+| `x_2` | glim_localization (GPU) | 3 recovered | 0.6 (0.6 to 0.9) | 0.1 | 0.00 | 0.988 (0.985 to 0.993) |
+| `x_2` | NDT (IMU, default) | 3 wrong | n/a | 0.1 (0.1 to 0.8) | 2.54 (2.54 to 4.22) | 0.000 |
+| `x_2` | NDT, no IMU | 3 wrong | n/a | 0.1 | 2.53 | 0.000 |
+| `y_1` | glim_localization | 3 wrong | n/a | 0.1 | 2.51 | 0.000 |
+| `y_1` | glim_localization (GPU) | 3 wrong | n/a | 0.1 | 2.51 | 0.000 |
+| `y_1` | NDT (IMU, default) | 3 recovered | 0.1 | 0.1 | 0.01 | 0.993 (0.990 to 0.998) |
+| `y_1` | NDT, no IMU | 3 recovered | 0.7 (0.1 to 0.8) | 0.7 (0.1 to 0.8) | 0.01 | 0.997 (0.997 to 1.000) |
+| `yaw_30` | glim_localization | 2 recovered, 1 stopped | 8.8 (8.0 to 9.6) [2 of 3 runs] | 0.1 | 0.00 (0.00 to 17.60) | 0.831 (0.000 to 0.855) |
+| `yaw_30` | glim_localization (GPU) | 3 recovered | 9.6 (9.4 to 9.6) | 0.1 | 0.00 | 0.867 (0.861 to 0.869) |
+| `yaw_30` | NDT (IMU, default) | 1 recovered, 1 stopped, 1 wrong | 1.8 [1 of 3 runs] | 0.1 (0.1 to 0.8) | 6.33 (0.01 to 7.30) | 0.000 (0.000 to 0.991) |
+| `yaw_30` | NDT, no IMU | 2 stopped, 1 wrong | n/a | 0.1 (0.1 to 0.8) | 6.30 (3.53 to 8.96) | 0.000 |
+| `cross_x0p5_yaw10` | glim_localization | 3 recovered | 0.3 | 0.1 | 0.00 | 0.981 (0.962 to 0.991) |
+| `cross_x0p5_yaw10` | glim_localization (GPU) | 3 recovered | 0.3 | 0.1 | 0.00 | 0.995 |
+| `cross_x0p5_yaw10` | NDT (IMU, default) | 3 recovered | 0.1 | 0.1 | 0.01 (0.01 to 0.02) | 0.997 (0.993 to 0.998) |
+| `cross_x0p5_yaw10` | NDT, no IMU | 3 recovered | 0.1 (0.1 to 0.6) | 0.1 (0.1 to 0.4) | 0.01 | 0.985 (0.981 to 1.000) |
+
+What it shows:
+- **No method recovers in every case.** Over the five cases with an offset: glim_localization 11 of 15 runs, with the GPU 12 of 15, NDT with IMU 10 of 15, without 9 of 15 (counts of this set of cases, which was chosen; not a success rate).
+- **Small offsets** (`x_0p5`, `cross_x0p5_yaw10`) and `exact`: 36 of 36 runs recover.
+- **`x_2`:** glim_localization recovers in 6 of 6. Five of the 6 NDT runs end 2.53 m to 2.54 m off in x, further than the 2 m they started from, and one (with IMU, run 2) ends 4.22 m off on the other side, after one single pose within the limits 1.2 s into the bag.
+- **`y_1`:** the warning above. The final error is 2.51 m in y, further than the 1 m start, and the same in 6 of 6 runs. The [offline evaluation](progress/2026-11-30-sim-offset-sweep.md) of glim_localization has 2.50 m for this case.
+- **`yaw_30`:** glim_localization 2 recovered and **1 stopped** (run 1 published nothing after 16.6 s, 17.6 m from the ground truth, the node still up); with the GPU 3 recovered; NDT with IMU 1 recovered, 1 `wrong`, 1 stopped; without IMU 1 `wrong`, 2 stopped. With n = 3 this is no rate, and the 2 of 3 against 3 of 3 of the two odometries is not a CPU and GPU difference.
+- The recovered runs of `yaw_30` of both odometries are still `diverged` in the existing classifier (from 2 s on, more than 1 m or 10 deg: they settle at 8.0 to 9.6 s), so the two labels do not contradict. NDT run 1 settles at 1.8 s and is `pass`.
+
+What it does not show:
+- **A speed comparison.** "Settled at" is the time of the first pose after the last bad one. glim_localization publishes the initial pose itself at 0.1 s, NDT's first pose is at 0.1 to 0.8 s and is not the given one (in `x_2` it is 2.48 m off after a start 2 m off), so the column is not like for like between the methods.
+- **Why** a case fails, for any method: no cause was measured.
+- **A ranking, a rate or the size of the basin:** one room, one trajectory, 3 runs, 5 offsets that were chosen with the offline results of glim_localization known and none of the NDT known, the defaults of both packages. Other rooms, offsets and settings (the yaw search, a larger search of the baseline) were not run.
+
 ## Run
 
 ```bash
@@ -182,7 +231,7 @@ scripts/sim_benchmark.sh <name> 3 sdf,dump,dump_pcd
 - **The same pose for every method:** `init_T_world_imu` for glim_localization, `initial_pose_*` for the baseline, from one function. No search is switched on: the yaw search of glim_localization is off as shipped, and the default parameters of the baseline have none. `init_ref.json` of each run is the pose read back from the file the node was launched with; a run with another pose is an error.
 - **Runs** go to `bench/offsets/<case>/<method>/run<k>`. `bench_run.sh` refuses (exit 2) a run with an offset beside runs without one, the other way round, and a case that `host.json` does not list; `compare_methods.py` refuses such a directory too.
 - **Recovery** of a run, first match, from the first scan to the end of the bag: `error`; `no_pose` (fewer than 2 poses); `stopped` (the node is gone or its last pose is more than 1.0 s before the last scan); `wrong` (no pose from which every later pose is within 0.1 m and 1 deg, or the first such pose, "settled at", is later than 25 s); `incomplete` (from there on fewer than 90 % of the scans have a pose); `recovered`. A run that recovers and is lost again is `wrong`. The table (`benchmark_offsets.md`) has the counts over the runs and the settle time of the recovered ones, never a majority. A first pose up to 25 s late shows only in the settle time, because the 90 % is counted from there; a later one makes the run `wrong`. For every `wrong` run it also has the time of the last bad pose (or `none`) and the number of bad poses after 25 s (`last_bad_s`, `bad_after_25s` in the JSON): report only, to tell a late single bad pose from a wrong convergence.
-- **Session:** the rules below with `exact` as the control instead of `same`. The shifted control must also be `wrong` against a ground truth 0.5 m off; if it FAILED the session is not accepted, although the `Session:` line can say valid. 4 methods, 6 cases and 3 runs are 72 runs, about 2 hours (54 runs and about 1.5 hours without the GPU); estimated, not measured.
+- **Session:** the rules below with `exact` as the control instead of `same`. The shifted control must also be `wrong` against a ground truth 0.5 m off; if it FAILED the session is not accepted, although the `Session:` line can say valid. 4 methods, 6 cases and 3 runs are 72 runs: 7430 s in the [session above](#results-wrong-initial-pose), with the build steps (54 runs without the GPU: about 1.5 hours, estimated, not measured).
 
 ### Session validity
 
@@ -275,7 +324,7 @@ Both are cloned at these commits when the image is built. They are not vendored,
 
 The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - other baselines (another NDT scan matcher, with a pose predictor, hdl_localization);
-- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a wrong initial pose;
+- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor;
 - one tuned setting per method, and throughput (playback as fast as possible);
 - the memory of glim_localization on runs longer than 1 h, what it is made of (map, smoother, allocator) and a creep of a few MiB per 10 min. One simulated hour is bounded by its rule for the [node](#memory-of-the-node-one-hour) and for an [offline replay](sim_eval.md#long-run-memory), one run each;
 - a map built by GLIM: [one yard map](#results-a-map-built-by-glim) only. The accuracy of the CPU odometry on `dump` in the benchmark, why its scans are lost there and real maps ([#5](https://github.com/atinfinity/glim_localization/issues/5)) are not covered;
@@ -288,4 +337,4 @@ The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 
 **Changed maps:** [above](#results-changed-maps). Two earlier sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered); they stay invalid, also after the [rule was replaced](#session-validity); nothing is concluded from them, and their numbers are not mixed with the table. The table covers four maps of one room.
 
-Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-benchmark-with-cache.md), the [one before it](progress/2026-12-01-gpu-benchmark.md) (commit `19d0905`), the [changed maps](progress/2026-12-01-bench-changed-maps.md), the [map built by GLIM](progress/2026-12-02-bench-glim-map.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
+Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-benchmark-with-cache.md), the [one before it](progress/2026-12-01-gpu-benchmark.md) (commit `19d0905`), the [changed maps](progress/2026-12-01-bench-changed-maps.md), the [map built by GLIM](progress/2026-12-02-bench-glim-map.md), the [wrong initial poses](progress/2026-12-02-bench-init-offset-results.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
