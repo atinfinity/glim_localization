@@ -195,3 +195,66 @@ def test_the_yard_is_larger_than_the_room_with_thick_walls_and_an_open_area():
     names = [m.get("name") for m in world(YARD).findall("model")]
     assert len(names) == len(set(names))
     assert re.search(r"<size>70 50</size>", open(YARD).read())
+
+
+# --- localize.sh and the compose pass-through, run with stubs ----------------------------------------------------
+
+def run_localize(tmp_path, world):
+    """Run a copy of localize.sh with stubs for the Python and the two binaries; returns the logged command lines."""
+    root = tmp_path / "repo"
+    (root / "sim" / "scripts").mkdir(parents=True)
+    (root / "glim_localization" / "config").mkdir(parents=True)
+    (root / "glim_localization" / "config" / "config_sensors.json").write_text("{}")
+    for name in ("localize.sh", "sim_world.sh"):
+        text = open(os.path.join(REPO, "sim", "scripts", name)).read()
+        (root / "sim" / "scripts" / name).write_text(text.replace("build_dir=/ws/build/core", f"build_dir={tmp_path}/core"))
+    log = tmp_path / "log"
+    log.write_text("")
+    gen = f'#!/bin/bash\nl="$(basename "$0")"; for a in "$@"; do l="$l <$a>"; done; echo "$l" >> {log}\n'
+    (tmp_path / "core" / "tools").mkdir(parents=True)
+    for tool in ("map_compiler", "glim_localization_replay"):
+        (tmp_path / "core" / "tools" / tool).write_text(gen)
+    fakepy = tmp_path / "fakepy"
+    fakepy.write_text(gen + 'case "$2" in *sim_duration*) echo 60;; esac\n'
+                      'if [ "$1" = -c ] && [[ "$2" == *one_thread* ]]; then /bin/mkdir -p "$5"; fi\n'
+                      'if [ "$1" = - ]; then /bin/cat > /dev/null; fi\nexit 0\n')
+    for path in [fakepy, *(tmp_path / "core" / "tools").iterdir()]:
+        path.chmod(0o755)
+    out = tmp_path / "o"
+    (out / "bag").mkdir(parents=True)
+    for name in ("traj_gt.txt", "map.pcd"):
+        (out / name).write_text("")
+    env = env_without_world(GLIM_LOC_PYTHON=str(fakepy))
+    if world is not None:
+        env["SIM_WORLD"] = world
+    done = subprocess.run(["bash", str(root / "sim" / "scripts" / "localize.sh"), str(out)], capture_output=True, text=True,
+                          env=env, stdin=subprocess.DEVNULL, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return log.read_text().splitlines()
+
+
+@pytest.mark.parametrize("world", [None, "", "sim_eval_room"])
+def test_localize_keeps_the_shipped_threads_in_the_room(tmp_path, world):
+    lines = run_localize(tmp_path, world)
+    assert any(l.startswith("map_compiler") for l in lines)
+    assert not any("--num-threads" in l for l in lines) and not any("one_thread_config" in l for l in lines)
+
+
+def test_localize_uses_one_thread_in_the_yard(tmp_path):
+    lines = run_localize(tmp_path, "sim_eval_yard")
+    compiler = next(l for l in lines if l.startswith("map_compiler"))
+    assert "<--num-threads> <1>" in compiler and compiler.index("--num-threads") < compiler.index("--export-pcd")
+    assert sum("one_thread_config" in l for l in lines) == 1
+    assert any(l.startswith("glim_localization_replay") for l in lines)
+
+
+def test_compose_passes_sim_world_to_both_services():
+    section = None
+    seen = {}
+    for line in open(os.path.join(REPO, "docker", "sim", "compose.yaml")):
+        match = re.match(r"^  ([a-z_-]+):\s*$", line)
+        if match:
+            section = match.group(1)
+        if re.match(r"^      - SIM_WORLD\s*$", line):
+            seen[section] = True
+    assert seen.get("sim") and seen.get("loc")

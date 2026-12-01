@@ -13,7 +13,7 @@
   The sensor rig is the one of the room (sim/models/sim_eval_rig), starts at (4, 4, 1) facing +x and follows
   a 60 s scripted profile (ScriptedMotion) at up to 2 m/s: east along y = 4, a left turn, north along
   x = 42 beside the open area, a left turn, west along y = 34 with a slalom, and a stop at about (5, 25).
-  The rig has no collision, so the path clearance to every piece is checked by scripts/tests/test_sim_yard.py.
+  The rig has no collision, so the path clearance to every piece is checked by scripts/tests/test_sim_world.py.
   The world frame is the map frame.
 -->
 <sdf version="1.9">
