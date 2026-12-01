@@ -738,6 +738,45 @@ TEST(LocalizationPublisher, WheelCountersAreReported) {
   EXPECT_EQ(values["wheel_missing"], "5");
 }
 
+// A status of a frame dropped while waiting for the first pose keeps its stamp and its counter, and
+// gives no pose, odometry or TF. It does not move the stamp that a later frame must be newer than,
+// and the state and so the diagnostics level are those of the core.
+TEST(LocalizationPublisher, WaitStatusIsPublishedAloneWithTheStampOfTheDroppedFrame) {
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 1000.0;
+  Fixture fixture(params, "publisher_wait");
+  fixture.wait_for_discovery(1);
+  for (int k = 1; k <= 3; ++k) {
+    glim_localization::LocalizationStatus status;
+    status.stamp = kStart + k * kDt;
+    status.first_pose_wait_drops = k;
+    fixture.publisher->on_status(status);
+  }
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= 3 && fixture.diagnostics.size() >= 1;
+    }));
+  fixture.spin_for(300ms);
+  for (int k = 1; k <= 3; ++k) {
+    const auto & msg = fixture.statuses[k - 1];
+    EXPECT_EQ(msg.first_pose_wait_drops, k);
+    EXPECT_EQ(key(msg.header.stamp), key(to_msg(kStart + k * kDt)));
+    EXPECT_EQ(msg.state, StatusMsg::INITIALIZING);
+  }
+  EXPECT_TRUE(fixture.poses.empty());
+  EXPECT_TRUE(fixture.odometries.empty());
+  EXPECT_TRUE(fixture.transforms.empty());
+  ASSERT_EQ(fixture.diagnostics.size(), 1u);  // No change of the level, so no new message
+  EXPECT_EQ(
+    fixture.diagnostics[0].status.at(0).level, diagnostic_msgs::msg::DiagnosticStatus::OK);
+
+  // A frame older than the dropped ones is still accepted: they were never frames of the publisher
+  fixture.feed(make_frame(0, 0.0));
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.poses.size() >= 1;}));
+  EXPECT_EQ(fixture.publisher->stale_frames(), 0u);
+  EXPECT_EQ(fixture.publisher->unpaired_frames(), 0u);
+  EXPECT_EQ(fixture.statuses.back().first_pose_wait_drops, 0);
+}
+
 // The pose of a frame is published only with the status of the same frame.
 TEST(LocalizationPublisher, FrameAloneIsNotPublished) {
   Fixture fixture(LocalizationPublisherParams(), "publisher_pairing");

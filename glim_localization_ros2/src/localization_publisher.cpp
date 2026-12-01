@@ -444,6 +444,9 @@ void LocalizationPublisher::publish_tf(
 void LocalizationPublisher::on_status(const glim_localization::LocalizationStatus & status)
 {
   const bool for_frame = status.frame_id >= 0 && std::isfinite(status.stamp);
+  // A frame dropped while waiting for the first pose: its stamp is a frame time, but there is no
+  // estimate
+  const bool waiting = status.first_pose_wait_drops > 0 && status.stamp >= 0.0;
 
   LocalizationStatus msg;
   msg.state = to_message_state(status.state);
@@ -468,17 +471,19 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
   msg.wheel_gated = status.wheel_gated;
   msg.wheel_readmitted = status.wheel_readmitted;
   msg.wheel_missing = status.wheel_missing;
+  msg.first_pose_wait_drops = status.first_pose_wait_drops;
   msg.header.frame_id = params_.map_frame;
 
   std::lock_guard<std::mutex> lock(mutex_);
   // A reset status is stamped with min_stamp, which may be 0 and is not a frame time: use the last
   // frame stamp, or the current time before the first frame
   msg.header.stamp =
-    for_frame ? to_time_msg(status.stamp) :
+    for_frame || waiting ? to_time_msg(status.stamp) :
     (last_stamp_ ? to_time_msg(*last_stamp_) : builtin_interfaces::msg::Time(clock_->now()));
   // A status that is not for a frame comes from a reset (a reset, or LOST when the initial pose
-  // search rejects the pose). A frame stored before it is from before the reset and is dropped:
-  // after an external reset, odom->base must be re-anchored at a frame after it
+  // search rejects the pose) or from a frame dropped while waiting for the first pose after it. A
+  // frame stored before it is from before the reset and is dropped: after an external reset,
+  // odom->base must be re-anchored at a frame after it
   if (!for_frame && pending_) {
     pending_.reset();
     ++unpaired_frames_;

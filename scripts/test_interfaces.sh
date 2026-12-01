@@ -84,7 +84,8 @@ float64 init_search_time
 int32 wheel_factors
 int32 wheel_gated
 int32 wheel_readmitted
-int32 wheel_missing'
+int32 wheel_missing
+int32 first_pose_wait_drops'
 [[ "${status_api}" == "${expected_status}" ]] || fail "LocalizationStatus changed:
 $(diff <(echo "${expected_status}") <(echo "${status_api}") || true)"
 initialize_api="$(show_api glim_localization_msgs/srv/Initialize)" || fail "cannot show Initialize"
