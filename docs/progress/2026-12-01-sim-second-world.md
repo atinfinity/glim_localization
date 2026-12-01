@@ -4,7 +4,7 @@
 
 - `sim/worlds/sim_eval_yard.sdf`: a 60 m x 40 m yard from primitives only, with its own 60 s profile (see the part "Second world (yard)" of `docs/sim_eval.md`).
 - `SIM_WORLD` (default `sim_eval_room`) selects the world in `sim/scripts/record.sh`, the map step of `scripts/sim_eval.sh` and `sim/scripts/localize.sh`, through `sim/scripts/sim_world.sh`; `docker/sim/compose.yaml` passes it through. An unknown name exits before any container, build or file is touched.
-- `scripts/tests/test_sim_world.py` (17 tests, no simulator). Nothing else changed: `bench_*`, `docs/benchmark.md`, `drops.py`, `scenarios.py`, `mapchange.py`, the rig, the plugin and the core are untouched.
+- `scripts/tests/test_sim_world.py` (22 tests, no simulator). Nothing else changed: `bench_*`, `docs/benchmark.md`, `drops.py`, `scenarios.py`, `mapchange.py`, the rig, the plugin and the core are untouched.
 
 ## Decisions
 
