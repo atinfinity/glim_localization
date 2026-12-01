@@ -1,0 +1,33 @@
+# A yard with one STL mesh piece ([#131](https://github.com/atinfinity/glim_localization/issues/131), mesh half)
+
+- **Change**: `sim/worlds/sim_eval_yard_mesh.sdf` (the yard plus one mesh model), `sim/scripts/mesh_piece.py` (writes the STL under `out/sim_meshes/` from a polygon table, standard library, so the simulation image is unchanged and map2sdf is not pinned), `sim_world_prepare` in `sim/scripts/sim_world.sh` called by `record.sh`, tests in `scripts/tests/test_sim_world.py`, a section in `docs/sim_eval.md`.
+- **Expectation, written before the try**: both `sdf2map` runs (collision, `--geometry visual`) give equal maps, or the collision run misses the mesh entirely; anything between would be the finding. Stop rule: `sdf2map` cannot read the mesh in either mode, or the baseline misses 0.05 m.
+- **The try** (image `glim_localization:sim`, shipped arguments, density 400, voxel 0.05 m, seed 42, `--ascii` to read the PCDs):
+
+  | Run | Sampled | Written | Points in the piece box above z 0.1 m |
+  |---|---|---|---|
+  | yard (no mesh) | 2 711 980 from 14 geometries | 1 622 366 | 0 |
+  | mesh world, collision (default) | 2 855 571 from 15 | 1 693 999 | 60 434 |
+  | mesh world, `--geometry visual` | 2 855 571 from 15 | 1 693 999 | 60 434 |
+
+  The two mesh PCDs hold the same set of points (set difference 0 both ways). The piece points span x 46.5..56.0, y 10.0..26.0, z 0.1..3.99, the bounds of the STL; 29 281 lie within 0.05 m of the tilted top plane. This is the first branch of the expectation, but by construction: the world names the same STL in `<collision>` and `<visual>`, so the equality only shows that `sdf2map` reads an STL in either mode.
+- **Which element each mode samples** (review check; shipped arguments, sampled / written points, rerun here with the same numbers):
+
+  | Mesh in | default | `--geometry collision` | `--geometry visual` |
+  |---|---|---|---|
+  | `<collision>` only | 2 855 571 / 1 693 999 | 2 855 571 / 1 693 999 | 2 711 980 / 1 622 366 (the plain yard) |
+  | `<visual>` only | 2 711 980 / 1 622 366 | 2 711 980 / 1 622 366 | 2 855 571 / 1 693 999 |
+
+  So the default samples the collision and the option switches to the visual. A visual that differs from the collision was not recorded in Gazebo; its LiDAR renders the visual, so with the default map the scans and the map would disagree, and `--geometry visual` would be needed.
+- **Baseline** (one recording of the mesh world, 60 s, seed 1, real-time factor 11.4; map from the collision run; one-thread compile and replay as for the yard, `glim_localization:main-4f81643`): `check_data.py` passes, 601 of 601 scans on the map (median 0.0308 m, p90 0.0507 m); two replays equal (`scenarios.compare_runs` returns no difference); tracking ratio 1.0 (INITIALIZING x5, TRACKING x596); ATE translation rmse 0.0035 m, max 0.0075 m (settle 3 s: 571 poses, same), ATE rotation max 0.082 deg. The plain yard: 0.0025 to 0.0040 m rmse, max 0.0072 to 0.0086 m; no difference was seen in one recording. No world fix was needed.
+- **Does the LiDAR hit the piece?** (added on review; script in the scratch directory, not committed). Each scan of the stored recording is put in the world with the ground-truth pose and the extrinsic as `check_data.py` does; points above z = 0.15 m (the ground is excluded) inside the piece box grown by 0.1 m are assigned to the nearest of the 16 triangles by exact point-to-triangle distance. The distance to the map is the `check_data.py` one (nearest map point), for those points only:
+
+  | Recording | Scans with points within 0.1 m | Side faces: points, map distance median / p90 | Tilted top: points, median / p90 |
+  |---|---|---|---|
+  | mesh world | 600 of the 600 inside the ground-truth span (601 of 601 with the last stamp, 60.00000000000001 s, clamped to its end) | 711 155, 0.031 / 0.051 m | 42 112, 0.046 / 0.079 m |
+  | plain yard (read only, negative control) | 0 | 0 | 0 |
+
+  The sensor sees the vertical faces from every scan and the tilted top from 501 of 601 scans (32 723 points at least 0.3 m inside its edges). The other 100 scans (23.9 s to 33.9 s, sensor x 41.99 to 42.01 m) are at the height of the top plane (z = 1.2 m at x = 42 m) and see only its edge, so the count "all scans hit the top" holds for the edge only. The points sit on the sampled surface; the top is looser (median 0.046 m against 0.031 m). The hits are at 6 to 50 m (median 26 m), so it is not only grazing at long range; in the review the scatter across the top was 0.051 m on every second scan (0.025 m below 15 m to 0.063 m above 35 m), against 0.0175 m on the sides and 0.016 m on the east wall. The cause is not established. Control: in the plain yard no point lies in the piece's volume (the beams pass through and end on the east wall, outside the box). In the mesh world 726 points in 202 scans (all 601) lie more than 0.1 m inside the faces: maximum depth 0.157 m (the review: 0.160 m, with the vertical instead of the perpendicular distance to the top), p99 0.149 m, none deeper than 0.2 m, 502 nearest the top and 224 a side. The cause of this tail is not known. The piece is hit, so no world change.
+- **Limits**: the path stays more than 2 m from the piece, so the localization numbers show the chain works with a mesh in the map and are not a test of whether the piece helps or hurts the pose. Only a pentagonal prism with a sloped top was tried, in an ASCII STL; binary STL, several meshes, a pose or scale on the model and a mesh from `map2sdf` were not. The mesh is read at `file:///ws/out/...`, an absolute path in the container; a relative `model://` mesh was not tried. The `scenarios` suites were not run in this world. Nothing was run on a GPU, and nothing in CI.
+- **Verification**: `scripts/tests/test_sim_world.py` 32 passed (the mesh footprint, closed and outward triangles, one slanted face, the least width of the footprint, the zero pose of the model, path clearance, the STL file and its winding against its stated normals, `sim_world_prepare` only for the mesh world, its failures not swallowed even with a stale STL, the call in `record.sh`). `sim_world_prepare` also refuses a missing or empty STL, because `sdf2map` would only warn and write the plain yard's map. Mutants, 11 of 11 caught (five of them, from the review, had survived the first version of the tests): bottom fan reversed, flat top, open side, footprint onto the path, footprint sliver, STL text with reversed vertices, hook for the wrong world, hook failure swallowed, size guard removed, dead `record.sh` call, model pose shifted onto the path.
+- **Picture** (synthetic, not committed): `out/i131/mesh_piece.png`, top view of the map with the rig path and the piece colored by height.

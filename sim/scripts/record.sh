@@ -5,13 +5,14 @@
 # <out>/record.json (wall time, real-time factor, Gazebo version) and <out>/logs/. The out dir must not
 # hold a bag. Environment: SIM_DURATION (simulation seconds, default 60), SIM_SEED (gz sim --seed,
 # default 1), SIM_TIMEOUT (wall seconds allowed for gz sim, default 900), SIM_WORLD (sim_eval_room, the
-# default, or sim_eval_yard; sim/scripts/sim_world.sh).
+# default, sim_eval_yard or sim_eval_yard_mesh; sim/scripts/sim_world.sh).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out="${1:?usage: record.sh <out dir>}"
 source "${repo_root}/sim/scripts/sim_world.sh"
 sim_world_select || exit 1
+sim_world_prepare
 world="${repo_root}/sim/worlds/${sim_world}.sdf"
 world_name="${sim_world}"
 duration="${SIM_DURATION:-60}"  # simulation seconds; the profile in the world is 60 s

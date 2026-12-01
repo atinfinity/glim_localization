@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -15,6 +16,9 @@ HELPER = os.path.join(REPO, "sim", "scripts", "sim_world.sh")
 WORLDS = os.path.join(REPO, "sim", "worlds")
 ROOM = os.path.join(WORLDS, "sim_eval_room.sdf")
 YARD = os.path.join(WORLDS, "sim_eval_yard.sdf")
+MESH = os.path.join(WORLDS, "sim_eval_yard_mesh.sdf")
+sys.path.insert(0, os.path.join(REPO, "sim", "scripts"))
+import mesh_piece  # noqa: E402
 
 
 def env_without_world(**extra):
@@ -152,6 +156,10 @@ def footprints(path):
             continue
         pose = [float(v) for v in model.find("pose").text.split()]
         geometry = model.find("link/collision/geometry")
+        if geometry.find("mesh") is not None:  # the bounding square of the mesh (pose = identity)
+            (x0, x1), (y0, y1), _ = mesh_piece.bounds()
+            out.append((model.get("name"), x0, x1, y0, y1, min(x1 - x0, y1 - y0)))
+            continue
         if geometry.find("box") is not None:
             sx, sy, _ = (float(v) for v in geometry.find("box/size").text.split())
             half_x = (abs(sx * math.cos(pose[5])) + abs(sy * math.sin(pose[5]))) / 2
@@ -187,7 +195,7 @@ def test_the_yard_is_larger_than_the_room_with_thick_walls_and_an_open_area():
     room = {b[0]: b for b in footprints(ROOM)}
     assert inner[0] * inner[1] > 3 * (room["wall_east"][1] - room["wall_west"][2]) * (room["wall_north"][3] - room["wall_south"][4])
     # one open area: no piece other than the perimeter east of x = 44
-    assert all(b[1] > 0 and b[2] < 44 for n, b in boxes.items() if not n.startswith("wall_") or n.startswith("wall_piece"))
+    assert all(b[1] > 0 and b[2] < 44 for n, b in boxes.items() if n != "mesh_piece" and (not n.startswith("wall_") or n.startswith("wall_piece")))
     # the farthest wall corner from the start is beyond the 50 m range of the LiDAR
     start = [float(v) for v in world(YARD).find("include/pose").text.split()]
     assert max(math.hypot(x - start[0], y - start[1]) for x in (0, 60) for y in (0, 40)) > 50
@@ -195,6 +203,145 @@ def test_the_yard_is_larger_than_the_room_with_thick_walls_and_an_open_area():
     names = [m.get("name") for m in world(YARD).findall("model")]
     assert len(names) == len(set(names))
     assert re.search(r"<size>70 50</size>", open(YARD).read())
+
+
+# --- the yard with a mesh piece (issue 131) ----------------------------------------------------------------------
+
+def test_the_mesh_world_is_the_yard_plus_one_mesh_model():
+    yard, mesh = world(YARD), world(MESH)
+    assert mesh.get("name") == "sim_eval_yard_mesh"
+    assert ET.tostring(yard.find("include")) == ET.tostring(mesh.find("include"))
+    assert [ET.tostring(m) for m in yard.findall("model")] == [ET.tostring(m) for m in mesh.findall("model") if m.get("name") != "mesh_piece"]
+    piece = next(m for m in mesh.findall("model") if m.get("name") == "mesh_piece")
+    assert [u.text for u in piece.iter("uri")] == [f"file:///ws/out/sim_meshes/{mesh_piece.NAME}"] * 2  # collision and visual
+    assert piece.find("static").text == "true"
+
+
+def test_the_mesh_piece_is_a_closed_outward_thick_non_box_solid_clear_of_the_path():
+    tris = mesh_piece.triangles()
+    assert len(tris) == 16  # two fans of 3 and two triangles on each of the 5 sides
+    edges = {}
+    for t in tris:
+        for a, b in zip(t, t[1:] + t[:1]):
+            edges[(a, b)] = edges.get((a, b), 0) + 1
+    assert all(edges.get((b, a)) == c for (a, b), c in edges.items())  # closed: every edge is used once each way
+    cx = sum(p[0] for t in tris for p in t) / (3 * len(tris))
+    cy = sum(p[1] for t in tris for p in t) / (3 * len(tris))
+    for t in tris:  # outward: the normal points away from the centre
+        n = mesh_piece.normal(t)
+        mx, my, mz = (sum(p[k] for p in t) / 3 for k in range(3))
+        assert n[0] * (mx - cx) + n[1] * (my - cy) + n[2] * (mz - 1.0) > 0
+    assert any(0.1 < abs(mesh_piece.normal(t)[2]) < 0.99 for t in tris)  # one face neither horizontal nor vertical
+    (x0, x1), (y0, y1), (z0, z1) = mesh_piece.bounds()
+    assert min(x1 - x0, y1 - y0) >= 2.5 and z0 == 0.0 and z1 > 2.0  # thicker than the 2 m voxel
+    plugin, segments = motion(MESH)
+    start = [float(v) for v in world(MESH).find("include/pose").text.split()]
+    points = integrate(segments, start[0], start[1])
+    feet = {f[0]: f for f in footprints(MESH)}
+    _, a0, a1, b0, b1, _ = feet["mesh_piece"]
+    assert min(math.hypot(max(a0 - x, 0, x - a1), max(b0 - y, 0, y - b1)) for x, y in points) > 2.0
+    assert a1 < 59.0 and all(f[2] < 44 for n, f in feet.items() if n != "mesh_piece" and (not n.startswith("wall_") or n.startswith("wall_piece")))
+
+
+def test_the_script_writes_an_ascii_stl_with_the_same_facets(tmp_path):
+    script = os.path.join(REPO, "sim", "scripts", "mesh_piece.py")
+    done = subprocess.run([sys.executable, script, "write", str(tmp_path / "m")], capture_output=True, text=True)
+    assert done.returncode == 0 and "triangles 16" in done.stdout
+    text = (tmp_path / "m" / mesh_piece.NAME).read_text()
+    assert text.startswith("solid yard_piece") and text.count("facet normal") == 16 and text.count("vertex") == 48
+    assert subprocess.run([sys.executable, script], capture_output=True).returncode == 2
+
+
+def prepare(world_name, tmp_path, python_stub=None, errexit=False):
+    """Run sim_world_prepare in a copy of the scripts whose /ws/out is replaced by tmp_path; python_stub is the body of a
+    fake python3 put first on the PATH. Prints "after" when the shell goes on (errexit: as record.sh does, with set -e)."""
+    scripts = tmp_path / "s"
+    scripts.mkdir(exist_ok=True)
+    (scripts / "mesh_piece.py").write_text(open(os.path.join(REPO, "sim", "scripts", "mesh_piece.py")).read())
+    helper = open(HELPER).read().replace("/ws/out/sim_meshes", str(tmp_path / "meshes"))
+    (scripts / "sim_world.sh").write_text(helper)
+    env = env_without_world(SIM_WORLD=world_name)
+    if python_stub is not None:
+        (tmp_path / "bin").mkdir(exist_ok=True)
+        stub = tmp_path / "bin" / "python3"
+        stub.write_text("#!/bin/bash\n" + python_stub + "\n")
+        stub.chmod(0o755)
+        env["PATH"] = f"{tmp_path / 'bin'}:{env['PATH']}"
+    head = "set -e; " if errexit else ""
+    return subprocess.run(["bash", "-c", f'{head}source "{scripts}/sim_world.sh"; sim_world_select; sim_world_prepare; echo after'],
+                          capture_output=True, text=True, env=env)
+
+
+def test_prepare_writes_the_stl_only_for_the_mesh_world(tmp_path):
+    assert prepare("sim_eval_yard", tmp_path).returncode == 0 and not (tmp_path / "meshes").exists()
+    done = prepare("sim_eval_yard_mesh", tmp_path)
+    assert done.returncode == 0 and (tmp_path / "meshes" / mesh_piece.NAME).stat().st_size > 1000
+    assert "sim_world_prepare" in "\n".join(code_lines("sim/scripts/record.sh"))
+
+
+def test_prepare_failures_are_not_swallowed(tmp_path):
+    # the script fails (a stubbed python3): the function fails, and under set -e (record.sh) nothing after it runs
+    done = prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 1", errexit=True)
+    assert done.returncode == 1 and "after" not in done.stdout
+    assert "after" in prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 1").stdout  # and returns, so the code is the function's
+    (tmp_path / "meshes").mkdir(exist_ok=True)  # a stale STL from an earlier run must not hide the failure
+    (tmp_path / "meshes" / mesh_piece.NAME).write_text("solid stale\n")
+    assert prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 1", errexit=True).returncode == 1
+    (tmp_path / "meshes" / mesh_piece.NAME).unlink()
+    # the script succeeds without writing the STL: sdf2map would only warn, so the function refuses
+    done = prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 0", errexit=True)
+    assert done.returncode == 1 and "after" not in done.stdout and "missing or empty" in done.stderr
+    (tmp_path / "meshes" / mesh_piece.NAME).write_text("")  # an empty file is as bad
+    assert "missing or empty" in prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 0").stderr
+
+
+def test_record_calls_the_prepare_hook_after_the_selection():
+    lines = code_lines("sim/scripts/record.sh")
+    assert "set -euo pipefail" in lines  # a failing hook stops the script
+    assert lines.count("sim_world_prepare") == 1 and lines.index("sim_world_prepare") == lines.index("sim_world_select || exit 1") + 1
+
+
+def test_the_mesh_model_stays_at_the_world_origin():
+    piece = next(m for m in world(MESH).findall("model") if m.get("name") == "mesh_piece")
+    assert [float(v) for v in piece.find("pose").text.split()] == [0.0] * 6  # the STL holds world coordinates
+    assert not piece.findall("link/pose") and not list(piece.iter("scale"))
+
+
+def test_the_footprint_is_at_least_2_5_m_wide_in_every_direction():
+    pts = mesh_piece.FOOTPRINT
+    widths = []
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):  # convex: the least width is across an edge
+        length = math.hypot(x1 - x0, y1 - y0)
+        widths.append(max(abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)) / length for x, y in pts))
+    assert min(widths) >= 2.5, widths
+
+
+def test_the_written_stl_has_its_normals_and_winding_outward(tmp_path):
+    subprocess.run([sys.executable, os.path.join(REPO, "sim", "scripts", "mesh_piece.py"), "write", str(tmp_path)], check=True,
+                   capture_output=True)
+    facets, normal = [], None
+    for line in (tmp_path / mesh_piece.NAME).read_text().splitlines():
+        words = line.split()
+        if words[:2] == ["facet", "normal"]:
+            normal, verts = [float(v) for v in words[2:]], []
+        elif words[:1] == ["vertex"]:
+            verts.append([float(v) for v in words[1:]])
+        elif words[:1] == ["endfacet"]:
+            facets.append((normal, verts))
+    assert len(facets) == 16
+    cx = sum(v[0] for _, vs in facets for v in vs) / 48
+    cy = sum(v[1] for _, vs in facets for v in vs) / 48
+    for stated, (a, b, c) in facets:
+        u, w = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        cross = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+        norm = math.sqrt(sum(v * v for v in cross))
+        assert sum(cross[i] / norm * stated[i] for i in range(3)) > 0.999  # the winding gives the stated normal
+        mid = [(a[i] + b[i] + c[i]) / 3 for i in range(3)]
+        assert cross[0] * (mid[0] - cx) + cross[1] * (mid[1] - cy) + cross[2] * (mid[2] - 1.0) > 0  # and it points outward
+
+
+def test_the_mesh_world_is_selected_with_one_thread():
+    assert select(SIM_WORLD="sim_eval_yard_mesh")[:2] == (0, ["sim_eval_yard_mesh", "1"])
 
 
 # --- localize.sh and the compose pass-through, run with stubs ----------------------------------------------------
