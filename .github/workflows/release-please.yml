@@ -21,7 +21,7 @@ jobs:
     # skipped until the repository variable RELEASE_PLEASE_APP_CLIENT_ID is set (and in forks).
     if: github.repository == 'atinfinity/glim_localization' && vars.RELEASE_PLEASE_APP_CLIENT_ID != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions: {}
     steps:
       - name: Create a GitHub App token
