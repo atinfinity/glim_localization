@@ -27,6 +27,7 @@ The script builds the simulation image `glim_localization:sim` (`docker/sim/Dock
 | `SIM_DURATION` | 60 | Simulated seconds. The scripted profile is 60 s; a shorter run cuts it. |
 | `SIM_SEED` | 1 | `gz sim --seed`. |
 | `SIM_TIMEOUT` | 900 | Wall seconds allowed for `gz sim` before the run fails. |
+| `SIM_WORLD` | `sim_eval_room` | World: `sim_eval_room` or `sim_eval_yard` ([Second world](#second-world-yard)). |
 | `SIM_EVAL_MAX_TRANS`, `SIM_EVAL_MAX_ROT_DEG` | 0.05, 1.0 | Loose accuracy gate: `evaluate.py --max-trans`, `--max-rot-deg`. |
 
 > [!WARNING]
@@ -113,6 +114,19 @@ Outputs under `out/<name>/`: `bag/`, `traj_gt.txt`, `record.json`, `map.pcd`, `d
 - **World** (`sim/worlds/sim_eval_room.sdf`): an L-shaped room of 30 m x 20 m from primitives only. The walls are 2.5 m thick, thicker than the coarsest map voxel (2 m), so sdf2map's two faces of a wall never share a voxel. An island, pillars, a rotated box and a low box make the layout asymmetric. No ceiling. Shadows are off, the physics step is 1 ms, and `real_time_factor` 0 runs the simulation as fast as it can.
 - **Rig** (`sim/models/sim_eval_rig`): `imu_link` with a 200 Hz IMU (white noise: gyro 0.002 rad/s, accelerometer 0.02 m/s²) and a 10 Hz `gpu_lidar` at (0.10, 0, 0.20) in the IMU frame with the same axes: 32 beams over ±15°, 1024 samples, 0.3 to 50 m, noise 0.01 m. `localize.sh` holds this extrinsic in one variable (`T_IMU_LIDAR`) for the config and the checks. The link is driven through prismatic x and y joints and a revolute yaw joint, so it has no collisions and its height is fixed at 1 m.
 - **Trajectory**: the `ScriptedMotion` system plugin (`sim/plugins/scripted_motion`) sets the joint velocities from a list of segments in the world file: hold 2 s, accelerate to 1 m/s, a slalom east, three 90° left turns with a slalom west in between, stop, a full turn in place and hold, 60 s in total. It also publishes the world pose of `imu_link` at the first step and then at 100 Hz, stamped with simulation time, as the ground truth. A missing joint or link, a bad rate or segment, or a physics step that does not divide the pose period stops the server.
+
+## Second world (yard)
+
+[#9](https://github.com/atinfinity/glim_localization/issues/9) Step 1 of a second world, so that the numbers do not rest on one room. `SIM_WORLD` selects the world of `record.sh`, the map step of `sim_eval.sh` and `localize.sh`; unset (or empty) it is the room, and every command is the one of the room. An unknown name is refused before anything runs (`sim/scripts/sim_world.sh`).
+
+```bash
+SIM_WORLD=sim_eval_yard scripts/sim_eval.sh yard
+```
+
+- **World** (`sim/worlds/sim_eval_yard.sdf`): 60 m x 40 m inside 2.5 m thick perimeter walls, from primitives only. Three blocks (one rotated), two wall pieces (all at least 2.5 m thick), three pillars and a low box fill the west and the middle; the part east of x = 44 m is an open area. The farthest wall corner is 66 m from the start, beyond the 50 m range of the LiDAR.
+- **Rig and profile:** the rig, the sensor model and the physics step are those of the room (a test compares them), and the profile is 60 s too: hold, accelerate to 2 m/s (the room: 1 m/s), east along y = 4 m, a 90 deg left turn, north along x = 42 m beside the open area, a 90 deg left turn, west along y = 34 m with one slalom, stop at about (5, 25). The rig has no collision, so a test integrates the path and requires more than 2 m to every piece.
+- **Differences from the room's chain:** a run of another world compiles the map with `map_compiler --num-threads 1` and replays with every `num_threads` key of the config set to 1 (as the scenario suites do), so that two replays are byte-identical; the room keeps its shipped settings.
+- **Acceptance** (existing rules): `check_data.py` passes; two replays are equal outside the timing columns (`scenarios.compare_runs`); exit 0; tracking ratio at least 0.9; error below 0.05 m from 3 s on (`evaluate.py --settle 3 --max-trans 0.05`). The numbers of the first recording are in the [progress entry](progress/2026-12-01-sim-second-world.md). The scenario suites, `bench_*` and the benchmark are tied to the room's path and do not take `SIM_WORLD`.
 
 ## Rendering
 

@@ -7,8 +7,9 @@
 #   3. localize (dev image)  bag_to_replay.py --gt, data checks, map_compiler, replay, evaluate.py (no alignment)
 # Images: glim_localization:sim (docker/sim/Dockerfile, built or refreshed from the cache every run) and
 # glim_localization:dev. Environment passed to the containers: SIM_DURATION, SIM_SEED, SIM_TIMEOUT
-# (record.sh), SIM_EVAL_MAX_TRANS, SIM_EVAL_MAX_ROT_DEG (localize.sh). COMPOSE_PROJECT_NAME selects the
-# compose project (its volumes and network); the default is glim_localization_sim.
+# (record.sh), SIM_WORLD (sim_eval_room, the default, or sim_eval_yard; sim/scripts/sim_world.sh),
+# SIM_EVAL_MAX_TRANS, SIM_EVAL_MAX_ROT_DEG (localize.sh). COMPOSE_PROJECT_NAME selects the compose project
+# (its volumes and network); the default is glim_localization_sim.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,6 +19,8 @@ name="${1:-sim_eval}"
 host_out="${repo_root}/out/${name}"
 out="/ws/out/${name}"
 compose=(docker compose -f "${repo_root}/docker/sim/compose.yaml")
+source "${repo_root}/sim/scripts/sim_world.sh"
+sim_world_select || exit 2
 
 tty_args=()
 if [[ ! -t 0 ]]; then
@@ -51,7 +54,7 @@ start=${SECONDS}
 echo "sim_eval: 1/3 record"
 run sim sim/scripts/record.sh "${out}"
 echo "sim_eval: 2/3 map (sdf2map)"
-run sim ros2 run sdf2map sdf2map --input sim/worlds/sim_eval_room.sdf --output "${out}/map.pcd" \
+run sim ros2 run sdf2map sdf2map --input sim/worlds/${sim_world}.sdf --output "${out}/map.pcd" \
   --model-path sim/models --exclude '^rig$' --no-download --density 400 --voxel 0.05 --seed 42
 echo "sim_eval: 3/3 localize and evaluate"
 run loc sim/scripts/localize.sh "${out}"

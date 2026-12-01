@@ -1,0 +1,260 @@
+"""Tests of the world selection (sim/scripts/sim_world.sh, SIM_WORLD) and of the second world (sim/worlds/sim_eval_yard.sdf)
+with no simulator: the default stays the room, an unknown world is refused before anything runs, and the yard has the
+profile length and the sensor model of the room, a clear path and the designed size."""
+import math
+import os
+import re
+import stat
+import subprocess
+import xml.etree.ElementTree as ET
+
+import pytest
+
+REPO = os.path.join(os.path.dirname(__file__), "..", "..")
+HELPER = os.path.join(REPO, "sim", "scripts", "sim_world.sh")
+WORLDS = os.path.join(REPO, "sim", "worlds")
+ROOM = os.path.join(WORLDS, "sim_eval_room.sdf")
+YARD = os.path.join(WORLDS, "sim_eval_yard.sdf")
+
+
+def env_without_world(**extra):
+    env = {k: v for k, v in os.environ.items() if k != "SIM_WORLD"}
+    env.update(extra)
+    return env
+
+
+def select(**extra):
+    """(return code, sim_world, one_thread, stderr) of sim_world_select in a fresh bash."""
+    script = f'source "{HELPER}"; sim_world_select || exit 1; if sim_world_one_thread; then t=1; else t=0; fi; echo "$sim_world $t"'
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env_without_world(**extra))
+    return done.returncode, done.stdout.split(), done.stderr
+
+
+def test_the_default_is_the_room_with_the_shipped_threads():
+    assert select()[:2] == (0, ["sim_eval_room", "0"])
+    assert select(SIM_WORLD="")[:2] == (0, ["sim_eval_room", "0"])  # an empty variable is unset
+    assert select(SIM_WORLD="sim_eval_room")[:2] == (0, ["sim_eval_room", "0"])
+
+
+def test_the_yard_is_selected_and_runs_with_one_thread():
+    assert select(SIM_WORLD="sim_eval_yard")[:2] == (0, ["sim_eval_yard", "1"])
+
+
+@pytest.mark.parametrize("name", ["room", "sim_eval_yard ", "../worlds/sim_eval_room", "SIM_EVAL_YARD", "sim_eval_yard.sdf"])
+def test_an_unknown_world_is_refused(name):
+    code, out, err = select(SIM_WORLD=name)
+    assert code == 1 and out == [] and "unknown SIM_WORLD" in err and "sim_eval_room sim_eval_yard" in err
+
+
+def test_every_world_file_is_selectable_and_named_like_its_file():
+    files = sorted(f[:-4] for f in os.listdir(WORLDS) if f.endswith(".sdf"))
+    known = subprocess.run(["bash", "-c", f'source "{HELPER}"; echo "${{SIM_WORLDS[*]}}"'], capture_output=True, text=True).stdout.split()
+    assert sorted(known) == files
+    for name in files:  # record.sh drives /world/<name>/control with the selected name
+        assert ET.parse(os.path.join(WORLDS, name + ".sdf")).getroot().find("world").get("name") == name
+
+
+def code_lines(path):
+    return [l for l in open(os.path.join(REPO, path)).read().splitlines() if not l.lstrip().startswith("#")]
+
+
+@pytest.mark.parametrize("path", ["sim/scripts/record.sh", "scripts/sim_eval.sh", "sim/scripts/localize.sh"])
+def test_the_scripts_take_the_world_from_the_helper(path):
+    code = "\n".join(code_lines(path))
+    assert "sim_world.sh" in code and "sim_world_select" in code
+    assert "sim_eval_room" not in code and "sim_eval_yard" not in code
+
+
+def test_record_and_the_map_step_use_the_selected_world_and_name():
+    record = "\n".join(code_lines("sim/scripts/record.sh"))
+    assert 'world="${repo_root}/sim/worlds/${sim_world}.sdf"' in record and 'world_name="${sim_world}"' in record
+    assert "--input sim/worlds/${sim_world}.sdf" in "\n".join(code_lines("scripts/sim_eval.sh"))
+    localize = "\n".join(code_lines("sim/scripts/localize.sh"))
+    assert localize.count("--num-threads") == 1 and "sim_world_one_thread" in localize
+    assert "SIM_WORLD" in open(os.path.join(REPO, "docker", "sim", "compose.yaml")).read()
+
+
+def test_an_unknown_world_stops_the_scripts_before_anything_runs(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "called"
+    for tool in ("docker", "cmake", "ros2", "gz"):
+        path = bin_dir / tool
+        path.write_text(f'#!/bin/sh\necho {tool} >> "{marker}"\nexit 9\n')
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    env = env_without_world(SIM_WORLD="nowhere", PATH=f"{bin_dir}:{os.environ['PATH']}", GLIM_LOC_PYTHON="/nonexistent")
+    for argv, code in ((["sim/scripts/record.sh", str(tmp_path / "rec")], 1), (["scripts/sim_eval.sh", "x"], 2),
+                       (["sim/scripts/localize.sh", str(tmp_path / "loc")], 2)):
+        done = subprocess.run(["bash", os.path.join(REPO, argv[0]), *argv[1:]], capture_output=True, text=True, env=env, cwd=tmp_path)
+        assert done.returncode == code and "unknown SIM_WORLD" in done.stderr, (argv, done.stderr)
+    assert not marker.exists() and not (tmp_path / "rec").exists() and not (tmp_path / "loc").exists()
+    assert not os.path.exists(os.path.join(REPO, "out", "x"))
+
+
+# --- the world files ---------------------------------------------------------------------------------------------
+
+def world(path):
+    return ET.parse(path).getroot().find("world")
+
+
+def motion(path):
+    plugin = world(path).find("include").find("plugin")
+    segments = [(float(s.get("duration")), float(s.get("v0")), float(s.get("v1")), s.get("w"), float(s.get("w_amp", 0)),
+                 float(s.get("w_cycles", 1))) for s in plugin.findall("segment")]
+    return plugin, segments
+
+
+def test_the_yard_has_the_profile_length_rig_and_physics_of_the_room():
+    room_plugin, room = motion(ROOM)
+    yard_plugin, yard = motion(YARD)
+    assert sum(s[0] for s in room) == sum(s[0] for s in yard) == 60
+    # one rig model, so one sensor model (sim/models/sim_eval_rig), and the same plugin settings
+    for path in (ROOM, YARD):
+        include = world(path).find("include")
+        assert include.find("uri").text == "model://sim_eval_rig" and include.find("name").text == "rig"
+    for key in ("joint_x", "joint_y", "joint_yaw", "pose_link", "pose_topic", "pose_rate"):
+        assert room_plugin.find(key).text == yard_plugin.find(key).text
+    for path in (ROOM, YARD):
+        physics = world(path).find("physics")
+        assert physics.find("max_step_size").text == "0.001" and physics.find("real_time_factor").text == "0"
+    assert [p.get("filename") for p in world(ROOM).findall("plugin")] == [p.get("filename") for p in world(YARD).findall("plugin")]
+
+
+def test_the_yard_is_faster_and_turns_at_least_twice():
+    _, room = motion(ROOM)
+    _, yard = motion(YARD)
+    assert max(max(s[1], s[2]) for s in yard) > max(max(s[1], s[2]) for s in room)
+    turns = [s for s in yard if s[3] == "bump" and s[4] * s[0] / 2 > math.radians(80)]
+    assert len(turns) >= 2
+
+
+def integrate(segments, x, y, dt=0.01):
+    """The ScriptedMotion path (sim/plugins/scripted_motion): (x, y) every dt, from the segments."""
+    yaw = 0.0
+    points = [(x, y)]
+    for duration, v0, v1, shape, amp, cycles in segments:
+        for k in range(int(round(duration / dt))):
+            s = k * dt / duration
+            v = v0 + (v1 - v0) * (1 - math.cos(math.pi * s)) / 2
+            w = {None: 0.0, "sine": amp * math.sin(2 * math.pi * cycles * s), "bump": amp * (1 - math.cos(2 * math.pi * s)) / 2}[shape]
+            yaw += w * dt
+            x += v * math.cos(yaw) * dt
+            y += v * math.sin(yaw) * dt
+            points.append((x, y))
+    return points
+
+
+def footprints(path):
+    """(name, xmin, xmax, ymin, ymax, smaller side) of every model but the ground, by the bounding square of its pose and size."""
+    out = []
+    for model in world(path).findall("model"):
+        if model.get("name") == "ground":
+            continue
+        pose = [float(v) for v in model.find("pose").text.split()]
+        geometry = model.find("link/collision/geometry")
+        if geometry.find("box") is not None:
+            sx, sy, _ = (float(v) for v in geometry.find("box/size").text.split())
+            half_x = (abs(sx * math.cos(pose[5])) + abs(sy * math.sin(pose[5]))) / 2
+            half_y = (abs(sx * math.sin(pose[5])) + abs(sy * math.cos(pose[5]))) / 2
+            side = min(sx, sy)
+        else:
+            half_x = half_y = side = float(geometry.find("cylinder/radius").text)
+            side *= 2
+        out.append((model.get("name"), pose[0] - half_x, pose[0] + half_x, pose[1] - half_y, pose[1] + half_y, side))
+    return out
+
+
+def test_the_yard_path_is_inside_the_free_space_and_clear_of_every_piece():
+    plugin, segments = motion(YARD)
+    start = [float(v) for v in world(YARD).find("include/pose").text.split()]
+    points = integrate(segments, start[0], start[1])
+    assert all(1.0 < x < 59.0 and 1.0 < y < 39.0 for x, y in points)
+    for name, x0, x1, y0, y1, _ in footprints(YARD):
+        gap = min(math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)) for x, y in points)
+        assert gap > 2.0, (name, gap)
+    # the path covers a leg east, one north (beside the open area) and one west
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    assert max(xs) > 40 and max(ys) > 30 and xs[-1] < 10
+
+
+def test_the_yard_is_larger_than_the_room_with_thick_walls_and_an_open_area():
+    boxes = {b[0]: b for b in footprints(YARD)}
+    assert all(boxes[w][5] >= 2.5 for w in ("wall_south", "wall_north", "wall_west", "wall_east"))
+    solid = [b for n, b in boxes.items() if n.startswith(("block", "wall_piece"))]
+    assert len(solid) >= 4 and all(b[5] >= 2.5 for b in solid)
+    inner = (boxes["wall_east"][1] - boxes["wall_west"][2], boxes["wall_north"][3] - boxes["wall_south"][4])
+    assert inner == (60.0, 40.0)
+    room = {b[0]: b for b in footprints(ROOM)}
+    assert inner[0] * inner[1] > 3 * (room["wall_east"][1] - room["wall_west"][2]) * (room["wall_north"][3] - room["wall_south"][4])
+    # one open area: no piece other than the perimeter east of x = 44
+    assert all(b[1] > 0 and b[2] < 44 for n, b in boxes.items() if not n.startswith("wall_") or n.startswith("wall_piece"))
+    # the farthest wall corner from the start is beyond the 50 m range of the LiDAR
+    start = [float(v) for v in world(YARD).find("include/pose").text.split()]
+    assert max(math.hypot(x - start[0], y - start[1]) for x in (0, 60) for y in (0, 40)) > 50
+    # the models are unique, and the ground covers the walls
+    names = [m.get("name") for m in world(YARD).findall("model")]
+    assert len(names) == len(set(names))
+    assert re.search(r"<size>70 50</size>", open(YARD).read())
+
+
+# --- localize.sh and the compose pass-through, run with stubs ----------------------------------------------------
+
+def run_localize(tmp_path, world):
+    """Run a copy of localize.sh with stubs for the Python and the two binaries; returns the logged command lines."""
+    root = tmp_path / "repo"
+    (root / "sim" / "scripts").mkdir(parents=True)
+    (root / "glim_localization" / "config").mkdir(parents=True)
+    (root / "glim_localization" / "config" / "config_sensors.json").write_text("{}")
+    for name in ("localize.sh", "sim_world.sh"):
+        text = open(os.path.join(REPO, "sim", "scripts", name)).read()
+        (root / "sim" / "scripts" / name).write_text(text.replace("build_dir=/ws/build/core", f"build_dir={tmp_path}/core"))
+    log = tmp_path / "log"
+    log.write_text("")
+    gen = f'#!/bin/bash\nl="$(basename "$0")"; for a in "$@"; do l="$l <$a>"; done; echo "$l" >> {log}\n'
+    (tmp_path / "core" / "tools").mkdir(parents=True)
+    for tool in ("map_compiler", "glim_localization_replay"):
+        (tmp_path / "core" / "tools" / tool).write_text(gen)
+    fakepy = tmp_path / "fakepy"
+    fakepy.write_text(gen + 'case "$2" in *sim_duration*) echo 60;; esac\n'
+                      'if [ "$1" = -c ] && [[ "$2" == *one_thread* ]]; then /bin/mkdir -p "$5"; fi\n'
+                      'if [ "$1" = - ]; then /bin/cat > /dev/null; fi\nexit 0\n')
+    for path in [fakepy, *(tmp_path / "core" / "tools").iterdir()]:
+        path.chmod(0o755)
+    out = tmp_path / "o"
+    (out / "bag").mkdir(parents=True)
+    for name in ("traj_gt.txt", "map.pcd"):
+        (out / name).write_text("")
+    env = env_without_world(GLIM_LOC_PYTHON=str(fakepy))
+    if world is not None:
+        env["SIM_WORLD"] = world
+    done = subprocess.run(["bash", str(root / "sim" / "scripts" / "localize.sh"), str(out)], capture_output=True, text=True,
+                          env=env, stdin=subprocess.DEVNULL, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return log.read_text().splitlines()
+
+
+@pytest.mark.parametrize("world", [None, "", "sim_eval_room"])
+def test_localize_keeps_the_shipped_threads_in_the_room(tmp_path, world):
+    lines = run_localize(tmp_path, world)
+    assert any(l.startswith("map_compiler") for l in lines)
+    assert not any("--num-threads" in l for l in lines) and not any("one_thread_config" in l for l in lines)
+
+
+def test_localize_uses_one_thread_in_the_yard(tmp_path):
+    lines = run_localize(tmp_path, "sim_eval_yard")
+    compiler = next(l for l in lines if l.startswith("map_compiler"))
+    assert "<--num-threads> <1>" in compiler and compiler.index("--num-threads") < compiler.index("--export-pcd")
+    assert sum("one_thread_config" in l for l in lines) == 1
+    assert any(l.startswith("glim_localization_replay") for l in lines)
+
+
+def test_compose_passes_sim_world_to_both_services():
+    section = None
+    seen = {}
+    for line in open(os.path.join(REPO, "docker", "sim", "compose.yaml")):
+        match = re.match(r"^  ([a-z_-]+):\s*$", line)
+        if match:
+            section = match.group(1)
+        if re.match(r"^      - SIM_WORLD\s*$", line):
+            seen[section] = True
+    assert seen.get("sim") and seen.get("loc")
