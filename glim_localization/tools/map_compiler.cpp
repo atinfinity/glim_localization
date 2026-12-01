@@ -23,10 +23,9 @@ void print_usage() {
             << "  --grid-size <m>    tile edge along x and y, at least 1 (default 20)\n"
             << "  --voxel-size <m>   voxel grid downsampling before tiling, 0 disables it, otherwise at least 0.01 (default 0)\n"
             << "  --k-neighbors <n>  neighbours for covariance estimation, 5 to 1000 (default 10)\n"
-            << "  --num-threads <n>  threads for the voxel grid and the covariance estimation, 1 to 1000 (default: the number of\n"
-            << "                     hardware threads). With --voxel-size above 0 and more than one thread the files may differ\n"
-            << "                     from one compile of the same input to the next (docs/maps.md); --num-threads 1 gave the same\n"
-            << "                     files in every measured compile\n"
+            << "  --num-threads <n>  threads for the covariance estimation, 1 to 1000 (default: the number of hardware threads). The\n"
+            << "                     voxel grid always uses 1 thread; the files are meant not to depend on this number\n"
+            << "                     (docs/maps.md)\n"
             << "options for a GLIM dump or a compiled map (a compiled map keeps the source in its map_index.json):\n"
             << "  --recompute-covariances  re-estimate the per-point covariances from the k nearest neighbours within each\n"
             << "                           submap, as for .pcd and .ply input (default off: keep the stored ones)\n"
@@ -220,7 +219,6 @@ int main(int argc, char** argv) {
       std::cerr << "file not found: " << input << std::endl;
       return 1;
     }
-    spdlog::info("compiling with {} thread(s)", params.num_threads);
     glim_localization::PcdPoints points;
     const bool read = format == "ply" ? glim_localization::read_ply(input, points) : glim_localization::read_pcd(input, points);
     if (!read || !glim_localization::build_pcd_submaps(points, params, submaps)) {

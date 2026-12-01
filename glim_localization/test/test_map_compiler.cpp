@@ -7,6 +7,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <random>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -497,8 +498,6 @@ TEST_F(MapCompilerTest, BinaryCompressedPcdGivesTheSameMapAsBinary) {
     fs::remove_all(dir_ / "from_compressed");
     write_synthetic_pcd((dir_ / "binary.pcd").string(), points, PcdEncoding::Binary, double_xyz);
     write_synthetic_pcd((dir_ / "compressed.pcd").string(), points, PcdEncoding::BinaryCompressed, double_xyz);
-    // No --voxel-size: the multi-threaded voxel grid sampling does not keep the order of its output points, so two
-    // runs on the same points can differ in order and in the last bits of the centroids
     ASSERT_EQ(compile(dir_ / "binary.pcd", dir_ / "from_binary", "--grid-size 15"), 0) << last_log();
     ASSERT_EQ(compile(dir_ / "compressed.pcd", dir_ / "from_compressed", "--grid-size 15"), 0) << last_log();
 
@@ -768,14 +767,14 @@ std::map<std::string, std::string> read_tree(const fs::path& root) {
 TEST_F(MapCompilerTest, NumThreadsIsUsedForPcdAndRecomputedCovariances) {
   const fs::path pcd = dir_ / "cloud.pcd";
   write_synthetic_pcd(pcd.string(), make_synthetic_world_points(params_), PcdEncoding::Binary);
-  // The number reaches the compile: the log names the value that the voxel grid and the covariance estimation get.
+  // The number reaches the compile: the log names the value that the covariance estimation gets.
   ASSERT_EQ(compile(pcd, dir_ / "three", "--grid-size 1000 --num-threads 3"), 0) << last_log();
-  EXPECT_NE(last_log().find("compiling with 3 thread(s)"), std::string::npos) << last_log();
+  EXPECT_NE(last_log().find("voxel grid: 1 thread, covariances: 3 thread(s)"), std::string::npos) << last_log();
   ASSERT_EQ(compile(pcd, dir_ / "one", "--grid-size 1000 --num-threads 1"), 0) << last_log();
-  EXPECT_NE(last_log().find("compiling with 1 thread(s)"), std::string::npos) << last_log();
+  EXPECT_NE(last_log().find("voxel grid: 1 thread, covariances: 1 thread(s)"), std::string::npos) << last_log();
   // Without the option the default stays the number of hardware threads.
   ASSERT_EQ(compile(pcd, dir_ / "default", "--grid-size 1000"), 0) << last_log();
-  const std::string expected = "compiling with " + std::to_string(std::max(1u, std::thread::hardware_concurrency())) + " thread(s)";
+  const std::string expected = "voxel grid: 1 thread, covariances: " + std::to_string(std::max(1u, std::thread::hardware_concurrency())) + " thread(s)";
   EXPECT_NE(last_log().find(expected), std::string::npos) << last_log();
 
   ASSERT_EQ(compile(input_, dir_ / "recomputed", "--recompute-covariances --num-threads 2"), 0) << last_log();
@@ -809,10 +808,7 @@ TEST_F(MapCompilerTest, RejectsBadNumThreads) {
   }
 }
 
-// A regression test for the one-thread mode (the map_compiler reproducibility issue). It compiles a small synthetic
-// cloud, which is not guaranteed to show the differences between compiles with several threads (they were seen on a
-// cloud of 235000 points; on this one they appeared in some runs of a build with the default threads, not in all), and it
-// makes no claim about the output with several threads.
+// One thread compiles the same files again, on a small cloud. The other thread counts are in the next test.
 TEST_F(MapCompilerTest, OneThreadCompilesTheSameInputToTheSameFiles) {
   const fs::path pcd = dir_ / "cloud.pcd";
   write_synthetic_pcd(pcd.string(), make_synthetic_world_points(params_), PcdEncoding::Binary);
@@ -826,4 +822,38 @@ TEST_F(MapCompilerTest, OneThreadCompilesTheSameInputToTheSameFiles) {
   ASSERT_EQ(compile(input_, dir_ / "c", "--recompute-covariances --num-threads 1"), 0) << last_log();
   ASSERT_EQ(compile(input_, dir_ / "d", "--recompute-covariances --num-threads 1"), 0) << last_log();
   EXPECT_EQ(read_tree(dir_ / "c"), read_tree(dir_ / "d"));
+}
+
+// The files do not depend on the thread count. 200000 points, about 16 per voxel, so the voxel grid averages 196 blocks
+// of 1024 sorted points; with several threads their order in the output changes. With the grid on several threads this
+// failed every time on 2, 4 and 8 CPUs, but not on one CPU, where the threads run one after the other.
+TEST_F(MapCompilerTest, TheFilesDoNotDependOnTheThreadCount) {
+  std::mt19937 mt(106);  // Its raw output is the same everywhere, unlike that of the distributions
+  const auto uniform = [&mt] { return mt() / 4294967296.0; };
+  SyntheticPoints points;
+  for (int i = 0; i < 200000; i++) {
+    const double x = 40.0 * uniform();
+    const double y = 40.0 * uniform();
+    points.emplace_back(x, y, 0.3 * uniform(), 1.0);
+  }
+  const fs::path pcd = dir_ / "cloud.pcd";
+  write_synthetic_pcd(pcd.string(), points, PcdEncoding::Binary);
+
+  const std::string options = "--grid-size 20 --voxel-size 0.5";
+  ASSERT_EQ(compile(pcd, dir_ / "default", options), 0) << last_log();
+  const auto expected = read_tree(dir_ / "default");
+  ASSERT_EQ(expected.count("map_index.json"), 1u);
+  ASSERT_EQ(expected.count("000000/points_compact.bin"), 1u);
+  ASSERT_EQ(expected.count("000000/covs_compact.bin"), 1u);
+  for (const std::string threads : {"1", "2", "8"}) {
+    const fs::path map = dir_ / ("threads" + threads);
+    ASSERT_EQ(compile(pcd, map, options + " --num-threads " + threads), 0) << last_log();
+    // Not EXPECT_EQ on the trees, which would print their bytes
+    const auto tree = read_tree(map);
+    EXPECT_EQ(tree.size(), expected.size()) << threads;
+    for (const auto& [name, bytes] : expected) {
+      ASSERT_EQ(tree.count(name), 1u) << threads << " threads: " << name;
+      EXPECT_TRUE(tree.at(name) == bytes) << threads << " threads: " << name;
+    }
+  }
 }
