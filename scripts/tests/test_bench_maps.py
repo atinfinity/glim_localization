@@ -635,6 +635,36 @@ def test_a_loaded_host_does_not_start_a_run_and_the_session_says_so(session, tmp
     assert any("compare_methods.py" in line for line in log)  # the compare still shows what is missing
 
 
+def test_the_recorded_load_is_the_reading_that_started_the_run(session, tmp_path):
+    stub = tmp_path / "sbin" / "docker"
+    text = stub.read_text()
+    assert text.count('[[ "$1" != ps ]] ||') == 1
+    # the second docker ps, after the gate, sees the load rise
+    stub.write_text(text.replace('[[ "$1" != ps ]] ||', '[[ "$1" != ps || "$(grep -c "^ps " "$STUB_DIR/docker.log")" -ne 2 ]] '
+                                 '|| echo "1.05 0.9 0.8 1/1 1" > "$BENCH_LOADAVG"\n[[ "$1" != ps ]] ||'))
+    (tmp_path / "sstubs" / "loadavg").write_text("0.97 0.9 0.8 1/1 1\n")
+    _, log, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="0")
+    assert records(log, "load")[0].endswith(" glim 1  0.97 0.9 0.8 1.05 0.9 0.8")
+
+
+@pytest.mark.parametrize("later", ["0.10 0.2 0.3 1/1 1", ""])
+def test_a_not_run_record_holds_the_reading_that_gave_up(session, tmp_path, later):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    # the file changes right after the comparison with the limit
+    script(tmp_path / "sbin" / "awk", '#!/bin/bash\n/usr/bin/awk "$@"; rc=$?\n'
+           '[[ "$*" != *" m="* ]] || echo "%s" > "$BENCH_LOADAVG"\nexit $rc\n' % later)
+    done, log, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="0")
+    assert records(log, "load")[0].endswith(" glim 1  3.50 2.00 1.00  --status not run: load")
+    assert "1 minute load 3.50 is not below" in done.stderr
+
+
+def test_a_reading_that_fails_during_the_wait_stops_the_session(session, tmp_path):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    script(tmp_path / "sbin" / "sleep", '#!/bin/bash\n: > "$BENCH_LOADAVG"\n')
+    done, log, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="60")
+    assert done.returncode == 8 and not any("bench_run.sh" in line for line in log) and not records(log, "load")
+
+
 @pytest.mark.parametrize("maps", [(), ("walls",)])
 def test_a_run_that_was_not_started_runs_once_more_at_the_end_in_order(session, tmp_path, maps):
     (tmp_path / "sstubs" / "loadavg").write_text(HIGH)

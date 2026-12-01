@@ -18,8 +18,8 @@
 # method runs on it: for run k, for variant, for method; the output is bench/maps/<v>/<method>/run<k>. The
 # load averages before and after each run go to host.json. Without maps nothing of this happens. With maps a
 # failing run is reported and the session goes on (a failed run has no resources.json, which the compare
-# shows as missing); the compare runs at the end and the script exits non-zero (1 for failed runs, the
-# compare's code otherwise, 3 = invalid session). Ctrl-C (130), SIGTERM (143, after the current run when only
+# shows as missing); the compare runs at the end and the script exits non-zero (the compare's
+# code when it is not 0, 3 = session invalid or not judged; else 1 for failed or not started runs). Ctrl-C (130), SIGTERM (143, after the current run when only
 # the script gets it) and a run that exits 125 stop the script with that code and no compare; failures of the
 # images, the build and prepare stop it too. An unreachable docker daemon shows as failed runs (compose exits 1).
 # Session checks before EVERY run (scripts/bench_session.sh, docs/benchmark.md): the running containers must be
@@ -207,15 +207,15 @@ run_method() {  # <method> <run> [variant]
     failure="load unreadable"
     return 8
   elif [[ "${rc}" -ne 0 ]]; then
-    echo "sim_benchmark: not run: load (1 minute load $(loadavg | cut -d' ' -f1) is not below ${load_limit} after ${load_wait} s): ${method} run ${k}${variant:+ on ${variant}}" >&2
-    record load "${out}" "${method}" "${k}" "${variant}" "$(loadavg)" "" --status "not run: load" \
+    echo "sim_benchmark: not run: load (1 minute load ${BENCH_LOAD_READ%% *} is not below ${load_limit} after ${load_wait} s): ${method} run ${k}${variant:+ on ${variant}}" >&2
+    record load "${out}" "${method}" "${k}" "${variant}" "${BENCH_LOAD_READ}" "" --status "not run: load" \
       || failed+=("the load record of ${method} run ${k}${variant:+ on ${variant}}")  # the session rule counts it
     failure="not run: load"
     return 7
   fi
   # 3. the wait took up to 5 min: look at the containers again
   check_containers "${method}" "${k}" after the wait || return $?
-  before="$(loadavg)" || { failure="load unreadable"; return 8; }
+  before="${BENCH_LOAD_READ}"  # the reading that started the run, not a new one
   shift 2
   if [[ "${method}" == glim_gpu ]]; then
     failure="nothing was run"
@@ -284,7 +284,8 @@ if [[ "${status}" -eq 3 ]]; then
   echo "sim_benchmark: INVALID SESSION (compare_methods.py exit 3): the session breaks a rule of docs/benchmark.md ("Session validity") or the result files do not show that it keeps them. Nothing is concluded; the reasons are in out/${name}/bench/benchmark_maps.md" >&2
 fi
 if [[ ${#not_run[@]} -gt 0 ]]; then
-  echo "sim_benchmark: ${#not_run[@]} run(s) NOT RUN, also not at the second attempt (load not below ${load_limit} for ${load_wait} s): $(IFS=,; echo "${not_run[*]}"). They are missing; the compare judges the session." >&2
+  not_run_list="$(IFS=,; echo "${not_run[*]}")"
+  echo "sim_benchmark: ${#not_run[@]} run(s) NOT RUN, also not at the second attempt (load not below ${load_limit} for ${load_wait} s): ${not_run_list}. They are missing; the compare judges the session." >&2
   [[ "${status}" -ne 0 ]] || status=1
 fi
 if [[ ${#failed[@]} -gt 0 ]]; then
