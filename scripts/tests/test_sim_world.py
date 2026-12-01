@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -15,6 +16,9 @@ HELPER = os.path.join(REPO, "sim", "scripts", "sim_world.sh")
 WORLDS = os.path.join(REPO, "sim", "worlds")
 ROOM = os.path.join(WORLDS, "sim_eval_room.sdf")
 YARD = os.path.join(WORLDS, "sim_eval_yard.sdf")
+MESH = os.path.join(WORLDS, "sim_eval_yard_mesh.sdf")
+sys.path.insert(0, os.path.join(REPO, "sim", "scripts"))
+import mesh_piece  # noqa: E402
 
 
 def env_without_world(**extra):
@@ -152,6 +156,10 @@ def footprints(path):
             continue
         pose = [float(v) for v in model.find("pose").text.split()]
         geometry = model.find("link/collision/geometry")
+        if geometry.find("mesh") is not None:  # the bounding square of the mesh (pose = identity)
+            (x0, x1), (y0, y1), _ = mesh_piece.bounds()
+            out.append((model.get("name"), x0, x1, y0, y1, min(x1 - x0, y1 - y0)))
+            continue
         if geometry.find("box") is not None:
             sx, sy, _ = (float(v) for v in geometry.find("box/size").text.split())
             half_x = (abs(sx * math.cos(pose[5])) + abs(sy * math.sin(pose[5]))) / 2
@@ -187,7 +195,7 @@ def test_the_yard_is_larger_than_the_room_with_thick_walls_and_an_open_area():
     room = {b[0]: b for b in footprints(ROOM)}
     assert inner[0] * inner[1] > 3 * (room["wall_east"][1] - room["wall_west"][2]) * (room["wall_north"][3] - room["wall_south"][4])
     # one open area: no piece other than the perimeter east of x = 44
-    assert all(b[1] > 0 and b[2] < 44 for n, b in boxes.items() if not n.startswith("wall_") or n.startswith("wall_piece"))
+    assert all(b[1] > 0 and b[2] < 44 for n, b in boxes.items() if n != "mesh_piece" and (not n.startswith("wall_") or n.startswith("wall_piece")))
     # the farthest wall corner from the start is beyond the 50 m range of the LiDAR
     start = [float(v) for v in world(YARD).find("include/pose").text.split()]
     assert max(math.hypot(x - start[0], y - start[1]) for x in (0, 60) for y in (0, 40)) > 50
@@ -195,6 +203,75 @@ def test_the_yard_is_larger_than_the_room_with_thick_walls_and_an_open_area():
     names = [m.get("name") for m in world(YARD).findall("model")]
     assert len(names) == len(set(names))
     assert re.search(r"<size>70 50</size>", open(YARD).read())
+
+
+# --- the yard with a mesh piece (issue 131) ----------------------------------------------------------------------
+
+def test_the_mesh_world_is_the_yard_plus_one_mesh_model():
+    yard, mesh = world(YARD), world(MESH)
+    assert mesh.get("name") == "sim_eval_yard_mesh"
+    assert ET.tostring(yard.find("include")) == ET.tostring(mesh.find("include"))
+    assert [ET.tostring(m) for m in yard.findall("model")] == [ET.tostring(m) for m in mesh.findall("model") if m.get("name") != "mesh_piece"]
+    piece = next(m for m in mesh.findall("model") if m.get("name") == "mesh_piece")
+    assert [u.text for u in piece.iter("uri")] == [f"file:///ws/out/sim_meshes/{mesh_piece.NAME}"] * 2  # collision and visual
+    assert piece.find("static").text == "true"
+
+
+def test_the_mesh_piece_is_a_closed_outward_thick_non_box_solid_clear_of_the_path():
+    tris = mesh_piece.triangles()
+    assert len(tris) == 16  # two fans of 3 and two triangles on each of the 5 sides
+    edges = {}
+    for t in tris:
+        for a, b in zip(t, t[1:] + t[:1]):
+            edges[(a, b)] = edges.get((a, b), 0) + 1
+    assert all(edges.get((b, a)) == c for (a, b), c in edges.items())  # closed: every edge is used once each way
+    cx = sum(p[0] for t in tris for p in t) / (3 * len(tris))
+    cy = sum(p[1] for t in tris for p in t) / (3 * len(tris))
+    for t in tris:  # outward: the normal points away from the centre
+        n = mesh_piece.normal(t)
+        mx, my, mz = (sum(p[k] for p in t) / 3 for k in range(3))
+        assert n[0] * (mx - cx) + n[1] * (my - cy) + n[2] * (mz - 1.0) > 0
+    assert any(0.1 < abs(mesh_piece.normal(t)[2]) < 0.99 for t in tris)  # one face neither horizontal nor vertical
+    (x0, x1), (y0, y1), (z0, z1) = mesh_piece.bounds()
+    assert min(x1 - x0, y1 - y0) >= 2.5 and z0 == 0.0 and z1 > 2.0  # thicker than the 2 m voxel
+    plugin, segments = motion(MESH)
+    start = [float(v) for v in world(MESH).find("include/pose").text.split()]
+    points = integrate(segments, start[0], start[1])
+    feet = {f[0]: f for f in footprints(MESH)}
+    _, a0, a1, b0, b1, _ = feet["mesh_piece"]
+    assert min(math.hypot(max(a0 - x, 0, x - a1), max(b0 - y, 0, y - b1)) for x, y in points) > 2.0
+    assert a1 < 59.0 and all(f[2] < 44 for n, f in feet.items() if n != "mesh_piece" and (not n.startswith("wall_") or n.startswith("wall_piece")))
+
+
+def test_the_script_writes_an_ascii_stl_with_the_same_facets(tmp_path):
+    script = os.path.join(REPO, "sim", "scripts", "mesh_piece.py")
+    done = subprocess.run([sys.executable, script, "write", str(tmp_path / "m")], capture_output=True, text=True)
+    assert done.returncode == 0 and "triangles 16" in done.stdout
+    text = (tmp_path / "m" / mesh_piece.NAME).read_text()
+    assert text.startswith("solid yard_piece") and text.count("facet normal") == 16 and text.count("vertex") == 48
+    assert subprocess.run([sys.executable, script], capture_output=True).returncode == 2
+
+
+def prepare(world_name, tmp_path):
+    """Run sim_world_prepare in a copy of the scripts whose /ws/out is replaced by tmp_path."""
+    scripts = tmp_path / "s"
+    scripts.mkdir(exist_ok=True)
+    (scripts / "mesh_piece.py").write_text(open(os.path.join(REPO, "sim", "scripts", "mesh_piece.py")).read())
+    helper = open(HELPER).read().replace("/ws/out/sim_meshes", str(tmp_path / "meshes"))
+    (scripts / "sim_world.sh").write_text(helper)
+    return subprocess.run(["bash", "-c", f'source "{scripts}/sim_world.sh"; sim_world_select && sim_world_prepare'], capture_output=True,
+                          text=True, env=env_without_world(SIM_WORLD=world_name))
+
+
+def test_prepare_writes_the_stl_only_for_the_mesh_world(tmp_path):
+    assert prepare("sim_eval_yard", tmp_path).returncode == 0 and not (tmp_path / "meshes").exists()
+    done = prepare("sim_eval_yard_mesh", tmp_path)
+    assert done.returncode == 0 and (tmp_path / "meshes" / mesh_piece.NAME).stat().st_size > 1000
+    assert "sim_world_prepare" in "\n".join(code_lines("sim/scripts/record.sh"))
+
+
+def test_the_mesh_world_is_selected_with_one_thread():
+    assert select(SIM_WORLD="sim_eval_yard_mesh")[:2] == (0, ["sim_eval_yard_mesh", "1"])
 
 
 # --- localize.sh and the compose pass-through, run with stubs ----------------------------------------------------
