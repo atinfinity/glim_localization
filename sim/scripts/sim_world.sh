@@ -30,5 +30,7 @@ sim_world_select() {
 # file names as /ws/out/sim_meshes. Needs sim_world_select first and python3; runs inside the simulation image.
 sim_world_prepare() {
   [[ "${sim_world}" == sim_eval_yard_mesh ]] || return 0
-  python3 "$(dirname "${BASH_SOURCE[0]}")/mesh_piece.py" write /ws/out/sim_meshes > /dev/null
+  python3 "$(dirname "${BASH_SOURCE[0]}")/mesh_piece.py" write /ws/out/sim_meshes > /dev/null || return 1
+  # a missing STL is not caught later: sdf2map only warns and writes the map of the yard without the piece
+  [[ -s /ws/out/sim_meshes/yard_piece.stl ]] || { echo "sim_world_prepare: /ws/out/sim_meshes/yard_piece.stl is missing or empty" >&2; return 1; }
 }

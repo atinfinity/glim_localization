@@ -252,15 +252,24 @@ def test_the_script_writes_an_ascii_stl_with_the_same_facets(tmp_path):
     assert subprocess.run([sys.executable, script], capture_output=True).returncode == 2
 
 
-def prepare(world_name, tmp_path):
-    """Run sim_world_prepare in a copy of the scripts whose /ws/out is replaced by tmp_path."""
+def prepare(world_name, tmp_path, python_stub=None, errexit=False):
+    """Run sim_world_prepare in a copy of the scripts whose /ws/out is replaced by tmp_path; python_stub is the body of a
+    fake python3 put first on the PATH. Prints "after" when the shell goes on (errexit: as record.sh does, with set -e)."""
     scripts = tmp_path / "s"
     scripts.mkdir(exist_ok=True)
     (scripts / "mesh_piece.py").write_text(open(os.path.join(REPO, "sim", "scripts", "mesh_piece.py")).read())
     helper = open(HELPER).read().replace("/ws/out/sim_meshes", str(tmp_path / "meshes"))
     (scripts / "sim_world.sh").write_text(helper)
-    return subprocess.run(["bash", "-c", f'source "{scripts}/sim_world.sh"; sim_world_select && sim_world_prepare'], capture_output=True,
-                          text=True, env=env_without_world(SIM_WORLD=world_name))
+    env = env_without_world(SIM_WORLD=world_name)
+    if python_stub is not None:
+        (tmp_path / "bin").mkdir(exist_ok=True)
+        stub = tmp_path / "bin" / "python3"
+        stub.write_text("#!/bin/bash\n" + python_stub + "\n")
+        stub.chmod(0o755)
+        env["PATH"] = f"{tmp_path / 'bin'}:{env['PATH']}"
+    head = "set -e; " if errexit else ""
+    return subprocess.run(["bash", "-c", f'{head}source "{scripts}/sim_world.sh"; sim_world_select; sim_world_prepare; echo after'],
+                          capture_output=True, text=True, env=env)
 
 
 def test_prepare_writes_the_stl_only_for_the_mesh_world(tmp_path):
@@ -268,6 +277,67 @@ def test_prepare_writes_the_stl_only_for_the_mesh_world(tmp_path):
     done = prepare("sim_eval_yard_mesh", tmp_path)
     assert done.returncode == 0 and (tmp_path / "meshes" / mesh_piece.NAME).stat().st_size > 1000
     assert "sim_world_prepare" in "\n".join(code_lines("sim/scripts/record.sh"))
+
+
+def test_prepare_failures_are_not_swallowed(tmp_path):
+    # the script fails (a stubbed python3): the function fails, and under set -e (record.sh) nothing after it runs
+    done = prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 1", errexit=True)
+    assert done.returncode == 1 and "after" not in done.stdout
+    assert "after" in prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 1").stdout  # and returns, so the code is the function's
+    (tmp_path / "meshes").mkdir(exist_ok=True)  # a stale STL from an earlier run must not hide the failure
+    (tmp_path / "meshes" / mesh_piece.NAME).write_text("solid stale\n")
+    assert prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 1", errexit=True).returncode == 1
+    (tmp_path / "meshes" / mesh_piece.NAME).unlink()
+    # the script succeeds without writing the STL: sdf2map would only warn, so the function refuses
+    done = prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 0", errexit=True)
+    assert done.returncode == 1 and "after" not in done.stdout and "missing or empty" in done.stderr
+    (tmp_path / "meshes" / mesh_piece.NAME).write_text("")  # an empty file is as bad
+    assert "missing or empty" in prepare("sim_eval_yard_mesh", tmp_path, python_stub="exit 0").stderr
+
+
+def test_record_calls_the_prepare_hook_after_the_selection():
+    lines = code_lines("sim/scripts/record.sh")
+    assert "set -euo pipefail" in lines  # a failing hook stops the script
+    assert lines.count("sim_world_prepare") == 1 and lines.index("sim_world_prepare") == lines.index("sim_world_select || exit 1") + 1
+
+
+def test_the_mesh_model_stays_at_the_world_origin():
+    piece = next(m for m in world(MESH).findall("model") if m.get("name") == "mesh_piece")
+    assert [float(v) for v in piece.find("pose").text.split()] == [0.0] * 6  # the STL holds world coordinates
+    assert not piece.findall("link/pose") and not list(piece.iter("scale"))
+
+
+def test_the_footprint_is_at_least_2_5_m_wide_in_every_direction():
+    pts = mesh_piece.FOOTPRINT
+    widths = []
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):  # convex: the least width is across an edge
+        length = math.hypot(x1 - x0, y1 - y0)
+        widths.append(max(abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)) / length for x, y in pts))
+    assert min(widths) >= 2.5, widths
+
+
+def test_the_written_stl_has_its_normals_and_winding_outward(tmp_path):
+    subprocess.run([sys.executable, os.path.join(REPO, "sim", "scripts", "mesh_piece.py"), "write", str(tmp_path)], check=True,
+                   capture_output=True)
+    facets, normal = [], None
+    for line in (tmp_path / mesh_piece.NAME).read_text().splitlines():
+        words = line.split()
+        if words[:2] == ["facet", "normal"]:
+            normal, verts = [float(v) for v in words[2:]], []
+        elif words[:1] == ["vertex"]:
+            verts.append([float(v) for v in words[1:]])
+        elif words[:1] == ["endfacet"]:
+            facets.append((normal, verts))
+    assert len(facets) == 16
+    cx = sum(v[0] for _, vs in facets for v in vs) / 48
+    cy = sum(v[1] for _, vs in facets for v in vs) / 48
+    for stated, (a, b, c) in facets:
+        u, w = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        cross = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+        norm = math.sqrt(sum(v * v for v in cross))
+        assert sum(cross[i] / norm * stated[i] for i in range(3)) > 0.999  # the winding gives the stated normal
+        mid = [(a[i] + b[i] + c[i]) / 3 for i in range(3)]
+        assert cross[0] * (mid[0] - cx) + cross[1] * (mid[1] - cy) + cross[2] * (mid[2] - 1.0) > 0  # and it points outward
 
 
 def test_the_mesh_world_is_selected_with_one_thread():
