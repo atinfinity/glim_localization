@@ -12,5 +12,5 @@
   | 1e0 | -17.47 deg | 1.1405 m | 1.451 s |
   | 1e-2 | -17.47 deg | 1.1405 m | 1.451 s |
 
-  In all three the state is `TRACKING` from 0.55 s after the window end with a position error of 0.62 m, which grows to 1.12 m or more; the inlier ratio is 0.55 to 0.68 until the pose is right again, then 0.975 to 0.980.
+  In all three the state is `TRACKING` from 0.55 s after the window end with a position error of 0.62 m, which grows to 1.12 m or more; the inlier ratio is 0.55 to 0.68 until the first frame below 0.05 m, where it is 0.975 (control) or 0.980, and 0.958 to 0.989 from there to the end.
 - **Open**: the cause of the slow recovery. On this recording the gyro bridge of [#120](https://github.com/atinfinity/glim_localization/pull/120) removes such a start, so it is not followed up. An initial pose that is off by 30 deg in yaw recovers slowly too ([offset sweep](2026-11-30-sim-offset-sweep.md)); whether the cause is the same is not known.
