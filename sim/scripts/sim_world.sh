@@ -6,8 +6,9 @@
 #   sim_eval_yard  sim/worlds/sim_eval_yard.sdf (60 m x 40 m, one-thread map compile and replay)
 #   sim_eval_yard_mesh  the yard with one mesh piece (STL generated under out/sim_meshes, sim_world_prepare)
 #   sim_eval_yard_loop  the yard with a closed-loop run of 600 s (SIM_DURATION=600; the long-run memory check)
+#   sim_eval_yard_loop_1h  the same loop for 3600 s (SIM_DURATION=3600): loop_world.py writes it under out/sim_worlds
 SIM_WORLD_DEFAULT=sim_eval_room
-SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh sim_eval_yard_loop)
+SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh sim_eval_yard_loop sim_eval_yard_loop_1h)
 
 # True (0) for every world except the room: such a run compiles the map and replays with one thread.
 sim_world_one_thread() {
@@ -27,9 +28,25 @@ sim_world_select() {
   return 1
 }
 
-# Writes the files a world needs and does not ship (the STL of the mesh world) to out/sim_meshes, which the world
-# file names as /ws/out/sim_meshes. Needs sim_world_select first and python3; runs inside the simulation image.
+# The SDF of the world: a path relative to the repository, or an absolute one for a generated world (sim_world_prepare).
+sim_world_sdf() {
+  if [[ "${sim_world}" == sim_eval_yard_loop_1h ]]; then
+    echo "/ws/out/sim_worlds/${sim_world}.sdf"
+  else
+    echo "sim/worlds/${sim_world}.sdf"
+  fi
+}
+
+# Writes the files a world needs and does not ship (the STL of the mesh world, the SDF of the 3600 s loop) to out/,
+# where the world file names /ws/out/sim_meshes. Needs sim_world_select first and python3; runs inside the simulation image.
 sim_world_prepare() {
+  if [[ "${sim_world}" == sim_eval_yard_loop_1h ]]; then
+    local here
+    here="$(dirname "${BASH_SOURCE[0]}")"
+    mkdir -p /ws/out/sim_worlds || return 1
+    python3 "${here}/loop_world.py" "${here}/../worlds/sim_eval_yard_loop.sdf" "$(sim_world_sdf)" --name "${sim_world}" --duration 3600 > /dev/null || return 1
+    return 0
+  fi
   [[ "${sim_world}" == sim_eval_yard_mesh ]] || return 0
   python3 "$(dirname "${BASH_SOURCE[0]}")/mesh_piece.py" write /ws/out/sim_meshes > /dev/null || return 1
   # a missing STL is not caught later: sdf2map only warns and writes the map of the yard without the piece
