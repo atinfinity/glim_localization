@@ -10,7 +10,7 @@
   it would close: a right turn of 135 degrees (5.3 s), then a ramp from 1.5 m/s to rest over 8 s (6 m) to the end point
   E = (5.35, 16.42), and a rest of 20 s there, 205.4 s in all (SIM_DURATION=205, so 19.6 s of rest are recorded). The
   second lap is shortened, not removed: the rig joins the start straight a third time and the spur leaves it after about
-  2.3 m (x 7.2 to 9.5, y about 25.3, at 171.8 to 173.3 s). From 177.4 s on the rig is 2.35 to 5.3 m off every earlier path.
+  2.3 m (x 7.2 to 9.5, y about 25.3, at 171.8 to 173.3 s). From 177.4 s on the rig is 2.35 to 5.6 m off every earlier path.
   The path follows the 60 s lap
   of the yard within 0.7 m (the reach of the LiDAR ground returns is about 4.5 m). E is 8.9 m from the lap, its ramp
   starts 4.7 m from it. The clearance to every piece (walls, blocks, pillars, box) is at least 2.04 m, the limit of the yard's
