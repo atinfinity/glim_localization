@@ -628,11 +628,40 @@ def test_a_loaded_host_does_not_start_a_run_and_the_session_says_so(session, tmp
     done, log, stubs = session("t", "1", "walls", SIM_BENCH_LOAD_WAIT="3")
     assert done.returncode == 1
     assert not any("bench_run.sh" in line for line in log)
-    assert (stubs / "sleep.log").read_text().split() == ["1"] * 18  # 3 polls of 1 s before each of 6 runs, then it gives up
+    assert (stubs / "sleep.log").read_text().split() == ["1"] * 36  # 3 polls of 1 s before each of 6 runs, at both attempts
     skipped = records(log, "load")
-    assert len(skipped) == 6 and all("--status not run: load" in line for line in skipped)
+    assert len(skipped) == 12 and skipped[:6] == skipped[6:] and all("--status not run: load" in line for line in skipped)
     assert "NOT RUN" in done.stderr and "not run: load" in done.stderr
     assert any("compare_methods.py" in line for line in log)  # the compare still shows what is missing
+
+
+@pytest.mark.parametrize("maps", [(), ("walls",)])
+def test_a_run_that_was_not_started_runs_once_more_at_the_end_in_order(session, tmp_path, maps):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    # the first two runs give up after 2 polls each, the load falls in the third wait
+    done, log, _ = session("t", "1", *maps, SIM_BENCH_LOAD_WAIT="2", STUB_LOAD_FALL="5")
+    assert done.returncode == 0, done.stderr
+    ran = [line.split("bench_run.sh /ws/out/t ")[1] for line in log if "bench_run.sh" in line]
+    expected = [f"{m} 1{v}" for v in ((" same", " walls") if maps else ("",)) for m in ("glim", "lidarloc", "lidarloc_noimu")]
+    assert ran == expected[2:] + expected[:2]
+    assert [("--status" in line) for line in records(log, "load")] == [True] * 2 + [False] * len(expected)
+    assert "once more" in done.stderr and "NOT RUN" not in done.stderr
+
+
+def test_a_foreign_container_at_the_second_attempt_stops_the_session(session, tmp_path):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    stub = tmp_path / "sbin" / "docker"
+    stub.write_text(stub.read_text().replace('tr , ', 'n=$(grep -c -- "--status" "$STUB_DIR/docker.log"); [[ "$n" -lt 3 ]] || echo late; tr , '))
+    done, log, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="0")
+    assert done.returncode == 6 and not any("compare_methods.py" in line for line in log)
+
+
+def test_a_not_started_run_whose_record_fails_is_not_silent(session, tmp_path):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    stub = tmp_path / "sbin" / "docker"
+    stub.write_text(stub.read_text().replace('case "$*" in\n', 'case "$*" in\n  *--status*) exit 1 ;;\n', 1))
+    done, _, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="2", STUB_LOAD_FALL="3")  # only run 1 is put off, then it runs
+    assert done.returncode == 1 and "the load record of glim run 1" in done.stderr
 
 
 def test_the_load_may_fall_while_it_waits(session, tmp_path):

@@ -27,7 +27,9 @@
 # the names go to host.json (foreign_containers); it only lists, it never stops a container. Then it waits until
 # the 1 minute load of the host is below SIM_BENCH_LOAD_LIMIT (default 1.0), at most SIM_BENCH_LOAD_WAIT seconds
 # (default and maximum 300); on timeout the run is not started and is recorded as "not run: load" (host.json,
-# "loads"), the session goes on and ends with exit 1. The load before and after every run is in host.json.
+# "loads"); the session goes on and tries it once more at the end, in the original order. One that is again not
+# started is missing: the compare shows the n of its cell and the script ends with exit 1. The load before and
+# after every run is in host.json.
 # Every run, with or without maps, is kept only when the recorder got every cloud of the bag (bench_run.sh).
 # Every run plays the bag at 1x with its node, the recorder and the player in one container
 # (ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST). bench/host.json records the CPU, nproc, the image IDs,
@@ -206,7 +208,8 @@ run_method() {  # <method> <run> [variant]
     return 8
   elif [[ "${rc}" -ne 0 ]]; then
     echo "sim_benchmark: not run: load (1 minute load $(loadavg | cut -d' ' -f1) is not below ${load_limit} after ${load_wait} s): ${method} run ${k}${variant:+ on ${variant}}" >&2
-    record load "${out}" "${method}" "${k}" "${variant}" "$(loadavg)" "" --status "not run: load" || true
+    record load "${out}" "${method}" "${k}" "${variant}" "$(loadavg)" "" --status "not run: load" \
+      || failed+=("the load record of ${method} run ${k}${variant:+ on ${variant}}")  # the session rule counts it
     failure="not run: load"
     return 7
   fi
@@ -244,7 +247,7 @@ one_run() {  # <method> <run> [variant]: the exit code decides
     echo "sim_benchmark: STOPPED by exit ${rc} in ${what} (${failure}; interrupted, docker failed or foreign containers); no compare. out/${name}/bench is kept" >&2
     exit "${rc}"
   elif [[ "${rc}" -eq 7 ]]; then
-    not_run+=("${label}")
+    not_run+=("$*")
   elif [[ "${rc}" -ne 0 && -z "${maps}" ]]; then
     exit "${rc}"  # without maps a failed run stops the script, as before
   elif [[ "${rc}" -ne 0 ]]; then
@@ -261,6 +264,15 @@ for k in $(seq "${runs}"); do
     done
   fi
 done
+if [[ ${#not_run[@]} -gt 0 ]]; then
+  retry=("${not_run[@]}")
+  not_run=()
+  echo "sim_benchmark: ${#retry[@]} run(s) not started for load: once more, in the original order" >&2
+  for entry in "${retry[@]}"; do
+    read -r -a run_args <<< "${entry}"
+    one_run "${run_args[@]}"
+  done
+fi
 
 echo "sim_benchmark: 5/5 compare"
 compare_args=()
@@ -269,10 +281,10 @@ status=0
 run loc bash -c 'env -u PYTHONPATH "${GLIM_LOC_PYTHON}" scripts/compare_methods.py --bench "$1/bench" \
   --gt "$1/traj_gt.txt" --settle 2 --svg "$1/bench/benchmark.svg" "${@:2}"' _ "${out}" ${compare_args[@]+"${compare_args[@]}"} || status=$?
 if [[ "${status}" -eq 3 ]]; then
-  echo "sim_benchmark: INVALID SESSION (compare_methods.py exit 3): a method on 'same' failed or answered too few scans, so the machine was too loaded or the harness failed. Nothing is concluded; see out/${name}/bench/benchmark_maps.md" >&2
+  echo "sim_benchmark: INVALID SESSION (compare_methods.py exit 3): the session breaks a rule of docs/benchmark.md ("Session validity") or the result files do not show that it keeps them. Nothing is concluded; the reasons are in out/${name}/bench/benchmark_maps.md" >&2
 fi
 if [[ ${#not_run[@]} -gt 0 ]]; then
-  echo "sim_benchmark: ${#not_run[@]} run(s) NOT RUN (load above ${load_limit} for ${load_wait} s): ${not_run[*]}. Not a complete session." >&2
+  echo "sim_benchmark: ${#not_run[@]} run(s) NOT RUN, also not at the second attempt (load not below ${load_limit} for ${load_wait} s): $(IFS=,; echo "${not_run[*]}"). They are missing; the compare judges the session." >&2
   [[ "${status}" -ne 0 ]] || status=1
 fi
 if [[ ${#failed[@]} -gt 0 ]]; then
