@@ -24,7 +24,7 @@
   - No suite log contains "does not bridge" (12 self-resets in the `drops` logs). No run of `drops`, `offsets` or `mapchange` reaches the LOST for a gap longer than `imu_gap_reset_max` either: the replay stops with exit code 3 before the odometry sees such a gap. Their equality says nothing about the commit `dcedd6c`, nor about a first pose before the first IMU sample; the unit tests do. The same search in the stored suite logs of the gyro bridge runs also gave none. So the suites do not exercise the fallback; only the unit test does.
   - `scripts/test_replay_e2e.sh`: pass at `d271949`, not rerun.
 - **For [#117](https://github.com/atinfinity/glim_localization/issues/117)** (closed with this change):
-  - Why errors above about 10 deg did not recover by map matching (H2 of the issue) was not investigated. Such a start no longer comes from the gyro bridge on the recording above.
+  - Why map matching corrected the larger errors only slowly (9.2 deg: below 0.05 m after 0.35 s, 17.5 deg: 1.45 s, 24.3 deg: 7.38 s after the window end, table of the issue) was not investigated. (Corrected: this line first said that errors above about 10 deg did not recover.) Such a start no longer comes from the gyro bridge on the recording above.
   - The bridge is a trapezoid across the hole: exact only for a nearly linear rate in it.
   - All suite results are from one simulated recording.
   - Remaining causes of a missing bridge: the three under Decisions. They go LOST until an external initialization, unless the wheels supply the motion.

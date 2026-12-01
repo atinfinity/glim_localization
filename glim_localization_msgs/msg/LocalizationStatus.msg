@@ -4,6 +4,8 @@
 # Stamp is the estimated frame time; frame_id is the map frame.
 # A status emitted when a reset is applied carries stamp = the reset's min_stamp, which may be 0
 # and is not a frame time. Consumers must not treat it as a pose time.
+# A status emitted while waiting for the first pose (first_pose_wait_drops above 0) carries the stamp
+# of the dropped frame and is not a pose time either.
 std_msgs/Header header
 
 # State machine (glim_localization::LocalizationState).
@@ -106,3 +108,8 @@ int32 wheel_gated
 int32 wheel_readmitted
 # Frames whose interval the wheel samples did not cover.
 int32 wheel_missing
+
+# Frames dropped so far in the current wait for a first pose, because the IMU data has a gap in their scan. Such a
+# frame gets one status, with its stamp and the numbers of the frame at 0; the state is the one before it. 0 in every
+# other status, and it starts again after a reset and after the first pose.
+int32 first_pose_wait_drops

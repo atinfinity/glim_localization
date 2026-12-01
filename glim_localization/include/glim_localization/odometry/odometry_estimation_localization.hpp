@@ -100,10 +100,15 @@ struct LocalizationStatus {
   int wheel_gated = 0;    ///< Frames whose wheel motion the consistency gate rejected (slip, a stuck wheel)
   int wheel_readmitted = 0;  ///< Of wheel_factors, those added without the gate after gate_readmit_frames gated frames
   int wheel_missing = 0;  ///< Frames whose interval the wheel samples did not cover
+
+  /// Frames dropped so far in the wait for a first pose, because of an IMU gap in their scan. Above 0 only in the status
+  /// of such a frame, which has the frame's stamp and frame_id -1 and is not an estimate; 0 in every other one.
+  int first_pose_wait_drops = 0;
 };
 
 struct LocalizationCallbacks {
-  /// Called on the odometry thread after each estimated frame and each applied reset.
+  /// Called on the odometry thread after each estimated frame, each applied reset, each time the state goes LOST and
+  /// each frame dropped for an IMU gap while waiting for the first pose (frame_id < 0: no estimate).
   /// CallbackSlot is not thread-safe, so subscribe before the odometry starts.
   static CallbackSlot<void(const LocalizationStatus&)> on_status;
   /// Forward a pose reset to every live odometry instance. Safe from any thread,

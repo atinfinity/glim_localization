@@ -655,6 +655,23 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::first
       p.imu_gap_reset_max);
     wait_error_logged_ = true;
   }
+
+  // Tell the outside that frames arrive and why there is no pose. Only the counter is kept: the readers of status()
+  // (relocalize(), the replay) see the stamp of the last estimate or reset.
+  LocalizationStatus snapshot;
+  {
+    std::lock_guard<std::mutex> lock(status_mutex_);
+    status_.first_pose_wait_drops = static_cast<int>(wait_drops_);
+    snapshot = status_;
+  }
+  snapshot.stamp = frame->stamp;
+  snapshot.frame_id = -1;
+  snapshot.num_tiles = 0;
+  snapshot.num_map_factors = 0;
+  snapshot.inlier_ratio = 0.0;
+  snapshot.residual = 0.0;
+  snapshot.processing_time = 0.0;
+  LocalizationCallbacks::on_status(snapshot);
   return GapVerdict::DROP;
 }
 
@@ -670,6 +687,8 @@ void OdometryEstimationLocalization::clear_first_pose_wait() {
   wait_last_drop_stamp_.reset();
   wait_last_warn_stamp_.reset();
   wait_error_logged_ = false;
+  std::lock_guard<std::mutex> lock(status_mutex_);
+  status_.first_pose_wait_drops = 0;
 }
 
 ResetExtrapolation OdometryEstimationLocalization::extrapolate_with_wheel(
@@ -840,6 +859,7 @@ void OdometryEstimationLocalization::publish_lost() {
   {
     std::lock_guard<std::mutex> lock(status_mutex_);
     status_.state = LocalizationState::LOST;
+    status_.first_pose_wait_drops = 0;  // A search rejected after a wait; this status is not for a dropped frame
     snapshot = status_;
   }
   LocalizationCallbacks::on_status(snapshot);
