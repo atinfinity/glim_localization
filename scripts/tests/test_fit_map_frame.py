@@ -58,7 +58,8 @@ def test_a_known_transform_is_recovered(tmp_path):
     q = frame["T_map_world"]["quaternion_xyzw"]
     assert np.allclose(fmf.quat_to_matrix(q), R_TRUE, atol=1e-8)
     assert np.allclose(frame["T_map_world"]["translation"], T_TRUE, atol=1e-8)
-    assert frame["residual"]["translation_max_m"] < 1e-8 and frame["residual"]["rotation_max_deg"] < 1e-6
+    # acos near 1 moves in steps of about 1e-6 deg (1.7e-6 was seen on one machine), so the angle cannot be tested finer
+    assert frame["residual"]["translation_max_m"] < 1e-8 and frame["residual"]["rotation_max_deg"] < 1e-5
     # the first pose alone gives the same transform here; |t| is the norm of the translation; the tilt is the z axes' angle
     assert np.allclose(frame["T_map_world_first_pose"]["translation"], T_TRUE, atol=1e-6)
     assert frame["translation_norm_m"] == pytest.approx(float(np.linalg.norm(T_TRUE)))
@@ -186,6 +187,9 @@ def test_a_mapper_pose_without_a_ground_truth_partner_fails_the_gate(tmp_path):
     (tmp_path / "f.json").unlink()
     code, frame = run(tmp_path, est, gt[:80] + gt[120:])  # a gap in the middle
     assert code == 1 and frame["gate"]["failed"] == ["unmatched poses"] and frame["gate"]["matched"] == 160
+    (tmp_path / "f.json").unlink()
+    code, frame = run(tmp_path, est, gt[:100] + gt[101:])  # a single pose missing
+    assert code == 1 and frame["gate"]["failed"] == ["unmatched poses"] and frame["gate"]["matched"] == 199
     (tmp_path / "f.json").unlink()
     code, frame = run(tmp_path, est, gt)
     assert code == 0 and frame["gate"]["all_est_matched"]
