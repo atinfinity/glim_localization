@@ -412,6 +412,7 @@ private:
       RCLCPP_ERROR(get_logger(), "failed to load the map '%s'", odometry_params_->map_path.c_str());
       return false;
     }
+    glim_localization::warn_if_tiles_exceed_max_submaps(*map, *odometry_params_);
     map_ = map;
     RCLCPP_INFO(get_logger(), "loaded the map '%s' (%zu tiles)", odometry_params_->map_path.c_str(),
         map_->size());
