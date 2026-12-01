@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "sim", "scripts"))
 import bench_init  # noqa: E402
 from test_bench_maps import REPO, harness, rec, session, short  # noqa: E402,F401  (fixtures)
@@ -286,6 +287,7 @@ def test_the_recovery_of_a_run(tmp_path, compare, kwargs, want, settled):
 @pytest.mark.parametrize("pose, want, last, count, row", [
     (lambda i: off_until(5)(i) if i != 300 else (99, 0, 1, 0, 0, 0, 1), "wrong", 30.0, 1, "30.0 (1)"),  # a late single blip
     (off_until(999), "wrong", 40.0, 150, "40.0 (150)"),  # a wrong convergence
+    (lambda i: None if i < 260 else off_until(0)(i), "wrong", None, 0, "none (0)"),  # a late first pose, none bad
     (off_until(251), "wrong", 25.0, 0, "25.0 (0)"), (off_until(252), "wrong", 25.1, 1, "25.1 (1)"),
     (off_until(5), "recovered", 0.4, 0, "-"), (off_until(0), "recovered", None, 0, "-")])
 def test_a_late_blip_can_be_told_from_a_wrong_convergence(tmp_path, compare, capsys, pose, want, last, count, row):

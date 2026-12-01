@@ -910,7 +910,7 @@ def offset_run(run_dir, gt, gt_row, case, settle_s, stamp_tol_ns, method):
 
 def offsets_table(cells, cases, methods):
     """One row per case and method: the counts of the recovery, then the settle time of the recovered runs only, the
-    last bad pose of each wrong run (with its bad poses after 25 s), the largest final error and the smallest tracked share
+    last bad pose of each wrong run, or none (with its bad poses after 25 s), the largest final error and the smallest tracked share
     of all runs."""
     header = ["Initial offset", "Method", "Runs", "Recovery", "Settled at [s]", "Wrong runs: last bad pose [s] (bad after 25 s)", "Final error, max [m]", "Tracked share (min)"]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
@@ -918,7 +918,7 @@ def offsets_table(cells, cases, methods):
         runs = list(cells[(case, m)].values())
         counts = {o: sum(x["recovery"] == o for x in runs) for o in RECOVERIES}
         settled = summarize([{"s": x["settled_at_s"] if x["recovery"] == "recovered" else None} for x in runs]).get("s")
-        wrong = ", ".join(f"{x['last_bad_s']:.1f} ({x['bad_after_25s']})" for x in runs if x["recovery"] == "wrong")
+        wrong = ", ".join(f"{'none' if x['last_bad_s'] is None else format(x['last_bad_s'], '.1f')} ({x['bad_after_25s']})" for x in runs if x["recovery"] == "wrong")
         final, share = ([x[k] for x in runs if x.get(k) is not None] for k in ("final_error_m", "tracked_share"))
         row = [case, LABELS.get(m, m), runs_cell(len(runs)), counts_text({o: n for o, n in counts.items() if n}),
                cell(settled, "{:.1f}"), wrong or "-", f"{max(final):.2f}" if final and len(final) == len(runs) else "n/a",
