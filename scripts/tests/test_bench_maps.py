@@ -387,7 +387,7 @@ def script(path, text, mode=0o755):
 def harness(tmp_path, rec):
     """bench_run.sh in a copy of the tree with stubs; rec is the out directory with maps prepared."""
     repo = tmp_path / "repo"
-    for name in ("bench_run.sh", "bench_maps.py", "bench_gpu.py"):
+    for name in ("bench_run.sh", "bench_maps.py", "bench_gpu.py", "bench_init.py"):
         script(repo / "sim" / "scripts" / name, open(os.path.join(REPO, "sim", "scripts", name)).read())
     script(repo / "sim" / "scripts" / "bench_recorder.py", RECORDER)
     bin_dir = tmp_path / "bin"
@@ -411,9 +411,10 @@ def harness(tmp_path, rec):
                GLIM_LOC_PYTHON=str(bin_dir / "python3"), BENCH_COLCON_SETUP=str(stubs / "setup.bash"),
                BENCH_BASELINE_SETUP=str(stubs / "setup.bash"))
 
-    def run(method, variant=None, run_no=1, gt=None, **extra):
+    def run(method, variant=None, run_no=1, gt=None, offset=None, **extra):
         cmd = ["bash", str(repo / "sim" / "scripts" / "bench_run.sh"), str(rec), method, str(run_no)]
-        done = subprocess.run(cmd + ([variant] if variant else []) + (["--gt", str(gt)] if gt else []), env=dict(env, **extra), capture_output=True,
+        done = subprocess.run(cmd + ([variant] if variant else []) + (["--gt", str(gt)] if gt else [])
+                              + (["--init-offset", offset] if offset else []), env=dict(env, **extra), capture_output=True,
                               text=True, check=False, timeout=60)
         run.node_left = False
         try:  # in the container the orphan ends with it
@@ -421,7 +422,7 @@ def harness(tmp_path, rec):
             run.node_left = True
         except OSError:
             pass
-        base = rec / "bench" / ("maps/" + variant if variant else "") / method / f"run{run_no}"
+        base = rec / "bench" / (f"offsets/{offset}" if offset else "maps/" + variant if variant else "") / method / f"run{run_no}"
         return done, base
 
     run.repo = repo
@@ -507,7 +508,8 @@ def session(tmp_path, rec):
     repo = tmp_path / "srepo"
     script(repo / "scripts" / "sim_benchmark.sh", open(os.path.join(REPO, "scripts", "sim_benchmark.sh")).read())
     script(repo / "scripts" / "bench_session.sh", open(os.path.join(REPO, "scripts", "bench_session.sh")).read())
-    script(repo / "sim" / "scripts" / "bench_maps.py", open(os.path.join(REPO, "sim", "scripts", "bench_maps.py")).read())
+    for name in ("bench_maps.py", "bench_init.py"):
+        script(repo / "sim" / "scripts" / name, open(os.path.join(REPO, "sim", "scripts", name)).read())
     shutil.copytree(rec, repo / "out" / "t")
     for f in (".sim_eval_out", "traj_gt.txt", "map_export.pcd"):
         (repo / "out" / "t" / f).write_text("x")
@@ -530,7 +532,7 @@ def session(tmp_path, rec):
                GLIM_LOC_IMAGE="dev", GLIM_LOC_BASELINE_IMAGE="base", GLIM_LOC_CUDA_IMAGE="cuda",
                BENCH_LOADAVG=str(stubs / "loadavg"), BENCH_LOAD_POLL="1")
     for name in ("SIM_BENCH_GPU", "SIM_BENCH_GPU_ALLOW", "SIM_BENCH_LOAD_LIMIT", "SIM_BENCH_LOAD_WAIT",
-                 "SIM_BENCH_EXPECTED_CONTAINERS"):
+                 "SIM_BENCH_EXPECTED_CONTAINERS", "SIM_BENCH_INIT_OFFSETS"):
         env.pop(name, None)
 
     def go(*args, **extra):
