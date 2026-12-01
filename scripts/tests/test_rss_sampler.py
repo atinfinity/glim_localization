@@ -38,6 +38,29 @@ def test_it_samples_the_started_process_itself_and_passes_the_exit_code(tmp_path
     assert [float(r["wall_s"]) for r in rows] == sorted(float(r["wall_s"]) for r in rows)
 
 
+@pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="VmHWM needs /proc")
+def test_the_rss_column_is_the_current_size_not_the_peak(tmp_path):
+    child = ("import time; x = bytearray(200 * 1024 * 1024); x[::4096] = b'a' * len(x[::4096]); time.sleep(0.8); "
+             "del x; time.sleep(1.5)")
+    out = tmp_path / "s.csv"
+    subprocess.run([sys.executable, SCRIPT, "run", "--out", str(out), "--interval", "0.1", "--", sys.executable, "-c", child], check=True)
+    rows = list(csv.DictReader(open(out)))
+    assert int(rows[-1]["vm_hwm_kib"]) > 190 * MIB                              # the peak is kept in its own column
+    assert max(int(r["vm_rss_kib"]) for r in rows) > 190 * MIB
+    assert int(rows[-1]["vm_rss_kib"]) < 0.5 * int(rows[-1]["vm_hwm_kib"])      # RSS fell after the free; HWM did not
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="needs /proc")
+def test_a_process_that_has_exited_but_is_not_reaped_gives_no_reading_instead_of_failing():
+    import time
+    child = subprocess.Popen(["true"])
+    time.sleep(0.5)  # a zombie: /proc/<pid>/status is there but has no VmRSS
+    try:
+        assert rs.read_process(child.pid) is None
+    finally:
+        child.wait()
+
+
 def test_a_missing_command_or_interval_is_refused(tmp_path):
     for argv in (["run", "--out", str(tmp_path / "x")], ["run", "--out", str(tmp_path / "x"), "--interval", "0", "--", "true"]):
         assert subprocess.run([sys.executable, SCRIPT] + argv, capture_output=True).returncode == 2
@@ -52,7 +75,7 @@ def frames(n=100, work=0.02, stamp=0.1):
 def test_samples_are_placed_at_the_frame_being_processed_and_the_time_before_the_first_frame_is_dropped():
     fr = frames()  # 2 s of work for 10 s of data
     wall_total = 3.0  # one second outside the frames: w0 = 1.0
-    samples = [(0.5, 10), (1.0, 11), (2.0, 12), (3.0, 13)]
+    samples = [(0.5, 10), (1.01, 11), (2.015, 12), (2.99, 13)]  # none on a frame boundary (the sums differ by version)
     series_, w0 = rs.to_data_time(samples, fr, wall_total)
     assert w0 == pytest.approx(1.0)
     assert [round(t, 1) for t, _ in series_] == [0.0, 5.0, 9.9] and [v for _, v in series_] == [11, 12, 13]  # the 0.5 s one is dropped
@@ -63,6 +86,11 @@ def test_a_stalled_frame_holds_the_data_time():
     fr[3] = (0.3, 1.0)
     series_, _ = rs.to_data_time([(0.2, 1), (0.9, 2), (1.035, 3)], fr, wall_total=sum(t for _, t in fr))
     assert [round(t, 1) for t, _ in series_] == [0.3, 0.3, 0.4]
+
+
+def test_the_series_is_the_median_of_the_samples_of_each_data_second():
+    series_ = [(0.1, 1), (0.5, 3), (0.9, 100), (1.0, 7), (1.9, 9), (3.2, 5)]
+    assert rs.per_second(series_) == [(0, 3), (1, 8.0), (3, 5)]  # seconds without a sample are absent
 
 
 # --- the rule ----------------------------------------------------------------------------------------------------
@@ -91,6 +119,17 @@ def test_a_step_above_5_percent_in_the_last_300_s_is_not_bounded_but_one_before_
     assert late["outcome"] == "grows" and late["level_ok"] and not late["steps_ok"] and 450 <= late["largest_step_at_s"] <= 470
     assert rs.judge_series(series(jump(450, 40)))["outcome"] == "bounded"   # +4 %
     assert rs.judge_series(series(jump(250, 60)))["outcome"] == "bounded"   # before the last 300 s
+
+
+def test_the_first_step_of_the_last_300_s_is_at_310_s_and_a_10_5_percent_rise_is_not_bounded():
+    def jump(at, size):
+        return lambda s: 1000 + (size if s >= at else 0)
+    early = rs.judge_series(series(jump(302, 60)))  # +6 % in the window ending at 310 s: the first step that counts
+    assert early["steps"] == 30 and early["largest_step_at_s"] == 310.0 and not early["steps_ok"]
+    assert rs.judge_series(series(jump(285, 60)))["steps_ok"]  # the rise is in the level at 300 s already, no step after
+    ramp = lambda s: 1000 + (105 * max(0, s - 110) / 490 if s > 110 else 0)
+    r = rs.judge_series(series(ramp))
+    assert 0.10 < r["end_over_ref"] < 0.11 and r["outcome"] == "grows" and not r["level_ok"] and r["steps_ok"]
 
 
 def test_the_level_is_the_median_of_the_10_seconds_ending_at_the_time():
