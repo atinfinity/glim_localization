@@ -803,6 +803,39 @@ TEST(ImuCoverageTest, GapDefinitionBoundaries) {
   EXPECT_EQ(check(std::nullopt, -1.0, -0.9, 0.05).kind, ImuCoverage::GAP);  // Leading hole
 }
 
+TEST(ImuCoverageTest, TheWindowEndsAtAScanEndBeforeTheStamp) {
+  // Pins the current behavior for malformed input (the scan ends before the stamp), not a wish.
+  // Frame stamp 1.10 s, scan end 1.00 s: the holes and the missing data after the scan end are not seen here
+  const auto samples = [](int to, int hole_begin = 0, int hole_end = 0) {
+    std::vector<double> stamps;
+    for (int i = 0; i <= to; i++) {
+      if (i <= hole_begin || i >= hole_end) {
+        stamps.push_back(i * 0.01);
+      }
+    }
+    return stamps;
+  };
+  const double frame = 110 * 0.01;
+  const double end = 100 * 0.01;
+  const auto check = [&](const std::vector<double>& stamps, std::optional<double> last) {
+    return check_imu_coverage(stamps.size(), [&](size_t k) { return stamps[k]; }, last, frame, end, 0.05);
+  };
+  EXPECT_EQ(check(samples(200, 102, 108), 0.9).kind, ImuCoverage::OK);
+  EXPECT_EQ(check(samples(200, 107, 113), 0.9).kind, ImuCoverage::OK);  // Across the stamp
+  EXPECT_EQ(check(samples(105), 0.9).kind, ImuCoverage::OK);
+  EXPECT_EQ(check(samples(99), 0.9).kind, ImuCoverage::INCOMPLETE);
+  const auto gap = check(samples(200, 96, 102), 0.9);  // Across the scan end
+  EXPECT_EQ(gap.kind, ImuCoverage::GAP);
+  EXPECT_NEAR(gap.gap_seconds, 0.06, 1e-9);
+
+  // Before the first pose (own_scan_coverage passes the stamp of the frame as the last one) and without a last pose
+  EXPECT_EQ(check(samples(200, 107, 113), frame).kind, ImuCoverage::TOO_FEW_SAMPLES);
+  EXPECT_EQ(check(samples(200, 107, 113), std::nullopt).kind, ImuCoverage::OK);
+
+  // The samples are counted up to the stamp: 11 of them, 1 up to the scan end
+  EXPECT_EQ(check(samples(200), 0.995).kind, ImuCoverage::OK);
+}
+
 TEST(TrackingRatioTest, GateBoundary) {
   const auto record = [](LocalizationState state, ReplayResult result = ReplayResult::ESTIMATED) {
     ReplayFrameRecord r;
@@ -1724,6 +1757,57 @@ TEST_F(ReplayRunnerTest, AGapInsideTheFirstFramesScanDropsItWithoutAReset) {
   EXPECT_EQ(run.odometry->status().reset_count, 0);
   EXPECT_EQ(run.odometry->first_pose_imu_drops(), 1u);
   EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-9);
+  EXPECT_TRUE(queue_and_history_agree(*run.odometry));
+}
+
+TEST_F(ReplayRunnerTest, AFirstFrameWhoseScanEndsBeforeAHoleAtItsStampGetsAPoseAndASelfResetFollows) {
+  // Pins the current behavior for malformed input (every scan ends 0.06 s before its stamp), not a wish.
+  // The hole from 2.98 s to 3.06 s starts after the scan end of the frame at 3.0 s
+  const auto dataset = make_variant("leading_frames_early_end", frames_from_three_seconds(*dataset_));
+  const auto run = run_probe(dataset, [](ProbeOdometry& o) {
+    o.imu_hook = imu_hole_seen_from_the_start(2.98, 3.06);
+    o.frame_hook = [](const glim::PreprocessedFrame::Ptr& frame) { frame->scan_end_time = frame->stamp - 0.06; };
+  });
+  for (const auto& record : run.records) {
+    const double t = record.stamp_ns * 1e-9;
+    EXPECT_NE(record.state, LocalizationState::LOST) << t;
+    if (t > 3.0 - 1e-6) {
+      const bool dropped = std::abs(t - 3.1) < 1e-6;
+      EXPECT_EQ(record.result, dropped ? ReplayResult::DROPPED : ReplayResult::ESTIMATED) << t;
+      EXPECT_EQ(record.reset_count, t > 3.15 ? 1 : 0) << t;
+    }
+  }
+  ASSERT_NE(record_for(run.records, 3.0), nullptr);
+  EXPECT_EQ(run.odometry->status().last_reset_reason, ResetReason::IMU_GAP);
+  EXPECT_EQ(run.odometry->first_pose_imu_drops(), 0u);
+  EXPECT_EQ(run.odometry->hold_check_trips(), 0u);
+  EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-6);
+  EXPECT_TRUE(queue_and_history_agree(*run.odometry));
+}
+
+TEST_F(ReplayRunnerTest, AHoleBetweenAnEarlyScanEndAndTheStampGoesLostThroughTheHoldCheck) {
+  // Pins the current behavior for malformed input, not a wish: the scan of the frame at 4.0 s ends at 3.94 s and no sample
+  // arrives in (3.94, 4.00). The history check does not see the hole, the check on the upstream queue does
+  const auto run = run_probe(*dataset_, [](ProbeOdometry& o) {
+    o.imu_hook = imu_without(3.94, 4.0);
+    o.frame_hook = [](const glim::PreprocessedFrame::Ptr& frame) {
+      if (std::abs(frame->stamp - 4.0) < 1e-6) {
+        frame->scan_end_time = 3.94;
+      }
+    };
+  });
+  ASSERT_NE(record_for(run.records, 4.0), nullptr);
+  for (const auto& record : run.records) {
+    if (record.stamp_ns * 1e-9 > 4.0 - 1e-6) {
+      EXPECT_EQ(record.result, ReplayResult::DROPPED) << record.stamp_ns;
+      EXPECT_EQ(record.state, LocalizationState::LOST) << record.stamp_ns;
+    } else {
+      EXPECT_NE(record.state, LocalizationState::LOST) << record.stamp_ns;
+    }
+  }
+  EXPECT_EQ(run.odometry->hold_check_trips(), 1u);
+  EXPECT_EQ(run.odometry->status().reset_count, 0);
+  EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-6);  // No pose across the hole
   EXPECT_TRUE(queue_and_history_agree(*run.odometry));
 }
 
