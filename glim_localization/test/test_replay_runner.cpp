@@ -1862,6 +1862,146 @@ TEST_F(ReplayRunnerTest, AnExternalResetWhileTheNextFrameIsLeadingAppliesOnceAtT
   }
 }
 
+namespace {
+
+/// The statuses emitted while it lives
+class StatusCapture {
+public:
+  StatusCapture() : id_(LocalizationCallbacks::on_status.add([this](const LocalizationStatus& s) { all.push_back(s); })) {}
+  ~StatusCapture() { LocalizationCallbacks::on_status.remove(id_); }
+  std::vector<LocalizationStatus> all;
+
+private:
+  int id_;
+};
+
+}  // namespace
+
+TEST_F(ReplayRunnerTest, EachFrameDroppedBeforeTheFirstPoseEmitsOneStatusWithItsStampAndTheCount) {
+  // The IMU starts at 3.27 s: the frames at 3.0, 3.1 and 3.2 s are dropped and the one at 3.3 s is the first pose.
+  // Later, a gap after the first pose (3.52 to 3.68 s) drops frames too, with no such status.
+  const auto dataset = make_variant("wait_status", frames_from_three_seconds(*dataset_));
+  StatusCapture statuses;
+  std::vector<LocalizationStatus> stored;  // status() after each frame that gave no pose, before the first one
+  bool posed = false;
+  const auto run = run_probe(
+    dataset,
+    [](ProbeOdometry& o) {
+      auto start = imu_starting_at(3.27);
+      auto hole = imu_without(3.52, 3.68);
+      o.imu_hook = [start, hole](double stamp, const Forward& forward) {
+        start(stamp, [&](double s) { hole(s, forward); });
+      };
+    },
+    [&](ProbeOdometry& odometry, const ReplayFrameRecord& record) {
+      posed |= record.result == ReplayResult::ESTIMATED;
+      if (!posed) {
+        stored.push_back(odometry.status());
+      }
+    });
+  const auto* first = record_for(run.records, 3.3);
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(first->result, ReplayResult::ESTIMATED);
+
+  ASSERT_GE(statuses.all.size(), 4u);
+  for (int i = 0; i < 3; i++) {
+    SCOPED_TRACE(i);
+    const auto& status = statuses.all[i];
+    EXPECT_EQ(status.state, LocalizationState::INITIALIZING);
+    EXPECT_NEAR(status.stamp, 3.0 + 0.1 * i, 1e-6);
+    EXPECT_EQ(status.frame_id, -1);
+    EXPECT_EQ(status.first_pose_wait_drops, i + 1);
+    EXPECT_EQ(status.reset_count, 0);
+    EXPECT_EQ(status.num_map_factors, 0);
+    EXPECT_EQ(status.processing_time, 0.0);
+  }
+  // The first pose has the usual status
+  EXPECT_NEAR(statuses.all[3].stamp, 3.3, 1e-6);
+  EXPECT_EQ(statuses.all[3].frame_id, 0);
+  EXPECT_GT(statuses.all[3].processing_time, 0.0);
+  // One status per pose and per reset after the wait, all with 0
+  const auto poses = std::count_if(run.records.begin(), run.records.end(), [](const auto& r) { return r.result == ReplayResult::ESTIMATED; });
+  EXPECT_GT(run.records.size(), static_cast<size_t>(poses) + 3u);  // The gap after the first pose dropped frames
+  EXPECT_EQ(run.odometry->status().reset_count, 1);
+  EXPECT_EQ(statuses.all.size(), static_cast<size_t>(poses) + 3u + 1u);
+  for (size_t i = 3; i < statuses.all.size(); i++) {
+    EXPECT_EQ(statuses.all[i].first_pose_wait_drops, 0) << i;
+  }
+  // status() keeps the stamp and the state of before the wait; only the counter is stored
+  ASSERT_EQ(stored.size(), 3u);
+  for (size_t i = 0; i < stored.size(); i++) {
+    EXPECT_EQ(stored[i].stamp, 0.0) << i;
+    EXPECT_EQ(stored[i].state, LocalizationState::INITIALIZING) << i;
+    EXPECT_EQ(stored[i].frame_id, -1) << i;
+    EXPECT_EQ(stored[i].first_pose_wait_drops, static_cast<int>(i) + 1) << i;
+  }
+}
+
+TEST_F(ReplayRunnerTest, AnExternalResetDuringTheWaitRestartsTheCountOfTheStatus) {
+  // The frames at 3.0 and 3.1 s are dropped, reset() is applied at the frame at 3.2 s, which is dropped too
+  const auto dataset = make_variant("wait_status_reset", frames_from_three_seconds(*dataset_));
+  StatusCapture statuses;
+  double stored_stamp = 0.0;
+  const auto run = run_probe(
+    dataset,
+    [](ProbeOdometry& o) { o.imu_hook = imu_starting_at(3.27); },
+    [&](ProbeOdometry& odometry, const ReplayFrameRecord& record) {
+      if (record.stamp_ns == 3100000000) {
+        EXPECT_TRUE(odometry.reset(synthetic_T_world_imu(3.3) * initial_error(), synthetic_v_world_imu(3.3), 3.15));
+      } else if (record.stamp_ns == 3200000000) {
+        stored_stamp = odometry.status().stamp;
+      }
+    });
+  expect_first_pose_at(run.records, 3.0, 3.3);
+  ASSERT_GE(statuses.all.size(), 5u);
+  std::vector<int> drops;
+  for (size_t i = 0; i < 5; i++) {
+    drops.push_back(statuses.all[i].first_pose_wait_drops);
+  }
+  EXPECT_EQ(drops, (std::vector<int>{1, 2, 0, 1, 0}));  // Two drops, the reset, one drop, the first pose
+  EXPECT_NEAR(statuses.all[2].stamp, 3.15, 1e-9);
+  EXPECT_EQ(statuses.all[2].reset_count, 1);
+  EXPECT_NEAR(statuses.all[3].stamp, 3.2, 1e-6);
+  EXPECT_EQ(statuses.all[3].reset_count, 1);
+  EXPECT_EQ(statuses.all[3].last_reset_reason, ResetReason::EXTERNAL);
+  EXPECT_EQ(statuses.all[4].frame_id, 0);
+  EXPECT_EQ(stored_stamp, 3.15);  // Not the stamp of the dropped frame
+}
+
+TEST_F(ReplayRunnerTest, ASearchRejectedAfterAWaitAndADropAfterItReportTheState) {
+  // The frame at 3.0 s is dropped, the yaw search rejects the pose (50 m off) at the one at 3.1 s, and a hole at 5.0 s
+  // drops one more frame: the state stays LOST, and only the dropped frames carry the counter.
+  auto params = perturbed_start_params();
+  params.init_yaw_search.enabled = true;
+  params.init_yaw_search.time_budget = 1e6;
+  params.init_T_world_imu.translation().x() += 50.0;
+  auto variant = frames_from_three_seconds(*dataset_, 0.1);
+  variant.num_frames = 60;
+  const auto dataset = make_variant("wait_status_rejected", variant);
+  StatusCapture statuses;
+  const auto run = run_probe(
+    dataset,
+    [](ProbeOdometry& o) {
+      auto start = imu_starting_at(3.07);
+      auto hole = imu_without(5.02, 5.09);
+      o.imu_hook = [start, hole](double stamp, const Forward& forward) {
+        start(stamp, [&](double s) { hole(s, forward); });
+      };
+    },
+    nullptr,
+    ReplayOptions(),
+    params);
+  ASSERT_EQ(statuses.all.size(), 3u);
+  EXPECT_EQ(statuses.all[0].first_pose_wait_drops, 1);
+  EXPECT_EQ(statuses.all[0].state, LocalizationState::INITIALIZING);
+  EXPECT_EQ(statuses.all[1].first_pose_wait_drops, 0);
+  EXPECT_EQ(statuses.all[1].state, LocalizationState::LOST);
+  EXPECT_EQ(statuses.all[1].init_search, InitSearchResult::REJECTED);
+  EXPECT_EQ(statuses.all[2].first_pose_wait_drops, 2);
+  EXPECT_EQ(statuses.all[2].state, LocalizationState::LOST);
+  EXPECT_NEAR(statuses.all[2].stamp, 5.0, 1e-6);
+}
+
 TEST_F(ReplayRunnerTest, WithoutAnyImuTheFirstFrameStillGetsAPoseAsBefore) {
   // Pins the unchanged behaviour: no history means INCOMPLETE, which is not a gap. The first frame has a pose, the next
   // ones are dropped for the missing IMU data and the odometry goes LOST once the hold exceeds imu_gap_reset_max.
