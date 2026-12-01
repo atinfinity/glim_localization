@@ -245,3 +245,70 @@ def test_the_diag_line_has_the_state_and_the_counts_and_nothing_for_other_entrie
     assert diag_log.entry_from_status({"state": "TRACKING", "num_tiles": "3"}, 5) == {"recv_ns": 5, "state": "TRACKING"}
     assert diag_log.entry_from_status({"received": "10", "missing_by_stamp": "2"}, 5) == {"recv_ns": 5, "received": 10, "missing_by_stamp": 2}
     assert diag_log.entry_from_status({"received": "x"}, 5) is None and diag_log.entry_from_status({}, 5) is None
+
+
+# --- gaps of the series, the final diagnostics entry, a restart, a bad ATE (review of f163f38) ----------------------------------
+
+def without_rss(run_diag, lo, hi):
+    """The run without the RSS samples with lo < t < hi (data seconds)."""
+    run, diag = run_diag
+    return {**run, "rss": [(ns, kb) for ns, kb in run["rss"] if not lo < (ns - ORIGIN) / 1e9 < hi]}, diag
+
+
+def test_an_rss_gap_of_10_s_in_a_block_passes_and_more_is_invalid_also_at_the_block_edges():
+    assert judge(without_rss(make_run(), 1000, 1010))["outcome"] == "bounded"     # samples at 1000 and 1010: 10 s
+    result = judge(without_rss(make_run(), 1000, 1011))                            # 11 s
+    assert result["outcome"] == "invalid" and "gap of 11.0 s between RSS samples" in result["reasons"][0]
+    assert judge(without_rss(make_run(), 1200, 1211))["outcome"] == "invalid"     # across the block edge at 1200: counts in both blocks
+    assert judge(without_rss(make_run(), -1, 9))["outcome"] == "bounded"          # block 0 starts at the first cloud: 0 to 10
+    assert judge(without_rss(make_run(), -1, 11))["outcome"] == "invalid"         # the first sample 11 s after the start of block 0
+
+
+def test_one_rss_sample_per_block_cannot_hide_a_leak():
+    run, diag = make_run(rss=lambda t: 900.0 + 0.5 * t)
+    thin = {**run, "rss": [(ns, kb) for ns, kb in run["rss"] if not 3001 <= (ns - ORIGIN) / 1e9 < 3590]}
+    assert judge((run, diag))["outcome"] == "grows"
+    assert judge((thin, diag))["outcome"] == "invalid"
+
+
+def test_a_diagnostics_log_that_ends_early_is_invalid_even_without_a_lost():
+    run, diag = make_run(lost_at=set(range(3002, 3599)))
+    short = [e for e in diag if (e["recv_ns"] - ORIGIN) / 1e9 < 3001]       # the logger died at 3001 s, before the LOST
+    result = judge((run, short))
+    assert result["outcome"] == "invalid" and any("between diagnostics entries" in r for r in result["reasons"])
+    assert judge((run, diag))["outcome"] == "invalid"                       # with the LOST in the log: invalid for that
+
+
+def test_a_run_of_the_clouds_with_a_gap_in_a_block_is_invalid_at_10_s_and_not_at_9():
+    def cut(lo, hi):
+        run, diag = make_run(hz=1)
+        gone = {s for s, r in run["clouds"] if lo < (r - ORIGIN) / 1e9 < hi}
+        return {**run, "clouds": [c for c in run["clouds"] if c[0] not in gone], "poses": [p for p in run["poses"] if p[0] not in gone]}, diag
+    assert judge(cut(1800, 1810))["outcome"] == "bounded"  # a 10 s gap (clouds at 1800 and 1810)
+    result = judge(cut(1800, 1811))
+    assert result["outcome"] == "invalid" and any("between clouds" in r for r in result["reasons"])
+
+
+def test_a_received_count_that_goes_backwards_is_invalid():
+    run, diag = make_run()
+    for e in diag:
+        if e["recv_ns"] > ORIGIN + 2000e9:
+            e["received"] -= 3990                               # the node restarted and counts from zero
+    result = judge((run, diag))
+    assert result["outcome"] == "invalid" and any("goes backwards" in r for r in result["reasons"])
+
+
+@pytest.mark.parametrize("ate", [(float("nan"), 0.1), (0.01, float("nan")), (float("inf"), 0.1)])
+def test_an_ate_that_is_not_a_number_is_invalid(ate):
+    result = judge(make_run(), ate=ate)
+    assert result["outcome"] == "invalid" and any("not a finite number" in r for r in result["reasons"])
+
+
+def test_the_last_block_and_the_totals_take_the_final_diagnostics_entry():
+    run, diag = make_run()
+    diag.append({"recv_ns": ORIGIN + int(3599.9e9), "received": 7200, "missing_by_stamp": 4})   # the last entry of the log, at the end of block 5
+    diag.append({"recv_ns": ORIGIN + int(3600.4e9), "received": 7203, "missing_by_stamp": 5})   # after the end of the last block
+    result = judge((run, diag))
+    assert result["received_total"] == 7203 and result["missing_by_stamp_total"] == 5
+    assert result["blocks"][-1]["received_total"] == 7203 and result["blocks"][-1]["missing_by_stamp_total"] == 5
+    assert sum(b["received_in_block"] for b in result["blocks"]) == 7203

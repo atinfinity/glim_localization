@@ -226,6 +226,7 @@ NODE_ATE_TRANS_M = 0.1
 NODE_ATE_ROT_DEG = 1.0
 NODE_STAMP_TOL_NS = 1000000
 NODE_END_SLACK_S = 10
+NODE_MAX_GAP_S = 10  # in every block: the largest gap of RSS samples, diagnostics entries and clouds, edges included
 
 
 class Invalid(Exception):
@@ -314,6 +315,12 @@ def percentile(values, q):
     return v[lo] + (v[hi] - v[lo]) * (k - lo)
 
 
+def largest_gap(times, lo, hi):
+    """The largest gap of the sorted times inside [lo, hi), counting the two edges of the interval as points."""
+    pts = [lo] + sorted(t for t in times if lo <= t < hi) + [hi]
+    return max(b - a for a, b in zip(pts, pts[1:]))
+
+
 def judge_node(run, diag, ate, mode="hour", rate=1.0):
     """The rule and the validity gate on one run (see the docstring). Returns a dict with "outcome" and "reasons"."""
     block_s, count = NODE_MODES[mode]
@@ -328,6 +335,17 @@ def judge_node(run, diag, ate, mode="hour", rate=1.0):
     data_t = lambda ns: (ns - origin) / 1e9 * rate
     if run["node_exited"]:
         reasons.append("the node exited during the run")
+    if not all(math.isfinite(v) for v in ate):
+        reasons.append(f"ATE is not a finite number ({ate[0]}, {ate[1]})")
+    final_counted = [e for e in diag if e.get("received") is not None]
+    if any(b["received"] < a["received"] for a, b in zip(final_counted, final_counted[1:])):
+        reasons.append("the received count of the diagnostics goes backwards (the node restarted?)")
+    final = final_counted[-1] if final_counted else None
+    result["received_total"] = final["received"] if final else None
+    result["missing_by_stamp_total"] = final.get("missing_by_stamp") if final else None
+    rss_times = [data_t(ns) for ns, _ in run["rss"]]
+    cloud_times = [data_t(recv) for _, recv in run["clouds"]]
+    diag_times = [data_t(e["recv_ns"]) for e in diag]
     series = [(data_t(ns), kb) for ns, kb in run["rss"] if data_t(ns) >= 0]
     seconds = per_second(series)
     paired = pose_receive_times(run["clouds"], run["poses"])
@@ -345,7 +363,8 @@ def judge_node(run, diag, ate, mode="hour", rate=1.0):
         values = [v for s, v in seconds if lo <= s < hi]
         entries = [e for e in diag if lo <= data_t(e["recv_ns"]) < hi]
         states = [e["state"] for e in entries if "state" in e]
-        counted = [e for e in diag if data_t(e["recv_ns"]) < hi and e.get("received") is not None]
+        # the last block takes the FINAL entry of the log, the others the last one before their end
+        counted = [e for e in final_counted if b == count - 1 or data_t(e["recv_ns"]) < hi]
         received = counted[-1]["received"] if counted else None
         block = {"block": b, "scans": len(in_block), "scans_with_pose": sum(p is not None for p in in_block),
                  "rss_max_mib": max(values) / 1024.0 if values else None, "rss_seconds": len(values),
@@ -371,6 +390,11 @@ def judge_node(run, diag, ate, mode="hour", rate=1.0):
             reasons.append(f"block {b}: the status was LOST {block['lost_states']} times")
         if received is None:
             reasons.append(f"block {b}: no received count in the diagnostics")
+        for what, times in (("RSS samples", rss_times), ("diagnostics entries", diag_times), ("clouds", cloud_times)):
+            gap = largest_gap(times, lo, hi)
+            block["largest_gap_" + what.split()[0].lower() + "_s"] = gap
+            if gap > NODE_MAX_GAP_S:
+                reasons.append(f"block {b}: a gap of {gap:.1f} s between {what} (edges included, limit {NODE_MAX_GAP_S} s)")
     if ate[0] > NODE_ATE_TRANS_M or ate[1] > NODE_ATE_ROT_DEG:
         reasons.append(f"ATE max {ate[0]:.4f} m / {ate[1]:.3f} deg is above {NODE_ATE_TRANS_M} m / {NODE_ATE_ROT_DEG} deg")
     result["ate_max_m_deg"] = list(ate)
