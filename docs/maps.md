@@ -45,7 +45,7 @@ Measured on one machine (arm64 Docker, 8 CPUs), every file of the map compared (
 
 This is two scenes, one machine and one build; other machines, compilers and libraries may round differently. Maps that an earlier `map_compiler` wrote with several threads and `--voxel-size` above 0 hold the same points in another order, with differences in the last bits, so compiling again gives other files; they stay valid and do not need to be compiled again. Maps written with `--num-threads 1` come out the same.
 
-A compile with the default threads took 1.25 to 1.29 times as long as before on clouds of 0.7, 15 and 20 million points (for 20 million 5.9 s instead of 4.6 s, peak memory unchanged at 5.4 GB; rough numbers of Docker on a Mac). [Details](progress/2026-12-01-map-compiler-reproducible.md), [earlier measurements](progress/2026-11-30-map-compiler-threads.md).
+A compile with the default threads took 1.25 to 1.29 times as long as before on clouds of 0.7, 15 and 20 million points (for 20 million 5.9 s instead of 4.6 s, peak memory about the same, 5.3 GiB; rough numbers of Docker on a Mac). [Details](progress/2026-12-01-map-compiler-reproducible.md), [earlier measurements](progress/2026-11-30-map-compiler-threads.md).
 
 ## Recomputing covariances of a GLIM dump
 

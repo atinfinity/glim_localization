@@ -19,11 +19,11 @@
   - Mutants, 10 runs each: grid with `num_threads`, with 2 threads, with 8 threads while the log says 1; `num_threads` forced to 1; the option ignored; the log values swapped; the test reading only the index file: all killed. Comparing the sizes only, with the first mutant, still failed 9 of 10, so the bytes are what make it reliable. Survived: the covariance call fixed to 1 thread, which changes the time only.
 - **Time**: wall time and peak RSS, `--grid-size 50 --voxel-size 0.1`, default threads (8), main and branch interleaved, one uncounted compile of each, then 3 each. Docker on a Mac, rough; 1-minute load in the VM 1.2 to 5.3 (the host was at 2.8 to 4.1), no other container, no swap. Clouds: 400 x 400 m ground and walls from `make_synthetic_cloud.py` (seed 106), and the room.
 
-  | Cloud | main, s | branch, s | Ratio of the medians | Peak RSS main / branch, MB |
+  | Cloud | main, s | branch, s | Ratio of the medians | Peak RSS main / branch, MiB |
   | --- | --- | --- | --- | --- |
   | room, 0.66 M | 0.08, 0.08, 0.08 | 0.10, 0.10, 0.10 | 1.25 (0.01 s resolution) | 155 / 156 |
   | 15 M | 3.64, 3.61, 3.69 | 4.55, 4.61, 4.60 | 1.26 | 4293 / 4297 |
   | 20 M | 4.75, 4.58, 4.53 | 5.90, 5.84, 6.01 | 1.29 | 5385 / 5376 |
 
-  The limit fixed beforehand was 1.5 on the large cloud; the prediction was below 1.3. The plan was 20 M if it fits, otherwise the largest size that stays under about 5 GB. 20 M peaked at 5.4 GB without swapping, so both 20 M and 15 M were measured. With `--num-threads 1` on 15 M one compile of each, after a warm-up, took 13.7 s (main) and 13.6 s (branch).
+  The limit fixed beforehand was 1.5 on the large cloud; the prediction was below 1.3. The plan was 20 M if it fits, otherwise the largest size that stays under about 5 GB. 20 M peaked at 5.3 GiB without swapping, so both 20 M and 15 M were measured. With `--num-threads 1` on 15 M one compile of each, after a warm-up, took 13.7 s (main) and 13.6 s (branch).
 - **Open**: not measured on amd64 or with other libraries; the maps of one build are compared, not of two machines. The simulation scripts still pass `--num-threads 1`, which they no longer need for the bytes by these measurements.
