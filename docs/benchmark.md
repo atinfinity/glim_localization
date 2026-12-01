@@ -154,7 +154,7 @@ The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - one tuned setting per method, and throughput (playback as fast as possible);
 - whether the RSS of glim_localization is bounded on long runs, and what grows;
 - the cause of glim_localization's periodic stalls;
-- the scans that the node loses before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)).
+- the scans that the node loses before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)): a [second experiment](progress/2026-12-01-points-qos-experiment.md) found which settings the loss follows in this setup; the rows keep the shipped QoS.
 
 **Changed maps:** the tool above exists, but there is no map table. Two sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered), so nothing is concluded from them; [#111](https://github.com/atinfinity/glim_localization/issues/111) stays open behind [#129](https://github.com/atinfinity/glim_localization/issues/129).
 
