@@ -59,7 +59,8 @@ private:
 
 /// The largest number of tiles whose world bounding boxes are within radius of the centre of one tile's bounding box
 /// (the box distance of MapManager::query, the radius included). 0 without tiles, or for a radius that is not positive
-/// and finite. Above 2000 tiles, 2000 of the centres are tested, spread evenly over the order of `tiles`.
+/// and finite. Above 2000 tiles, 2000 of the centres are tested, spread evenly over the order of `tiles`,
+/// so a dense region smaller than that step can be missed.
 int max_tiles_within(const std::vector<MapTile::ConstPtr>& tiles, double radius);
 
 }  // namespace glim_localization
