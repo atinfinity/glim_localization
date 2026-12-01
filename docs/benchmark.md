@@ -77,12 +77,12 @@ The rule below holds for every run, with or without maps, and is a change of the
 
 ### Session validity
 
-For a session on changed maps, `compare_methods.py --maps` reads the result files and says `valid`, `INVALID` or `CANNOT BE JUDGED` (the last two exit 3, and nothing is concluded):
+For a session on changed maps, `compare_methods.py --maps` reads the result files and says `valid`, `INVALID` or `CANNOT BE JUDGED` (the last two exit 3, and nothing is concluded). With an `error` run and neither of the last two it says `NOT COMPLETE`; any `error` run exits 1:
 - **Conditions:** no foreign container before any run (`foreign_containers` of `host.json`), and every run started with the 1 minute load below the limit (`loads`, `load_limit`).
 - **`same`:** every run of every method is `pass` or `incomplete`.
 - **Enough runs:** a run not started for load is tried once more at the end. The session is void if a `same` cell has fewer than 3 runs, or if more than 6 runs were not started at the first attempt. Any other cell with fewer than 3 runs shows its n in the table (`n = 2`), so a session started with fewer than 3 runs is never valid.
 - **Outcomes and tracked share stay over all scans.** Beside them the glim_localization rows have "Not received" and "Received, no pose" ([below](#metrics)); the baseline publishes no such count. An `incomplete` glim_localization run with at most 1 scan received without a pose is named `incomplete: transport loss`, not a tracking failure on that map; with more than 1 it is a failure, and with an unknown count it is not named. The outcome stays `incomplete` in the counts, and ATE stays only where every run kept tracking.
-- **Not judged, never silently valid:** `host.json` without `expected_containers`, `load_limit` or a usable `loads` list (old result files), a run without its load record, or no passing glim_localization run on `same` for the shifted control (it uses the first one that passed).
+- **Not judged, never silently valid:** `host.json` without `expected_containers`, `load_limit` or a usable `loads` list (old result files), a measured run without its load record, `runs`, `methods` or `variants` not in `host.json`, or no passing glim_localization run on `same` for the shifted control (it uses the first one that passed).
 
 > [!NOTE]
 > This replaces an earlier rule (every method passes on `same` with at least 95 % of the scans answered). The shipped QoS alone loses 20 to 47 of 601 scans on a quiet host ([#129](https://github.com/atinfinity/glim_localization/issues/129)), so that rule would void a quiet session. It was changed after two sessions, which stay invalid, and before any further data.
