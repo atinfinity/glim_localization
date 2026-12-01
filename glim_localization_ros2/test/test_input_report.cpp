@@ -167,6 +167,17 @@ TEST(InputReport, AStampThatGoesBackStartsTheWindowAfreshAndKeepsTheCounts) {
   EXPECT_EQ(s.missing_by_stamp, 3u);
 }
 
+TEST(InputReport, AnAdjacentSwapCountsTwoScansThatDidArrive) {
+  InputReport report;
+  feed(report, 0, 49);
+  feed(report, 51, 51);
+  feed(report, 50, 50);  // late: a step back
+  feed(report, 52, 100);
+  EXPECT_EQ(report.snapshot().received, 101u);
+  EXPECT_EQ(report.snapshot().stamp_gaps, 2u);  // a limit, not a feature
+  EXPECT_EQ(report.snapshot().missing_by_stamp, 2u);
+}
+
 TEST(InputReport, AClockThatJumpsForwardIsOneGapWithManyScans) {
   InputReport report;
   feed(report, 0, 50);
