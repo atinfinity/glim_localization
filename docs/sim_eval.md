@@ -126,7 +126,7 @@ SIM_WORLD=sim_eval_yard scripts/sim_eval.sh yard
 - **World** (`sim/worlds/sim_eval_yard.sdf`): 60 m x 40 m inside 2.5 m thick perimeter walls, from primitives only. Three blocks (one rotated), two wall pieces (all at least 2.5 m thick), three pillars and a low box fill the west and the middle; the part east of x = 44 m is an open area. The farthest wall corner is 66 m from the start, beyond the 50 m range of the LiDAR.
 - **Rig and profile:** the rig, the sensor model and the physics step are those of the room (a test compares them), and the profile is 60 s too: hold, accelerate to 2 m/s (the room: 1 m/s), east along y = 4 m, a 90 deg left turn, north along x = 42 m beside the open area, a 90 deg left turn, west along y = 34 m with one slalom, stop at about (5, 25). The rig has no collision, so a test integrates the path and requires more than 2 m to every piece.
 - **Differences from the room's chain:** a run of another world compiles the map with `map_compiler --num-threads 1` and replays with every `num_threads` key of the config set to 1 (as the scenario suites do), so that two replays are byte-identical; the room keeps its shipped settings.
-- **Acceptance** (existing rules): `check_data.py` passes; two replays are equal outside the timing columns (`scenarios.compare_runs`); exit 0; tracking ratio at least 0.9; error below 0.05 m from 3 s on (`evaluate.py --settle 3 --max-trans 0.05`). The numbers of the first recording are in the [progress entry](progress/2026-12-01-sim-second-world.md). The scenario suites, `bench_*` and the benchmark are tied to the room's path and do not take `SIM_WORLD`.
+- **Acceptance** (existing rules): `check_data.py` passes; two replays are equal outside the timing columns (`scenarios.compare_runs`); exit 0; tracking ratio at least 0.9; error below 0.05 m from 3 s on (`evaluate.py --settle 3 --max-trans 0.05`). The numbers of the first recording are in the [progress entry](progress/2026-12-01-sim-second-world.md). The scenario suites other than `drops` (which has a yard profile, see [Drops in the yard](#drops-in-the-yard)), `bench_*` and the benchmark are tied to the room's path and do not take `SIM_WORLD`.
 
 ## Map sensitivity (yard)
 
@@ -401,6 +401,36 @@ One recording (dataset sha256 `f5419d41...`), 601 frames, aarch64, one-thread co
 | `frames_*_5/10/30`, `keep_3`, `random_p10/p30` | pass in the evaluation limits, 0 resets, ATE max 0.0067 to 0.0079 m (whole run) |
 
 After a reset the states are INITIALIZING x4 then TRACKING. Time origin of all times below: the bag time of the first frame of the dataset (stamp 0; the first estimate is at 0.1 s). The "ATE max" of a run is the maximum over the whole run. For every completed run without a reset inside the turn it is at 26.9 s, except `keep_3` (27.0 s) and `keep_2` and `random_p30` (27.2 s); it is 0.0077 m in the baseline, so it does not measure the drop. The window of a drop is from the window start to 3 s after the window end. The maximum of the translation error in that window, for the 0.1, 0.3 and 0.45 s cases, is 0.0035 m at hold (the same as the baseline, at 3.6 s), 0.0039 to 0.0046 m at slalom (0.0045 m for 0.1 s and 0.0046 m for 0.3 s, both at 9.3 s, and 0.0039 m for 0.45 s; before #117 the 0.3 s case had 0.0052 m; the baseline has 0.0041 m at 9.3 s in the same window) and 0.0019 to 0.0028 m at t20 (the baseline has the same values in the same windows). The largest excess over the baseline at the same stamp inside these windows is 0.00042 m at hold, 0.00043 m at slalom (0.3 s; before #117 0.00105 m) and 0.00009 m at t20 (0.3 s; before #117 0.00006 m); these excesses are those of the dropout plus the reset together. Before #117 the turn differed because the reset held the orientation through the gap: with the gyro bridge the turn rows settle like the others. The 40 replays of a run (38 cases and the 2 baselines) add up to 630 s and 625 s of replay time in the two final runs and take about 6 minutes in all with 2 parallel jobs. A replay of the whole recording alone (the two baselines) took 15.95 to 16.44 s in the two final runs (16.2 to 17.8 s in the two earlier runs); the cases of 571 to 601 rows, two in parallel, took 19.2 to 27.4 s in the final runs (16.3 to 22.4 s in the earlier two; the machine was shared with other jobs).
+
+### Drops in the yard
+
+`scripts/sim_scenarios.sh <name> drops` takes a finished yard recording as it is (`SIM_WORLD=sim_eval_yard scripts/sim_eval.sh <name>` first). `PROFILES` in `sim/scripts/drops.py` holds what is tied to a world; the profile is chosen by the first ground-truth position, (3, 3, 1) for the room and (4, 4, 1) for the yard, and any other start is refused (exit 2); a recording that does not start at its world's start position (for example one cut after the motion began) was accepted by the room-only code and is refused now. A test compares each table with the `<segment>` list of its world file. The room's cases, arguments and pins are unchanged (a literal list in the tests, and its places and case list on a stored room recording are equal to those of the previous code); `results.json` of the yard has `places.profile`, that of the room has not.
+
+| Place | Segment time | Window |
+| --- | --- | --- |
+| hold | 1.0 s since the first frame | starts there |
+| ramp | 3.5 s (centre of the speed ramp 0 to 2 m/s over 3 s, 2 to 5 s, peak 1.05 m/s^2) | centred |
+| straight | 12.0 s since the first frame (5 to 19 s) | starts there |
+| turn | 22.0 s (centre of the first 90 deg bump, 19 to 25 s, peak 30 deg/s) | centred |
+| slalom | 44.0 s (centre of the sine segment, 39 to 49 s) | centred |
+
+44 cases: `control_nothing`, `imu_<place>_<dur>` for the five places (30), `abort_straight_0p3`, `frames_<turn|slalom>_<1|5|10|30>` (8), `keep_2`, `keep_3`, `random_p10`, `random_p30`. Durations, counts, margins and limits are those of the room. The pins are the room's at every place, the settle pin of the ramp included. The records of the `ramp` cases have `error_after_end_m`, the error of the first published estimate at or after the window end. That estimate is the first frame after the reset (state INITIALIZING), so it is after the registration against the map; it is not the error of the bridged pose.
+
+#### Result (2026-12-01)
+
+One yard recording (dataset sha256 `d462fffb...`), 601 frames, aarch64, one-thread config, one run of the suite (about 6 minutes with 2 parallel jobs). `base_a` equals `base_b` and the stored `run/` trajectory byte for byte (ATE max 0.0080 m); the control equals `base_a` in all five items. All 44 cases pass: 35 `pass` (34 with pins and the control) and 9 `recorded` (no pins).
+
+| Case group | Result |
+| --- | --- |
+| 0.02 s at all five places | exit 0, 0 resets, ATE max 0.0080 m (whole run, as the baseline) |
+| 0.1, 0.3, 0.45 s at hold, straight | exit 0, 1 reset, ATE max 0.0080 m, below 0.05 m 0.1, 0.1, 0.15 s after the window end |
+| 0.1, 0.3, 0.45 s at turn, slalom | exit 0, 1 reset, ATE max 0.0080 m, rotation max 0.07 deg (as the baseline), below 0.05 m 0.151, 0.151, 0.176 s after the window end |
+| 0.1, 0.3, 0.45 s at ramp | exit 0, 1 reset, ATE max 0.0082, 0.0080, 0.0095 m, below 0.05 m 0.151, 0.151, 0.176 s after the window end; error of the first estimate after the window end 0.0061, 0.0050, 0.0095 m (0.0075 m for 0.02 s, no reset) |
+| 0.6, 2.0 s at all places, `abort_straight_0p3` | exit 3, stopped before the gap |
+| `frames_*_1`, `keep_2` | pass, 0 resets |
+| `frames_*_5/10/30`, `keep_3`, `random_p10/p30` | pass in the evaluation limits, 0 resets, ATE max 0.0075 to 0.0080 m |
+
+The bridge keeps the body velocity and turns it with the gyro, from the last pose to the first clean frame (`bridge_with_gyro(..., frames.back()->stamp, frame->stamp)`). The frame at the first stamp after the window is dropped too, so the real spans are 0.3, 0.5 and 0.7 s for the 0.1, 0.3 and 0.45 s windows, not the window lengths. Integrating the scripted ramp over those spans, the bridged position is off by 0.047, 0.130 and 0.252 m and the velocity by 0.31, 0.52 and 0.72 m/s. (The prediction written before the run, 0.005, 0.047 and 0.106 m, used the window only; it was wrong as a model of the bridge, and `error_after_end_m` could not have measured it.) The estimate after the gap is after the registration and stays close to the baseline but not equal: against `base_a` at the same stamp the first estimate after the window differs by 0.97, 3.44 and 9.62 mm for 0.1, 0.3 and 0.45 s, growing with the gap and decaying within a few frames (0.45 s: 9.62, 1.80, 0.29, 0.17 mm); at the other places the first estimate differs by 0.8 mm at most. The ramp 0.45 s case has ATE max 0.0095 m against 0.0080 m of the baseline. One recording, one speed ramp, one seed. The settle times are the 10 Hz frame grid (first published estimate minus window end) and say nothing about the place; the rotation error is the baseline's.
 
 ### Degraded threshold (`calibrate_degraded`)
 
