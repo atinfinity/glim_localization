@@ -7,7 +7,8 @@
   bench_maps.py ref     <variant> <run dir>
   bench_maps.py count   <bag> <cloud topic>
   bench_maps.py finish  <run dir> <expected clouds> <node exited: 0|1>
-  bench_maps.py load    <out> <method> <run> <variant> <load before> <load after>
+  bench_maps.py load    <out> <method> <run> <variant> <load before> <load after> [--status <text>]
+  bench_maps.py foreign <out> <name>...
 
 <out> is the sim_eval.sh output directory; its scenarios/mapchange_maps/variants.json comes from
 scripts/sim_scenarios.sh <name> mapchange. <variants> is a comma list of variant names of world_variant.py;
@@ -27,7 +28,11 @@ baseline image).
 - finish (every run) removes resources.json, which marks the run as existing, unless clouds.csv has exactly the
   expected number of clouds (exit 1; any error does the same), and sets "node_exited" in it when the node died
   during the playback (scripts/compare_methods.py: outcome `stopped`).
-- load appends the load averages before and after a run to bench/host.json.
+- load appends the load averages before and after a run to bench/host.json ("loads", every run of the session;
+  <variant> is empty without maps and then null). With --status (a run that was not started: "not run: load")
+  the entry has "status" and the loads are those of the last reading before it gave up (after: []).
+- foreign writes the names of the unexpected (or missing) containers to host.json ("foreign_containers"), the
+  reason the session stopped (scripts/bench_session.sh).
 """
 import argparse
 import hashlib
@@ -211,13 +216,23 @@ def finish(run_dir, expected, node_exited):
         raise
 
 
-def add_load(out, method, run, variant, before, after):
+def update_host(out, change):
     path = os.path.join(out, "bench", "host.json")
     with open(path) as handle:
         host = json.load(handle)
-    host.setdefault("loads", []).append({"method": method, "run": int(run), "variant": variant,
-                                         "before": before, "after": after})
+    change(host)
     write_json(path, host)
+
+
+def add_load(out, method, run, variant, before, after, status=None):
+    entry = {"method": method, "run": int(run), "variant": variant or None, "before": before, "after": after}
+    if status:
+        entry["status"] = status
+    update_host(out, lambda host: host.setdefault("loads", []).append(entry))
+
+
+def add_foreign(out, names):
+    update_host(out, lambda host: host.__setitem__("foreign_containers", list(names)))
 
 
 def main(argv=None):
@@ -247,6 +262,10 @@ def main(argv=None):
     cmd = sub.add_parser("load")
     for arg in ("out", "method", "run", "variant", "before", "after"):
         cmd.add_argument(arg)
+    cmd.add_argument("--status")
+    cmd = sub.add_parser("foreign")
+    cmd.add_argument("out")
+    cmd.add_argument("names", nargs="+")
     args = parser.parse_args(argv)
     try:
         if args.command == "check":
@@ -262,8 +281,11 @@ def main(argv=None):
             print(count_messages(args.bag, args.topic))
         elif args.command == "finish":
             finish(args.run_dir, args.expected, args.node_exited)
+        elif args.command == "foreign":
+            add_foreign(args.out, args.names)
         else:
-            add_load(args.out, args.method, args.run, args.variant, args.before.split(), args.after.split())
+            add_load(args.out, args.method, args.run, args.variant, args.before.split(), args.after.split(),
+                     args.status)
     except SetupError as error:
         print(f"bench_maps: {error}", file=sys.stderr)
         return 2

@@ -361,6 +361,7 @@ def stop(*_):
     open(os.path.join(out, "clouds.csv"), "w").write("stamp_ns,recv_ns\n" + "".join(f"{i},{i}\n" for i in range(n)))
     open(os.path.join(out, "poses.csv"), "w").write("stamp_ns\n")
     json.dump({"pid": 1}, open(os.path.join(out, "resources.json"), "w"))
+    open(os.path.join(os.environ["STUB_DIR"], "recorder.args"), "w").write(" ".join(a))
     print("bench_recorder: done")
     sys.exit(0)
 signal.signal(signal.SIGTERM, stop)
@@ -480,6 +481,7 @@ def test_a_bad_variant_name_runs_nothing(rec, harness):
 DOCKER = """#!/bin/bash
 echo "$*" >> "$STUB_DIR/docker.log"
 [[ -z "$STUB_NO_IMAGE" || "$*" != "image inspect $STUB_NO_IMAGE" ]] || exit 1
+[[ "$1" != ps ]] || { [[ -z "$STUB_PS_FAIL" ]] || exit 1; l="$STUB_PS"; [[ -z "$STUB_PS_AFTER" || ! -s "$STUB_DIR/sleep.log" ]] || l="$STUB_PS_AFTER"; tr , '\n' <<< "$l"; exit 0; }
 [[ "$1" != image ]] || { echo sha256:abc; exit 0; }
 [[ -z "$STUB_CUDA_BUILD_FAIL" || "$*" != *build_cuda.log* ]] || exit 7
 [[ "$1" == compose ]] || exit 0
@@ -499,6 +501,7 @@ def session(tmp_path, rec):
 
     repo = tmp_path / "srepo"
     script(repo / "scripts" / "sim_benchmark.sh", open(os.path.join(REPO, "scripts", "sim_benchmark.sh")).read())
+    script(repo / "scripts" / "bench_session.sh", open(os.path.join(REPO, "scripts", "bench_session.sh")).read())
     script(repo / "sim" / "scripts" / "bench_maps.py", open(os.path.join(REPO, "sim", "scripts", "bench_maps.py")).read())
     shutil.copytree(rec, repo / "out" / "t")
     for f in (".sim_eval_out", "traj_gt.txt", "map_export.pcd"):
@@ -510,16 +513,23 @@ def session(tmp_path, rec):
     stubs.mkdir()
     script(bin_dir / "docker", DOCKER)
     script(bin_dir / "nvidia-smi", NVIDIA_SMI)
+    # sleep: no waiting; STUB_LOAD_FALL=<n> makes the load low after n polls
+    script(bin_dir / "sleep", "#!/bin/bash\necho \"$*\" >> \"$STUB_DIR/sleep.log\"\n"
+           "n=$(wc -l < \"$STUB_DIR/sleep.log\")\n"
+           "[[ -z \"$STUB_LOAD_FALL\" || \"$n\" -lt \"$STUB_LOAD_FALL\" ]] || echo '0.10 0.20 0.30 1/100 1' > \"$BENCH_LOADAVG\"\n")
     script(bin_dir / "nproc", "#!/bin/bash\necho 8\n")
     script(bin_dir / "lscpu", "#!/bin/bash\necho 'Model name: test cpu'\n")
     script(stubs / "pyrec", "#!/bin/bash\necho \"$@\" > \"$STUB_DIR/compare_args.txt\"\nexit ${STUB_COMPARE_EXIT:-0}\n")
+    (stubs / "loadavg").write_text("0.10 0.20 0.30 1/100 1\n")
     env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STUB_DIR=str(stubs), ROS_DOMAIN_ID="42",
-               GLIM_LOC_IMAGE="dev", GLIM_LOC_BASELINE_IMAGE="base", GLIM_LOC_CUDA_IMAGE="cuda")
-    for name in ("SIM_BENCH_GPU", "SIM_BENCH_GPU_ALLOW"):
+               GLIM_LOC_IMAGE="dev", GLIM_LOC_BASELINE_IMAGE="base", GLIM_LOC_CUDA_IMAGE="cuda",
+               BENCH_LOADAVG=str(stubs / "loadavg"), BENCH_LOAD_POLL="1")
+    for name in ("SIM_BENCH_GPU", "SIM_BENCH_GPU_ALLOW", "SIM_BENCH_LOAD_LIMIT", "SIM_BENCH_LOAD_WAIT",
+                 "SIM_BENCH_EXPECTED_CONTAINERS"):
         env.pop(name, None)
 
     def go(*args, **extra):
-        for name in ("docker.log", "idle.log"):
+        for name in ("docker.log", "idle.log", "sleep.log"):
             (stubs / name).unlink(missing_ok=True)
         done = subprocess.run(["bash", str(repo / "scripts" / "sim_benchmark.sh"), *args], env=dict(env, **extra),
                               capture_output=True, text=True, check=False, timeout=120)
@@ -537,7 +547,7 @@ def test_a_session_survives_a_failed_run_and_compares(session):
     assert len(runs) == 6  # (same, walls) x 3 methods: the failure did not end the session
     assert done.returncode == 1
     assert "FAILED: lidarloc on walls, run 1" in done.stderr
-    assert not any("bench_maps.py load" in line and "lidarloc 1 walls" in line for line in log)
+    assert not any(is_record(line) and "lidarloc 1 walls" in line for line in log)
     host = json.loads((stubs / "host.json").read_text())
     assert host["methods"] == ["glim", "lidarloc", "lidarloc_noimu"] and host["variants"] == ["same", "walls"]
     first_run = next(i for i, line in enumerate(log) if "bench_run.sh" in line)
@@ -579,7 +589,7 @@ def test_without_maps_the_compare_has_no_maps_option_and_host_json_no_variants(s
     assert done.returncode == 0, done.stderr
     assert "--maps" not in (stubs / "compare_args.txt").read_text()
     assert "variants" not in json.loads((stubs / "host.json").read_text())
-    assert not any("bench_maps.py" in line for line in log)
+    assert not any("bench_maps.py check" in line or "bench_maps.py prepare" in line for line in log)
 
 
 def test_unknown_maps_stop_before_anything_is_built(session):
@@ -595,6 +605,219 @@ def test_an_interrupt_or_a_failing_docker_stops_the_session(session, code):
     assert "STOPPED" in done.stderr
     assert len([line for line in log if "bench_run.sh" in line]) == 2  # glim, then the failing lidarloc
     assert not any("compare_methods.py" in line for line in log)
+
+
+HIGH = "3.50 2.00 1.00 4/100 1\n"
+
+
+def records(log, kind):
+    return [line for line in log if is_record(line) and f" _ {kind} " in line]
+
+
+def test_every_run_records_its_load_also_without_maps(session):
+    done, log, _ = session("t", "1")
+    assert done.returncode == 0, done.stderr
+    loads = records(log, "load")
+    assert [line.split(" _ load /ws/out/t ")[1].split()[:2] for line in loads] == [
+        ["glim", "1"], ["lidarloc", "1"], ["lidarloc_noimu", "1"]]
+    assert all("--status" not in line for line in loads)
+
+
+def test_a_loaded_host_does_not_start_a_run_and_the_session_says_so(session, tmp_path):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    done, log, stubs = session("t", "1", "walls", SIM_BENCH_LOAD_WAIT="3")
+    assert done.returncode == 1
+    assert not any("bench_run.sh" in line for line in log)
+    assert (stubs / "sleep.log").read_text().split() == ["1"] * 18  # 3 polls of 1 s before each of 6 runs, then it gives up
+    skipped = records(log, "load")
+    assert len(skipped) == 6 and all("--status not run: load" in line for line in skipped)
+    assert "NOT RUN" in done.stderr and "not run: load" in done.stderr
+    assert any("compare_methods.py" in line for line in log)  # the compare still shows what is missing
+
+
+def test_the_load_may_fall_while_it_waits(session, tmp_path):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    done, log, stubs = session("t", "1", SIM_BENCH_LOAD_WAIT="60", STUB_LOAD_FALL="2")
+    assert done.returncode == 0, done.stderr
+    assert len((stubs / "sleep.log").read_text().split()) == 2  # only before the first run
+    assert len([line for line in log if "bench_run.sh" in line]) == 3
+
+
+@pytest.mark.parametrize("limit, load, started", [("1.0", "0.99", True), ("1.0", "1.00", False), ("2.5", "2.40", True)])
+def test_the_limit_is_strict_and_set_per_session(session, tmp_path, limit, load, started):
+    (tmp_path / "sstubs" / "loadavg").write_text(f"{load} 0.1 0.1 1/1 1\n")
+    done, log, _ = session("t", "1", SIM_BENCH_LOAD_LIMIT=limit, SIM_BENCH_LOAD_WAIT="0")
+    assert any("bench_run.sh" in line for line in log) == started
+
+
+@pytest.mark.parametrize("extra", [{"SIM_BENCH_LOAD_WAIT": "301"}, {"SIM_BENCH_LOAD_WAIT": "x"}, {"SIM_BENCH_LOAD_LIMIT": "0"},
+                                   {"SIM_BENCH_LOAD_LIMIT": "1,0"}, {"SIM_BENCH_EXPECTED_CONTAINERS": "a b"}])
+def test_bad_session_settings_exit_2_before_anything_runs(session, extra):
+    done, log, _ = session("t", "1", **extra)
+    assert done.returncode == 2 and log == []
+
+
+def test_a_foreign_container_stops_the_session_and_is_only_listed(session):
+    done, log, _ = session("t", "1", "walls", STUB_PS="other_job,mine")
+    assert done.returncode == 6 and "STOPPED" in done.stderr
+    assert not any("bench_run.sh" in line or "compare_methods.py" in line for line in log)
+    (foreign,) = records(log, "foreign")
+    assert foreign.endswith(" _ foreign /ws/out/t other_job mine")
+    # it only lists: every call is a ps, an image or compose call, never stop, rm, kill
+    assert not any(line.split()[0] in ("stop", "rm", "kill", "restart", "pause") for line in log)
+
+
+def test_the_expected_set_must_be_equal_not_only_a_subset(session):
+    done, log, _ = session("t", "1", SIM_BENCH_EXPECTED_CONTAINERS="a,b", STUB_PS="a,b")
+    assert done.returncode == 0, done.stderr
+    done, log, _ = session("t", "1", SIM_BENCH_EXPECTED_CONTAINERS="a,b", STUB_PS="a")
+    assert done.returncode == 6 and records(log, "foreign")[0].endswith(" _ foreign /ws/out/t b")
+    assert "unexpected containers before glim run 1: missing b" in done.stderr
+
+
+def test_a_foreign_container_in_a_later_run_stops_there(session, tmp_path):
+    done, log, _ = session("t", "1", "walls", STUB_PS="")
+    assert done.returncode == 0
+    stub = tmp_path / "sbin" / "docker"
+    stub.write_text(stub.read_text().replace('tr , ', 'n=$(grep -c bench_run.sh "$STUB_DIR/docker.log"); [[ "$n" -lt 2 ]] || echo late; tr , '))
+    done, log, _ = session("t", "1", "walls")
+    assert done.returncode == 6
+    assert len([line for line in log if "bench_run.sh" in line]) == 2  # the check is before EVERY run
+
+
+def test_a_name_that_contains_an_expected_name_is_not_accepted(session):
+    done, log, _ = session("t", "1", SIM_BENCH_EXPECTED_CONTAINERS="a", STUB_PS="ab")
+    assert done.returncode == 6
+    assert records(log, "foreign")[0].endswith(" _ foreign /ws/out/t ab a")
+    assert "extra ab, missing a" in done.stderr
+
+
+def test_a_container_that_appears_during_the_load_wait_stops_the_session(session, tmp_path):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    done, log, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="60", STUB_LOAD_FALL="2", STUB_PS="", STUB_PS_AFTER="newjob")
+    assert done.returncode == 6
+    assert "unexpected containers after the wait glim run 1: extra newjob" in done.stderr
+    assert not any("bench_run.sh" in line for line in log)
+    assert records(log, "foreign")[0].endswith(" _ foreign /ws/out/t newjob")
+
+
+@pytest.mark.parametrize("text", ["", "\n", "abc 0.2 0.3 1/1 1\n", "0.1 0.2\n", "-1 0.2 0.3 1/1 1\n", "1e-3 0 0 1/1 1\n",
+                                  "0,5 0 0 1/1 1\n", ".5 0 0 1/1 1\n"])
+def test_a_load_that_cannot_be_read_stops_the_session(session, tmp_path, text):
+    (tmp_path / "sstubs" / "loadavg").write_text(text)
+    done, log, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="0")
+    assert done.returncode == 8 and "cannot be read" in done.stderr
+    assert not any("bench_run.sh" in line or "compare_methods.py" in line for line in log)
+
+
+@pytest.mark.parametrize("maps", [(), ("walls",)])
+def test_a_missing_load_file_stops_the_session(session, tmp_path, maps):
+    done, log, _ = session("t", "1", *maps, BENCH_LOADAVG=str(tmp_path / "nowhere"))
+    assert done.returncode == 8 and "STOPPED by exit 8" in done.stderr
+    assert not any("bench_run.sh" in line or "compare_methods.py" in line for line in log)
+
+
+def test_a_session_that_cannot_list_containers_does_not_go_on(session):
+    done, log, _ = session("t", "1", STUB_PS_FAIL="1")
+    assert done.returncode == 125 and not any("bench_run.sh" in line for line in log)
+
+
+def test_the_limits_and_the_expected_set_are_in_host_json(session):
+    done, _, stubs = session("t", "1", SIM_BENCH_LOAD_LIMIT="0.5", SIM_BENCH_LOAD_WAIT="120",
+                             SIM_BENCH_EXPECTED_CONTAINERS="a,b", STUB_PS="a,b")
+    host = json.loads((stubs / "host.json").read_text())
+    assert (host["load_limit"], host["load_wait_s"], host["expected_containers"]) == (0.5, 120, ["a", "b"])
+
+
+def test_load_records_a_run_that_did_not_start_and_a_plain_run(rec):
+    (rec / "bench").mkdir()
+    (rec / "bench" / "host.json").write_text("{}")
+    assert main("load", rec, "glim", 2, "", "3.5 2.0 1.0", "", "--status", "not run: load") == 0
+    assert main("load", rec, "glim", 2, "", "0.1 0.2 0.3", "0.4 0.2 0.3") == 0
+    first, second = json.loads((rec / "bench" / "host.json").read_text())["loads"]
+    assert first == {"method": "glim", "run": 2, "variant": None, "before": ["3.5", "2.0", "1.0"], "after": [],
+                     "status": "not run: load"}
+    assert "status" not in second and second["variant"] is None
+
+
+def test_foreign_writes_the_names_to_host_json(rec):
+    (rec / "bench").mkdir()
+    (rec / "bench" / "host.json").write_text(json.dumps({"cpu": "x"}))
+    assert main("foreign", rec, "job1", "job2") == 0
+    assert json.loads((rec / "bench" / "host.json").read_text()) == {"cpu": "x", "foreign_containers": ["job1", "job2"]}
+
+
+# ---- the received count of the node (bench_recorder.py --node-input)
+def recorder_module(monkeypatch):
+    import types
+
+    for name in ("rclpy", "rclpy.qos", "rclpy.signals", "geometry_msgs", "geometry_msgs.msg", "sensor_msgs",
+                 "sensor_msgs.msg", "diagnostic_msgs", "diagnostic_msgs.msg"):
+        monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(**{k: object for k in (
+            "HistoryPolicy", "QoSProfile", "ReliabilityPolicy", "SignalHandlerOptions", "PoseWithCovarianceStamped",
+            "PointCloud2", "DiagnosticArray")}))
+    sys.modules.pop("bench_recorder", None)
+    import bench_recorder
+
+    return bench_recorder
+
+
+ENTRY = "glim_localization: input"
+
+
+def test_the_received_count_is_read_from_the_input_entry_only(monkeypatch):
+    rec = recorder_module(monkeypatch)
+    assert rec.input_from_status(ENTRY, {"received": "598", "missing_by_stamp": "2"}) == {
+        "received": 598, "missing_by_stamp": 2}
+    assert rec.input_from_status(ENTRY, {"received": "0", "missing_by_stamp": "unknown"}) == {
+        "received": 0, "missing_by_stamp": None}
+    for name, values in [("glim_localization: relocalize", {"received": "5"}), (ENTRY, {}), (ENTRY, {"received": "n/a"}),
+                         (ENTRY, {"received": "-1"}), (ENTRY, {"received": ""})]:
+        assert rec.input_from_status(name, values) is None  # unknown, never 0
+
+
+def test_the_count_is_the_last_entry_with_its_receive_time(monkeypatch):
+    rec = recorder_module(monkeypatch)
+    count = rec.InputCount()
+    assert count.result() is None  # no entry: unknown, never {"received": 0}
+    count.add("other entry", {"received": "9"}, 5)
+    count.add(ENTRY, {"received": "bad"}, 6)
+    assert count.result() is None
+    count.add(ENTRY, {"received": "10", "missing_by_stamp": "0"}, 100)
+    count.add(ENTRY, {"received": "20", "missing_by_stamp": "1"}, 200)
+    count.add("other entry", {"received": "99"}, 300)
+    assert count.result() == {"received": 20, "missing_by_stamp": 1, "recv_ns": 200, "entries": 2}
+
+
+def test_the_recorder_listens_to_diagnostics_with_the_count(monkeypatch):
+    rec = recorder_module(monkeypatch)
+    assert rec.DIAGNOSTICS_TOPIC == "/diagnostics"
+    source = open(rec.__file__).read()
+    assert "create_subscription(DiagnosticArray, DIAGNOSTICS_TOPIC," in source
+    assert 'resources["input"] = node_input.result()' in source
+
+
+def test_only_the_glim_runs_ask_for_the_count(rec, harness):
+    for method, expected in (("glim", True), ("lidarloc", False), ("lidarloc_noimu", False)):
+        done, _ = harness(method)
+        assert done.returncode == 0, done.stderr
+        assert ("--node-input" in (rec.parent / "stubs" / "recorder.args").read_text().split()) == expected
+
+
+def test_a_result_without_a_count_is_still_kept_and_stays_unknown(rec, harness):
+    done, base = harness("lidarloc", FAKE_NODE_EXIT="")
+    assert done.returncode == 0, done.stderr
+    assert "input" not in json.loads((base / "resources.json").read_text())
+
+
+def test_finish_keeps_the_count_when_it_marks_the_node_as_gone(rec):
+    run_dir = rec / "bench" / "glim" / "run1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "clouds.csv").write_text("stamp_ns,recv_ns\n1,1\n")
+    (run_dir / "resources.json").write_text(json.dumps({"pid": 1, "input": {"received": 1}}))
+    assert bench_maps.main(["finish", str(run_dir), "1", "1"]) == 0
+    assert json.loads((run_dir / "resources.json").read_text()) == {"pid": 1, "input": {"received": 1},
+                                                                    "node_exited": True}
 
 
 # ---- the opt-in method glim_gpu (SIM_BENCH_GPU=1) ----
@@ -675,11 +898,16 @@ OFF = [  # the docker calls of a plain session before glim_gpu existed, without 
     '  --gt "$1/traj_gt.txt" --settle 2 --svg "$1/bench/benchmark.svg" "${@:2}" _ /ws/out/t']
 
 
+def is_record(line):
+    return 'sim/scripts/bench_maps.py "$@"' in line
+
+
 def short(log):
     """The calls without the compose prefix and the load averages (real values of the host, they differ between two
     sessions); the five around host.json run in a pipeline, so they are sorted."""
     log = [re.sub(r"^compose -f \S+/docker/sim/compose.yaml (run --rm -T )?", "", line) for line in log]
-    log = [re.sub(r"(bench_maps.py load .*?)( \d+\.\d\d){6}$", r"\1 LOAD", line) for line in log]
+    # the session checks (docker ps) and the records of loads and foreign containers have their own tests
+    log = [line for line in log if not line.startswith("ps --format") and 'sim/scripts/bench_maps.py "$@"' not in line]
     piped = [line for line in log if line.startswith(("image inspect --", "run --rm --")) or "host.json" in line]
     first = min(log.index(line) for line in piped)
     rest = [line for line in log if line not in piped]
@@ -693,7 +921,8 @@ def test_without_the_variable_the_session_is_the_one_before(session, extra):
     assert short(log) == OFF
     assert not (stubs / "idle.log").exists()  # no nvidia-smi either
     host = json.loads((stubs / "host.json").read_text())
-    assert list(host) == ["cpu", "nproc", "images", "packages", "commit", "dirty", "runs", "methods"]
+    assert list(host) == ["cpu", "nproc", "images", "packages", "commit", "dirty", "runs", "methods",
+                         "load_limit", "load_wait_s", "expected_containers"]
     assert host["methods"] == ["glim", "lidarloc", "lidarloc_noimu"] and list(host["images"]) == ["dev", "base"]
 
 
