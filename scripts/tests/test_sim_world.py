@@ -17,6 +17,7 @@ WORLDS = os.path.join(REPO, "sim", "worlds")
 ROOM = os.path.join(WORLDS, "sim_eval_room.sdf")
 YARD = os.path.join(WORLDS, "sim_eval_yard.sdf")
 MESH = os.path.join(WORLDS, "sim_eval_yard_mesh.sdf")
+LOOP = os.path.join(WORLDS, "sim_eval_yard_loop.sdf")
 sys.path.insert(0, os.path.join(REPO, "sim", "scripts"))
 import mesh_piece  # noqa: E402
 
@@ -342,6 +343,61 @@ def test_the_written_stl_has_its_normals_and_winding_outward(tmp_path):
 
 def test_the_mesh_world_is_selected_with_one_thread():
     assert select(SIM_WORLD="sim_eval_yard_mesh")[:2] == (0, ["sim_eval_yard_mesh", "1"])
+
+
+# --- the yard with a closed-loop run (issue 80) ------------------------------------------------------------------
+
+LAP_SEGMENTS = 8  # four straights and four turns
+
+
+def loop_laps():
+    """(segments before the loop, the laps as lists of LAP_SEGMENTS segments, segments after)."""
+    _, segments = motion(LOOP)
+    first = next(i for i, s in enumerate(segments) if s[3] == "bump")
+    prefix = first - 1  # the first segment of a lap is the short straight before the first turn
+    n_laps = (len(segments) - prefix - 2) // LAP_SEGMENTS
+    laps = [segments[prefix + k * LAP_SEGMENTS: prefix + (k + 1) * LAP_SEGMENTS] for k in range(n_laps)]
+    return segments[:prefix], laps, segments[prefix + n_laps * LAP_SEGMENTS:]
+
+
+def test_the_loop_world_is_the_yard_with_another_run():
+    yard, loop = world(YARD), world(LOOP)
+    assert loop.get("name") == "sim_eval_yard_loop"
+    assert [ET.tostring(m) for m in yard.findall("model")] == [ET.tostring(m) for m in loop.findall("model")]
+    assert ET.tostring(yard.find("physics")) == ET.tostring(loop.find("physics"))
+    yard_plugin, _ = motion(YARD)
+    loop_plugin, segments = motion(LOOP)
+    for key in ("joint_x", "joint_y", "joint_yaw", "pose_link", "pose_topic", "pose_rate"):
+        assert yard_plugin.find(key).text == loop_plugin.find(key).text
+    assert world(LOOP).find("include/uri").text == "model://sim_eval_rig"
+    assert sum(s[0] for s in segments) == pytest.approx(600.0, abs=1e-6)  # SIM_DURATION=600 runs all of it
+
+
+def test_the_loop_has_thirteen_identical_laps_of_four_straights_and_four_turns():
+    before, laps, after = loop_laps()
+    assert len(laps) == 13 and all(lap == laps[0] for lap in laps)
+    assert [s[3] for s in laps[0]] == [None, "bump"] * 4 and all(s[1] == s[2] == 2 for s in laps[0])
+    for turn in laps[0][1::2]:  # each turn is 90 degrees to the left (w_amp * duration / 2)
+        assert turn[4] * turn[0] / 2 == pytest.approx(math.pi / 2, abs=1e-4)
+    assert [s[:3] for s in before] == [(2, 0, 0), (3, 0, 2)] and [s[:3] for s in after] == [(5, 2, 0), (1.1, 0, 0)]
+
+
+def test_the_loop_closes_within_5_cm_per_lap_and_keeps_2_m_from_every_piece():
+    plugin, segments = motion(LOOP)
+    before, laps, _ = loop_laps()
+    start = [float(v) for v in world(LOOP).find("include/pose").text.split()]
+    points = integrate(segments, start[0], start[1])
+    t0 = sum(s[0] for s in before)
+    lap_s = sum(s[0] for s in laps[0])
+    ends = [points[int(round((t0 + k * lap_s) / 0.01))] for k in range(len(laps) + 1)]
+    assert all(math.hypot(e[0] - ends[0][0], e[1] - ends[0][1]) < 0.05 for e in ends)
+    assert all(1.0 < x < 59.0 and 1.0 < y < 39.0 for x, y in points)
+    for name, x0, x1, y0, y1, _ in footprints(LOOP):
+        gap = min(math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)) for x, y in points[::10])
+        assert gap > 2.0, (name, gap)
+    # it is a loop: the lap spans more than 15 m both ways, and the run is not the yard's path
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    assert max(xs) - min(xs) > 15 and max(ys) - min(ys) > 30
 
 
 # --- localize.sh and the compose pass-through, run with stubs ----------------------------------------------------

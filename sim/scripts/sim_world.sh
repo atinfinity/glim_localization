@@ -5,8 +5,9 @@
 #   sim_eval_room  sim/worlds/sim_eval_room.sdf (default)
 #   sim_eval_yard  sim/worlds/sim_eval_yard.sdf (60 m x 40 m, one-thread map compile and replay)
 #   sim_eval_yard_mesh  the yard with one mesh piece (STL generated under out/sim_meshes, sim_world_prepare)
+#   sim_eval_yard_loop  the yard with a closed-loop run of 600 s (SIM_DURATION=600; the long-run memory check)
 SIM_WORLD_DEFAULT=sim_eval_room
-SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh)
+SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh sim_eval_yard_loop)
 
 # True (0) for every world except the room: such a run compiles the map and replays with one thread.
 sim_world_one_thread() {
