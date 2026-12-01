@@ -676,8 +676,10 @@ OFF = [  # the docker calls of a plain session before glim_gpu existed, without 
 
 
 def short(log):
-    """The calls without the compose prefix; the five around host.json run in a pipeline, so they are sorted."""
+    """The calls without the compose prefix and the load averages (real values of the host, they differ between two
+    sessions); the five around host.json run in a pipeline, so they are sorted."""
     log = [re.sub(r"^compose -f \S+/docker/sim/compose.yaml (run --rm -T )?", "", line) for line in log]
+    log = [re.sub(r"(bench_maps.py load .*?)( \d+\.\d\d){6}$", r"\1 LOAD", line) for line in log]
     piped = [line for line in log if line.startswith(("image inspect --", "run --rm --")) or "host.json" in line]
     first = min(log.index(line) for line in piped)
     rest = [line for line in log if line not in piped]
