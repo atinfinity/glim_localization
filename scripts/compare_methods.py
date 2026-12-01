@@ -34,6 +34,15 @@ error, never --gt instead. With `sdf` and without `same` in the session, `sdf` i
 lidarloc cells of that map are not run, the table names the map that has them.
 A run that host.json records twice as "not run: load" was never started: it is left out and the cell shows its n.
 For glim_localization rows "not received" and "received, no pose" come from "input" of resources.json (input_counts).
+
+  compare_methods.py --offsets --bench <dir> --gt <traj_gt.txt>
+
+reads <bench>/offsets/<case>/<method>/run<k>/ (wrong initial poses, sim/scripts/bench_init.py) and writes
+<bench>/benchmark_offsets.json and .md. Every run also gets a recovery (first match wins, from the FIRST cloud to the
+end of the bag): error, no_pose, stopped, wrong, incomplete, recovered. settled_at_s is the first pose after the last pose
+beyond 0.1 m or 1 deg; a run is wrong when there is none or it is later than RECOVER_S. init_ref.json must hold the
+pose of the case. `exact` is the control of the session; exit codes as with --maps. Exit 2: runs with and without an
+initial offset in one bench.
 Writes <bench>/benchmark.json (every run and the summary) and <bench>/benchmark.md (one row per method:
 the median over the runs and the range in brackets; a cell where only k of the n runs have a value, for
 example a run without poses, says "[k of n runs]", and "n/a" when none has), and with --svg a bar chart of latency and ATE
@@ -51,6 +60,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sim", "scripts"))
+import bench_init  # noqa: E402
 import evaluate  # noqa: E402
 
 LABELS = {
@@ -66,6 +77,7 @@ DIVERGED_M, DIVERGED_DEG = 1.0, 10.0
 PASS_M, PASS_DEG = 0.1, 1.0
 STOP_GAP_S = 1.0
 MIN_POSE_SHARE = 0.90
+RECOVER_S = 25.0  # END_S of sim/scripts/scenarios.py: a pose that settles later is "wrong"
 MIN_RUNS = 3  # session validity (docs/benchmark.md): a "same" cell with fewer voids the session
 MAX_NOT_STARTED = 6  # runs not started for load at their first attempt
 MAX_NOT_STARTED_SDF = 4  # the same in a session with the control "sdf" (30 runs, #147)
@@ -74,6 +86,7 @@ NOT_RUN = "not run: load"  # status in "loads" of host.json
 NODE_INPUT = ("glim", "glim_gpu")  # the methods whose node reports a received count
 GT_TOL_S = 0.01
 TRACKED = ("pass", "inaccurate")
+RECOVERIES = ("recovered", "incomplete", "wrong", "stopped", "no_pose", "error")
 OUTCOMES = ("pass", "inaccurate", "incomplete", "stopped", "diverged", "no_pose", "error")
 GATED = ("ate_trans_rmse_mm", "ate_trans_max_mm", "ate_rot_rmse_deg", "rpe_trans_rmse_mm", "rpe_rot_rmse_deg")
 MAP_KEYS = ("variant", "export_sha256", "map_tree_sha256")
@@ -569,7 +582,7 @@ def expected_from_host(bench):
     out = {}
     if isinstance(host.get("runs"), int) and not isinstance(host["runs"], bool) and host["runs"] > 0:
         out["runs"] = [f"run{k}" for k in range(1, host["runs"] + 1)]
-    for key in ("methods", "variants"):
+    for key in ("methods", "variants", "init_offsets"):
         if isinstance(host.get(key), list) and all(isinstance(x, str) for x in host[key]):
             out[key] = host[key]
     return out
@@ -744,6 +757,15 @@ def maps_table(cells, variants, methods, ndt_as=None):
     return "\n".join(lines) + "\n"
 
 
+def session_text(reasons, unknown, errors, skipped):
+    text = ("\nSession: INVALID (load or harness), nothing is concluded:\n" if reasons else
+            "\nSession: CANNOT BE JUDGED, nothing is concluded:\n" if unknown else
+            "\nSession: NOT COMPLETE, only the cells without an error are read:\n" if errors else "\nSession: valid\n")
+    text += "".join(f"- {x}\n" for x in reasons) + "".join(f"- cannot be judged: {x}\n" for x in unknown)
+    text += f"- not complete: error runs: {len(errors)} (below)\n" if errors else ""
+    return text + "".join(f"Not started (load), missing: {x}\n" for x in skipped)
+
+
 def main_maps(args, gt):
     root = os.path.join(args.bench, "maps")
     if not os.path.isdir(root):
@@ -815,16 +837,138 @@ def main_maps(args, gt):
         handle.write("\n")
     text = maps_table(cells, variants, methods, ndt_as)
     text += "".join(reference_text(v, info[v]) for v in variants)
-    text += ("\nSession: INVALID (load or harness), nothing is concluded:\n" if reasons else
-             "\nSession: CANNOT BE JUDGED, nothing is concluded:\n" if unknown else
-             "\nSession: NOT COMPLETE, only the cells without an error are read:\n" if errors else "\nSession: valid\n")
-    text += "".join(f"- {x}\n" for x in reasons) + "".join(f"- cannot be judged: {x}\n" for x in unknown)
-    text += f"- not complete: error runs: {len(errors)} (below)\n" if errors else ""
-    text += "".join(f"Not started (load), missing: {x}\n" for x in report["not_started"])
+    text += session_text(reasons, unknown, errors, report["not_started"])
     text += f"Shifted control (glim, {control_map}): {'ok' if control['ok'] else 'FAILED' if control['ok'] is False else 'not evaluated'} {json.dumps({k: x for k, x in control.items() if k != 'ok'})}\n"
     text += expected_note(host, ("runs", "methods", "variants"))
     text += "".join(f"ERROR {x}\n" for x in errors)
     with open(os.path.join(args.bench, "benchmark_maps.md"), "w") as handle:
+        handle.write(text)
+    sys.stdout.write(text)
+    if errors or control["ok"] is False:
+        return 1
+    return 3 if reasons or unknown else 0
+
+
+def recovery(clouds, pose_rows, gt_a, stamp_tol_ns, node_exited=False, shift=(0.0, 0.0, 0.0)):
+    """How a run from a wrong initial pose ended (see the module docstring). Unlike classify, every pose from the first
+    cloud on is judged, without a settle time: the correction of the pose is what is measured."""
+    stamps = sorted(set(clouds))
+    answered, judged = {}, []
+    for stamp, v in parse_poses(pose_rows):
+        err = pose_errors(stamp, v, gt_a, np.asarray(shift, dtype=float))
+        best = min(stamps, key=lambda s: abs(s - stamp))
+        if abs(best - stamp) <= stamp_tol_ns:
+            if err is None:
+                return {"recovery": "error", "error": "a pose of a cloud without ground truth"}
+            answered[best] = True
+        if err is not None and stamp >= stamps[0] - 1000:
+            judged.append((stamp, err))
+    judged.sort(key=lambda x: x[0])
+    result = {"settled_at_s": None, "final_error_m": None, "final_error_deg": None}
+    if len(answered) < 2:
+        return {**result, "recovery": "no_pose"}
+    if np.isfinite(judged[-1][1]).all():
+        result.update(final_error_m=judged[-1][1][0], final_error_deg=judged[-1][1][1])
+    last_bad = max((s for s, (t, r) in judged if not (t <= PASS_M and r <= PASS_DEG)), default=None)
+    settled = next((s for s, _ in judged if last_bad is None or s > last_bad), None)
+    if settled is not None:
+        result["settled_at_s"] = (settled - stamps[0]) * 1e-9
+    after = [s for s in stamps if settled is not None and s >= settled - stamp_tol_ns]
+    if node_exited or (stamps[-1] - max(answered)) * 1e-9 > STOP_GAP_S:
+        result["recovery"] = "stopped"
+    elif settled is None or result["settled_at_s"] > RECOVER_S:
+        result["recovery"] = "wrong"
+    elif sum(s in answered for s in after) < MIN_POSE_SHARE * len(after):
+        result["recovery"] = "incomplete"
+    else:
+        result["recovery"] = "recovered"
+    return result
+
+
+def offset_run(run_dir, gt, gt_row, case, settle_s, stamp_tol_ns, method):
+    """safe_run with the recovery; a run that was not given the initial pose of its case is an error."""
+    result = safe_run(run_dir, gt, settle_s, stamp_tol_ns, method=method)
+    if result["outcome"] != "error":
+        problem = bench_init.check_ref(run_dir, case, gt_row)
+        if problem:
+            result = {"outcome": "error", "error": problem}
+    if result["outcome"] != "error":
+        resources = read_json_dict(os.path.join(run_dir, "resources.json"))
+        exited = bool(resources.get("node_exited")) or ("vm_hwm_kb" in resources and resources["vm_hwm_kb"] is None)
+        result.update(recovery([int(r["stamp_ns"]) for r in read_csv(os.path.join(run_dir, "clouds.csv"))],
+                               read_csv(os.path.join(run_dir, "poses.csv")), gt_arrays(gt), stamp_tol_ns, exited))
+        if result["recovery"] == "error":
+            result["outcome"] = "error"
+    return {**result, "recovery": "error"} if result["outcome"] == "error" else result
+
+
+def offsets_table(cells, cases, methods):
+    """One row per case and method: the counts of the recovery, then the settle time of the recovered runs only, the
+    largest final error and the smallest tracked share of all runs."""
+    header = ["Initial offset", "Method", "Runs", "Recovery", "Settled at [s]", "Final error, max [m]", "Tracked share (min)"]
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    for case, m in ((c, m) for c in cases for m in methods):
+        runs = list(cells[(case, m)].values())
+        counts = {o: sum(x["recovery"] == o for x in runs) for o in RECOVERIES}
+        settled = summarize([{"s": x["settled_at_s"] if x["recovery"] == "recovered" else None} for x in runs]).get("s")
+        final, share = ([x[k] for x in runs if x.get(k) is not None] for k in ("final_error_m", "tracked_share"))
+        row = [case, LABELS.get(m, m), runs_cell(len(runs)), counts_text({o: n for o, n in counts.items() if n}),
+               cell(settled, "{:.1f}"), f"{max(final):.2f}" if final and len(final) == len(runs) else "n/a",
+               f"{min(share):.3f}" if share and len(share) == len(runs) else "n/a"]
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def main_offsets(args, gt):
+    root = os.path.join(args.bench, "offsets")
+    tol = int(args.stamp_tol * 1e9)
+    host = expected_from_host(args.bench)
+    cases = merged(host.get("init_offsets", []), list_dirs(root) if os.path.isdir(root) else [])
+    unlisted = [c for c in cases if c not in bench_init.CASES or c not in host.get("init_offsets", cases)]
+    if unlisted or not cases:
+        print(f"compare_methods: no runs in {root}, or not of this session: {unlisted}", file=sys.stderr)
+        return 2
+    cases.sort(key=list(bench_init.CASES).index)
+    found = {c: os.path.join(root, c) for c in cases if os.path.isdir(os.path.join(root, c))}
+    methods = sorted(merged(host.get("methods", []), *(method_dirs(p) for p in found.values())), key=method_key)
+    run_names = sorted(merged(host.get("runs", []), *(list_dirs(os.path.join(p, m), "run") for p in found.values() for m in methods
+                                                      if os.path.isdir(os.path.join(p, m)))), key=lambda r: (len(r), r))
+    with open(args.gt) as handle:
+        gt_row = next(line for line in handle if line.strip() and not line.startswith("#")).split()[1:8]
+    record_host, records = load_records(args.bench)
+    missing = {key for key in not_started(records)
+               if not os.path.isfile(os.path.join(root, str(key[0]), key[1], key[2], "resources.json"))}
+    cells = {(c, m): {r: offset_run(os.path.join(root, c, m, r), gt, gt_row, c, args.settle, tol, m) for r in run_names
+                      if (c, m, r) not in missing} for c in cases for m in methods}
+    check_same_clouds([x for runs in cells.values() for x in runs.values()])
+    for x in (x for runs in cells.values() for x in runs.values()):
+        x.setdefault("recovery", "error")  # check_same_clouds made it an error
+    reasons, unknown = session_check(cells, record_host, records, "exact")
+    control = {"ok": None, "error": 'no passing glim run on "exact": control not evaluated'}
+    passed = [r for r, x in cells.get(("exact", "glim"), {}).items() if x["outcome"] == "pass"]
+    if passed:
+        run_dir = os.path.join(root, "exact", "glim", passed[0])
+        control = shifted_control(run_dir, gt, args.settle, tol)
+        shifted = recovery([int(r["stamp_ns"]) for r in read_csv(os.path.join(run_dir, "clouds.csv"))],
+                           read_csv(os.path.join(run_dir, "poses.csv")), gt_arrays(gt), tol, shift=(0.5, 0.0, 0.0))["recovery"]
+        control.update(ok=control["ok"] and shifted == "wrong", recovery_shift_0p5m=shifted)
+    elif not any(x["outcome"] == "error" for x in cells.get(("exact", "glim"), {}).values()):
+        unknown.append(control["error"])
+    unknown += [f"{key}: not recorded in host.json" for key in ("runs", "methods", "init_offsets") if key not in host]
+    errors = [f"{c}/{m}/{r}: {x['error']}" for (c, m), runs in cells.items() for r, x in runs.items() if x["outcome"] == "error"]
+    report = {"settle_s": args.settle, "recover_s": RECOVER_S, "init_offsets": {c: bench_init.CASES[c] for c in cases},
+              "methods": methods, "runs": run_names, "session_valid": False if reasons else None if unknown or errors else True,
+              "session_invalid_reasons": reasons, "session_not_judged": unknown,
+              "not_started": sorted("/".join(map(str, x)) for x in missing), "shifted_control": control, "errors": errors,
+              "cells": {f"{c}/{m}": {"runs": runs, "summary": summarize(list(runs.values()))} for (c, m), runs in cells.items()}}
+    with open(os.path.join(args.bench, "benchmark_offsets.json"), "w") as handle:
+        json.dump(report, handle, indent=2)
+        handle.write("\n")
+    text = offsets_table(cells, cases, methods) + session_text(reasons, unknown, errors, report["not_started"])
+    state = {True: "ok", False: "FAILED", None: "not evaluated"}[control["ok"]]
+    text += f"Shifted control (glim, exact): {state} {json.dumps({k: x for k, x in control.items() if k != 'ok'})}\n"
+    text += "".join(f"ERROR {x}\n" for x in errors)
+    with open(os.path.join(args.bench, "benchmark_offsets.md"), "w") as handle:
         handle.write(text)
     sys.stdout.write(text)
     if errors or control["ok"] is False:
@@ -844,14 +988,23 @@ def main(argv=None):
     parser.add_argument("--settle", type=float, default=2.0, help="seconds after the first cloud excluded (default 2)")
     parser.add_argument("--stamp-tol", type=float, default=1e-3, help="pose to cloud stamp tolerance [s] (default 0.001)")
     parser.add_argument("--svg", help="also write a bar chart of latency and ATE")
-    parser.add_argument("--maps", action="store_true", help="read <bench>/maps/<variant>/<method>/run<k> and write one table")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--offsets", action="store_true", help="read <bench>/offsets/<case>/<method>/run<k> and write one table")
+    mode.add_argument("--maps", action="store_true", help="read <bench>/maps/<variant>/<method>/run<k> and write one table")
     args = parser.parse_args(argv)
 
-    stale = [os.path.join(args.bench, n) for n in ("benchmark.json", "benchmark.md", "benchmark_maps.json", "benchmark_maps.md")]
+    stale = [os.path.join(args.bench, n) for n in ("benchmark.json", "benchmark.md", "benchmark_maps.json", "benchmark_maps.md",
+                                                    "benchmark_offsets.json", "benchmark_offsets.md")]
     for path in stale + ([args.svg] if args.svg else []):  # a failed compare must not leave an old result
         if os.path.isfile(path):
             os.remove(path)
     gt = evaluate.read_tum(args.gt, "ground truth")
+    other = [n for n in (["maps"] + ORDER if args.offsets else ["offsets"]) if os.path.isdir(os.path.join(args.bench, n))]
+    if other:
+        print(f"compare_methods: runs with and without an initial offset in one bench ({', '.join(other)})", file=sys.stderr)
+        return 2
+    if args.offsets:
+        return main_offsets(args, gt)
     if args.maps:
         return main_maps(args, gt)
     tol = int(args.stamp_tol * 1e9)

@@ -180,3 +180,116 @@ def test_bench_run_refuses_a_map_with_an_offset_and_an_unknown_case(rec, harness
     for kwargs in ({"variant": "walls", "offset": "x_2"}, {"gt": rec / "traj_gt.txt", "offset": "x_2"}, {"offset": "x_9"}):
         done, _ = harness("glim", **kwargs)
         assert done.returncode == 2 and not (rec / "bench" / "offsets").exists()
+
+
+# ---- compare_methods.py --offsets ----
+MS = 1000000
+METHODS = ("glim", "lidarloc")
+RUNS = ("run1", "run2", "run3")
+
+
+def bench_of(tmp_path, cases=("exact", "x_2"), bad=None, **host):
+    """bad: {(case, method, run): kwargs for make_run}; 0.01 m per 0.01 s along x, 40 s of clouds."""
+    import test_compare_methods as tc
+
+    tc.write_gt(tmp_path / "gt.txt", 60)
+    row = "0 0 1 0 0 0 1".split()
+    for c in cases:
+        for m in METHODS:
+            for r in RUNS:
+                run = tmp_path / "bench" / "offsets" / c / m / r
+                tc.make_run(run, **dict({"n": 401}, **(bad or {}).get((c, m, r), {})))
+                (run / "init_ref.json").write_text(json.dumps({"case": c, "pose": [float(v) for v in bench_init.offset_row(row, c)]}))
+    loads = [tc.load_entry(c, m, r) for r in RUNS for c in cases for m in METHODS]
+    tc.write_host(tmp_path, loads, **dict({"runs": 3, "methods": list(METHODS), "init_offsets": list(cases)}, **host))
+    return ["--offsets", "--bench", str(tmp_path / "bench"), "--gt", str(tmp_path / "gt.txt")]
+
+
+def report(tmp_path):
+    return json.loads((tmp_path / "bench" / "benchmark_offsets.json").read_text())
+
+
+def off_until(k, dx=2.0):
+    """A pose that is dx off for the clouds before k."""
+    return lambda i: (0.1 * i + (dx if i < k else 0.0), 0, 1, 0, 0, 0, 1)
+
+
+@pytest.fixture
+def compare():
+    pytest.importorskip("evo")
+    import compare_methods
+
+    return compare_methods
+
+
+def test_offsets_table_and_valid_session(tmp_path, compare, capsys):
+    bad = {("x_2", "glim", "run1"): {"pose": off_until(5)}, ("x_2", "glim", "run3"): {"pose": off_until(90)},
+           ("x_2", "lidarloc", "run1"): {"pose": off_until(999)}, ("x_2", "lidarloc", "run2"): {"pose": lambda i: None},
+           ("x_2", "lidarloc", "run3"): {"pose": off_until(5), "node_exited": True}}
+    assert compare.main(bench_of(tmp_path, bad=bad)) == 0
+    out = capsys.readouterr().out
+    assert "| x_2 | glim_localization | 3 | 3 recovered | 0.5 (0.0 to 9.0) | 0.00 | 0.816 |" in out
+    assert "| x_2 | lidar_localization_ros2 NDT (IMU, default) | 3 | 1 wrong, 1 stopped, 1 no_pose | n/a [0 of 3 runs] | n/a | 0.000 |" in out
+    assert "| exact | glim_localization | 3 | 3 recovered | 0.0 | 0.00 | 1.000 |" in out and "Session: valid" in out
+    found = report(tmp_path)
+    assert found["session_valid"] is True and list(found["init_offsets"]) == ["exact", "x_2"]
+    assert found["shifted_control"]["ok"] is True and found["shifted_control"]["recovery_shift_0p5m"] == "wrong"
+    run = found["cells"]["x_2/lidarloc"]["runs"]["run1"]
+    assert (run["recovery"], run["settled_at_s"]) == ("wrong", None) and run["final_error_m"] == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("kwargs, want, settled", [
+    ({"pose": off_until(250)}, "recovered", 25.0), ({"pose": off_until(251)}, "wrong", 25.1),
+    ({"pose": lambda i: (0.1 * i + 0.1 - 1e-6, 0, 1, 0, 0, 0, 1)}, "recovered", 0.0),
+    ({"pose": lambda i: (0.1 * i + 0.101, 0, 1, 0, 0, 0, 1)}, "wrong", None),
+    ({"pose": lambda i: (0.1 * i, 0, 1, 0, 0, 0.0096, 0.99995)}, "wrong", None),  # 1.1 deg
+    ({"pose": lambda i: (0.1 * i, 0, 1, 0, 0, 0.0078, 0.99997)}, "recovered", 0.0),  # 0.9 deg
+    ({"pose": lambda i: off_until(5)(i) if i != 300 else (99, 0, 1, 0, 0, 0, 1)}, "wrong", 30.1),  # lost again later
+    ({"pose": lambda i: None if i == 0 else (float("nan") if i < 9 else 0.1 * i, 0, 1, 0, 0, 0, 1)}, "recovered", 0.9),
+    ({"pose": lambda i: None if i % 5 == 2 else off_until(5)(i)}, "incomplete", 0.5),
+    ({"pose": lambda i: None if i < 100 else off_until(0)(i)}, "recovered", 10.0),
+    ({"pose": lambda i: off_until(0)(i) if i < 391 else None}, "recovered", 0.0),  # the gap of 1.0 s is allowed
+    ({"pose": lambda i: off_until(0)(i) if i < 390 else None}, "stopped", 0.0),
+    ({"node_exited": True}, "stopped", 0.0), ({"pose": lambda i: off_until(0)(i) if i == 7 else None}, "no_pose", None)])
+def test_the_recovery_of_a_run(tmp_path, compare, kwargs, want, settled):
+    bad = {("x_2", "glim", "run1"): kwargs}
+    assert compare.main(bench_of(tmp_path, bad=bad)) == 0
+    run = report(tmp_path)["cells"]["x_2/glim"]["runs"]["run1"]
+    assert run["recovery"] == want
+    assert run["settled_at_s"] == (None if settled is None else pytest.approx(settled))
+
+
+def test_a_run_with_another_pose_or_without_the_record_is_an_error(tmp_path, compare, capsys):
+    args = bench_of(tmp_path)
+    ref = tmp_path / "bench" / "offsets" / "x_2" / "lidarloc" / "run2" / "init_ref.json"
+    ref.write_text(json.dumps({"case": "x_2", "pose": [2.001, 0, 1, 0, 0, 0, 1]}))
+    assert compare.main(args) == 1
+    assert "ERROR x_2/lidarloc/run2: init_ref.json" in capsys.readouterr().out
+    assert report(tmp_path)["cells"]["x_2/lidarloc"]["runs"]["run2"]["recovery"] == "error"
+    assert "NOT COMPLETE" in (tmp_path / "bench" / "benchmark_offsets.md").read_text()
+    os.remove(ref)
+    assert compare.main(args) == 1
+
+
+def test_the_control_decides_and_a_missing_run_is_seen(tmp_path, compare):
+    args = bench_of(tmp_path, bad={("exact", "lidarloc", "run1"): {"pose": off_until(999, 0.2)}})
+    assert compare.main(args) == 3  # only `exact` decides
+    assert report(tmp_path)["session_invalid_reasons"] == ["exact/lidarloc/run1: inaccurate"]
+    args = bench_of(tmp_path)
+    shutil.rmtree(tmp_path / "bench" / "offsets" / "x_2")  # a whole case that host.json lists
+    assert compare.main(args) == 1 and "x_2/glim" in report(tmp_path)["cells"]
+    args = bench_of(tmp_path, cases=("exact",), init_offsets=None)
+    shutil.rmtree(tmp_path / "bench" / "offsets" / "x_2", ignore_errors=True)
+    assert compare.main(args) == 3
+
+
+def test_runs_of_two_kinds_in_one_bench_are_refused(tmp_path, compare, capsys):
+    args = bench_of(tmp_path)
+    assert compare.main(args) == 0
+    for other in ("glim", "maps"):
+        (tmp_path / "bench" / other).mkdir()
+        assert compare.main(args) == 2 and not (tmp_path / "bench" / "benchmark_offsets.md").exists()
+        (tmp_path / "bench" / other).rmdir()
+    assert compare.main(args[1:]) == 2 and compare.main(["--maps"] + args[1:]) == 2
+    args = bench_of(tmp_path, init_offsets=["exact"])  # a case that the session did not list
+    assert compare.main(args) == 2 and "x_2" in capsys.readouterr().err
