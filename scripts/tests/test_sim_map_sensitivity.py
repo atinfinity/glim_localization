@@ -121,12 +121,6 @@ def test_tile_reading():
     assert ms.tile_reading({"base": case()}, [])["reading"] == "no_reading"
 
 
-def test_max_tiles_within():
-    boxes = [([0, 0, 0], [10, 10, 3]), ([10, 0, 0], [20, 10, 3]), ([100, 0, 0], [110, 10, 3])]
-    assert ms.max_tiles_within(boxes, 60.0) == 2
-    assert ms.max_tiles_within(boxes, 200.0) == 3
-
-
 def write_recording(path, start="4.000000000 4.000000000 1.000000000"):
     os.makedirs(os.path.join(path, "dataset"))
     os.makedirs(os.path.join(path, "config"))
@@ -345,3 +339,13 @@ def test_the_argv_of_every_tool(recording, monkeypatch):
         assert opt(evaluate, "--gt") == str(recording / "dataset" / "traj_gt.txt")
         assert (opt(evaluate, "--settle"), opt(evaluate, "--max-trans"), opt(evaluate, "--max-rot-deg")) == ("3", "0.05", "1")
         assert "--allow-incomplete" not in evaluate
+
+
+def test_jobs_checks_before_any_container(recording, tmp_path, capsys):
+    assert ms.main(["jobs", str(recording)]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 7
+    assert ms.main(["jobs", str(recording), "grid20_k5", "grid50_k9"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["d400_v0.05.pcd 400 0.05"]
+    assert ms.main(["jobs", str(recording), "voxel_0p2", "nope"]) == 2
+    write_recording(tmp_path / "room", "3.000000000 3.000000000 1.000000000")
+    assert ms.main(["jobs", str(tmp_path / "room")]) == 2

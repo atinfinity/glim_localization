@@ -18,19 +18,9 @@ if [[ -L "${host_out}" ]]; then
   echo "FAIL: ${host_out} is a symlink" >&2
   exit 1
 fi
-for f in dataset/meta.json dataset/traj_gt.txt config record.json; do
-  test -e "${host_out}/${f}" \
-    || { echo "FAIL: ${host_out}/${f} is missing (a finished scripts/sim_eval.sh ${name} with SIM_WORLD=sim_eval_yard is needed)" >&2; exit 1; }
-done
-# The cases are checked (and the recording refused when it is not the yard's) before any container starts.
+# The recording (the yard's) and the case names are checked before any container starts.
 cases=("$@")
-python3 "${repo_root}/sim/scripts/map_sensitivity.py" jobs > /dev/null
-for c in ${cases[@]+"${cases[@]}"}; do
-  [[ "${c}" =~ ^[a-z0-9_]+$ ]] || { echo "${usage}" >&2; exit 2; }
-done
-first_gt="$(awk '!/^#/ && NF { print $2, $3, $4; exit }' "${host_out}/dataset/traj_gt.txt")"
-[[ "${first_gt}" == "4.000000000 4.000000000 1.000000000" ]] \
-  || { echo "FAIL: ${host_out} is not the yard recording (the rig starts at ${first_gt}; the yard's is 4 4 1)" >&2; exit 1; }
+jobs_list="$(python3 "${repo_root}/sim/scripts/map_sensitivity.py" jobs "${host_out}" ${cases[@]+"${cases[@]}"})" || exit 2
 
 sim_image="${GLIM_LOC_SIM_IMAGE:-glim_localization:sim}"
 docker image inspect "${sim_image}" >/dev/null 2>&1 \
@@ -40,14 +30,15 @@ if [[ ! -t 0 ]]; then
   tty_args=(-T)
 fi
 echo "sim_map_sensitivity: sampling the maps (sdf2map, ${sim_image})"
-jobs_list="$(python3 "${repo_root}/sim/scripts/map_sensitivity.py" jobs)"
 docker compose -f "${repo_root}/docker/sim/compose.yaml" run --rm ${tty_args[@]+"${tty_args[@]}"} sim \
   bash -c 'set -euo pipefail
     mkdir -p "$1/pcd"
     while read -r pcd density voxel; do
       [[ -s "$1/pcd/${pcd}" ]] && continue
-      ros2 run sdf2map sdf2map --input sim/worlds/sim_eval_yard.sdf --output "$1/pcd/${pcd}" --model-path sim/models \
+      rm -f "$1/pcd/tmp_${pcd}"  # written under a temporary name, so a failed sdf2map leaves nothing to reuse
+      ros2 run sdf2map sdf2map --input sim/worlds/sim_eval_yard.sdf --output "$1/pcd/tmp_${pcd}" --model-path sim/models \
         --exclude "^rig\$" --no-download --density "${density}" --voxel "${voxel}" --seed 42 > "$1/pcd/${pcd}.log"
+      mv "$1/pcd/tmp_${pcd}" "$1/pcd/${pcd}"
     done <<< "$2"' _ "/ws/out/${name}/map_sensitivity" "${jobs_list}"
 
 # What the results record about the code (the container has no usable git): the hash of the core tree and the image.

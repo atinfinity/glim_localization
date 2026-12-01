@@ -4,7 +4,7 @@
 One recording (scripts/sim_eval.sh with SIM_WORLD=sim_eval_yard), ten maps and configs, one replay each:
 the sdf2map density and voxel, the tile grid size and map_max_submaps. Nothing is re-recorded.
 
-  map_sensitivity.py jobs                     the distinct sdf2map jobs "<pcd name> <density> <voxel>" (no dependencies)
+  map_sensitivity.py jobs <out> [case...]     checks the recording and the names, prints the distinct sdf2map jobs "<pcd name> <density> <voxel>" (no dependencies)
   map_sensitivity.py run <out dir> [case...]  compile, replay and evaluate the cases (default all, `base` first); the
                                               PCDs are made first by scripts/sim_map_sensitivity.sh (sim image)
 
@@ -22,7 +22,6 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -32,10 +31,8 @@ SETTLE_S = 3.0
 MAX_TRANS_M = 0.05
 MAX_ROT_DEG = 1.0
 MIN_TRACKING_RATIO = 0.9
-SEARCH_RADIUS_M = 60.0  # map_search_radius of the shipped config
 YARD_START = (4.0, 4.0, 1.0)  # the rig of sim_eval_yard.sdf starts here (the room: 3, 3, 1)
 CASE_TIMEOUT_S = 600.0
-TOTAL_LIMIT_S = 7200.0
 BASE_DENSITY, BASE_VOXEL, BASE_GRID, BASE_K = 400, 0.05, 50, 5
 COMPILER_VOXEL = 0.1
 BAD_STATES = ("DEGRADED", "LOST")
@@ -61,10 +58,12 @@ def pcd_name(density, voxel):
     return f"d{density:g}_v{voxel:g}.pcd"
 
 
-def sdf2map_jobs():
-    """The distinct (pcd name, density, voxel) of the cases, in case order."""
+def sdf2map_jobs(names=None):
+    """The distinct (pcd name, density, voxel) of the cases (default all), in case order."""
     seen, jobs = set(), []
     for case in CASES:
+        if names and case["name"] not in names:
+            continue
         name = pcd_name(case["density"], case["voxel"])
         if name not in seen:
             seen.add(name)
@@ -131,26 +130,10 @@ def derive_config(src, dest, k):
     return {"threads": threads, "max_submaps": changed}
 
 
-def max_tiles_within(boxes, radius):
-    """Largest number of tiles whose bounding box is within `radius` of a tile centre (MapManager's max_tiles_within).
-    boxes: [(min xyz, max xyz)]."""
-    best = 0
-    for lo, hi in boxes:
-        centre = [(a + b) / 2 for a, b in zip(lo, hi)]
-        count = 0
-        for tlo, thi in boxes:
-            d2 = sum(max(tlo[i] - centre[i], centre[i] - thi[i], 0.0) ** 2 for i in range(3))
-            count += d2 <= radius * radius
-        best = max(best, count)
-    return best
-
-
 def map_stats(map_dir):
     with open(os.path.join(map_dir, "map_index.json")) as handle:
         index = json.load(handle)
-    boxes = [(s["bbox_min"], s["bbox_max"]) for s in index["submaps"]]
-    return {"tiles": len(boxes), "map_points": sum(s["num_points"] for s in index["submaps"]),
-            "max_tiles_in_radius": max_tiles_within(boxes, SEARCH_RADIUS_M)}
+    return {"tiles": len(index["submaps"]), "map_points": sum(s["num_points"] for s in index["submaps"])}
 
 
 def pcd_points(path):
@@ -246,7 +229,6 @@ def run_case(case, rec, work, build_dir):
         return record
     record.update(map_stats(map_dir))
     record["config"] = derive_config(os.path.join(rec, "config"), os.path.join(dest, "config"), case["k"])
-    record["config_equals_recording"] = same_files(os.path.join(rec, "config"), os.path.join(dest, "config"))
     cmd = [os.path.join(build_dir, "tools", "glim_localization_replay"), "--data", os.path.join(rec, "dataset"),
            "--config", os.path.join(dest, "config"), "--map", map_dir, "--out", run_dir, "--init-pose", *first_pose_args(rec)]
     replay_log = os.path.join(dest, "replay.log")
@@ -283,18 +265,6 @@ def run_case(case, rec, work, build_dir):
     return record
 
 
-def same_files(a, b):
-    """True if the directories hold the same file names with the same bytes."""
-    names = sorted(os.listdir(a))
-    if names != sorted(os.listdir(b)):
-        return False
-    for name in names:
-        with open(os.path.join(a, name), "rb") as fa, open(os.path.join(b, name), "rb") as fb:
-            if fa.read() != fb.read():
-                return False
-    return True
-
-
 def compare_with_stored(rec, base_dir):
     """[] if the base run equals the stored run (traj_localization.txt bytes, non-timing frames.csv columns, summary)."""
     import scenarios
@@ -309,7 +279,7 @@ def fmt(value, spec):
 
 
 def table(results):
-    lines = ["| case | sdf2map points | tiles (max in radius) | k | verdict | ATE rmse / max [m] | rot max [deg] | inlier min / mean | states from 3 s | warning |",
+    lines = ["| case | sdf2map points | tiles | k | verdict | ATE rmse / max [m] | rot max [deg] | inlier min / mean | states from 3 s | warning |",
              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for name in CASE_NAMES:
         r = results["cases"].get(name)
@@ -317,7 +287,7 @@ def table(results):
             continue
         states = ", ".join(f"{k} {v}" for k, v in sorted((r.get("states_after_settle") or {}).items())) or "-"
         warn = f"up to {r['tile_warning_count']}" if r.get("tile_warning_logged") else "no"
-        lines.append(f"| {name} | {r.get('sdf2map_points', '-')} | {r.get('tiles', '-')} ({r.get('max_tiles_in_radius', '-')}) | {r['k']} | "
+        lines.append(f"| {name} | {r.get('sdf2map_points', '-')} | {r.get('tiles', '-')} | {r['k']} | "
                      f"{r['verdict']}{' (' + '; '.join(r['reasons']) + ')' if r['reasons'] else ''} | "
                      f"{fmt(r.get('ate_rmse_m'), '.4f')} / {fmt(r.get('ate_max_m'), '.4f')} | {fmt(r.get('rot_max_deg'), '.3f')} | "
                      f"{fmt(r.get('inlier_min'), '.3f')} / {fmt(r.get('inlier_mean'), '.3f')} | {states} | {warn} |")
@@ -356,7 +326,6 @@ def main_run(args):
         print(f"map_sensitivity: the results were made with {results['provenance']}, this is {provenance}: use --force", file=sys.stderr)
         return 2
     results["provenance"] = provenance
-    start = time.monotonic()
     for name in names:
         if name != "base" and not good_base(results):  # also on a later call, before any other case
             print("map_sensitivity: no recorded base that passes and equals the stored run: run base first", file=sys.stderr)
@@ -364,9 +333,6 @@ def main_run(args):
         if name in results["cases"] and not args.force:
             print(f"map_sensitivity: {name} has a result, not run again (--force)")
             continue
-        if time.monotonic() - start > TOTAL_LIMIT_S:
-            print("map_sensitivity: the time limit is used up; stopping", file=sys.stderr)
-            return 4
         print(f"map_sensitivity: {name}", flush=True)
         record = run_case(case_by_name(name), out, work, args.build_dir)
         results["cases"][name] = record
@@ -382,8 +348,15 @@ def main_run(args):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    if argv[:1] == ["jobs"]:
-        for name, density, voxel in sdf2map_jobs():
+    if argv[:1] == ["jobs"]:  # jobs <out> [case ...]: refuses a recording that is not the yard's and an unknown case before any container
+        try:
+            check_recording(os.path.abspath(argv[1]) if len(argv) > 1 else "")
+            for name in argv[2:]:
+                case_by_name(name)
+        except (ValueError, KeyError) as error:
+            print(f"map_sensitivity: {error}", file=sys.stderr)
+            return 2
+        for name, density, voxel in sdf2map_jobs(argv[2:]):
             print(name, f"{density:g}", f"{voxel:g}")
         return 0
     parser = argparse.ArgumentParser(prog="map_sensitivity.py run", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
