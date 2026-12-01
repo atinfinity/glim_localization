@@ -58,7 +58,7 @@ The same four methods on maps that differ from the scene ([#111](https://github.
 
 What it shows:
 - **glim_localization, with either odometry, passes on all four maps:** the largest error of any run is 17 mm, and the ATE RMSE is 0.9 to 1.3 times its value on `same`.
-- **The NDT baseline passes on three maps, and is `inaccurate` on `walls_only_two` in 3 of 3 runs, with and without the IMU.** It breaks the 0.1 m limit, not the 1 deg one (at most 0.31 deg): 9 or 10 poses with the IMU (18.8 to 19.7 s, up to 0.140 m), and 16 to 18 without it (18.4 to 19.9 s and 23.1 to 23.2 s, up to 0.336 m), of about 580. It is not lost: the last bad pose is at 19.7 s (23.2 s without the IMU), and the rest are within the limits.
+- **The NDT baseline passes on three maps, and is `inaccurate` on `walls_only_two` in 3 of 3 runs, with and without the IMU.** It breaks the 0.1 m limit, not the 1 deg one (at most 0.31 deg): 9 or 10 poses with the IMU (18.8 to 19.7 s, up to 0.140 m), and 16 to 18 without it (18.4 to 19.9 s and 23.1 to 23.2 s, up to 0.336 m), of about 580. It is not lost: the last bad pose is at 19.7 s (23.2 s without the IMU), and the rest are within the limits (the largest after it is 0.094 m).
 - **The prediction was wrong there.** It was that every method passes on every map, with an ATE within about twice its value on `same`. It holds in 14 of the 16 cells (at most 1.6 times); on `walls_only_two` the NDT rows are `inaccurate`, at 2.8 and 4.4 times.
 
 What it does not show:
@@ -202,6 +202,6 @@ The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - the cause of glim_localization's periodic stalls;
 - the scans that the node loses before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)): a [second experiment](progress/2026-12-01-points-qos-experiment.md) found which settings the loss follows in this setup; the rows keep the shipped QoS.
 
-**Changed maps:** [above](#results-changed-maps). Two earlier sessions were run and both stay invalid, by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered) and under the [rule that replaced it](#session-validity); nothing is concluded from them, and their numbers are not mixed with the table. The table covers four maps of one room.
+**Changed maps:** [above](#results-changed-maps). Two earlier sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered); they stay invalid, also after the [rule was replaced](#session-validity); nothing is concluded from them, and their numbers are not mixed with the table. The table covers four maps of one room.
 
 Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-gpu-benchmark.md), the [changed maps](progress/2026-12-01-bench-changed-maps.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
