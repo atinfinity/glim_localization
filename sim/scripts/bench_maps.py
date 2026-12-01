@@ -48,7 +48,7 @@ import tempfile
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 METHODS = ("glim", "glim_gpu", "lidarloc", "lidarloc_noimu")
 COMPILER = "/ws/build/core/tools/map_compiler"
-# localize.sh's arguments; --num-threads 1 makes one compile reproducible (docs/maps.md)
+# localize.sh's arguments; --num-threads 1 is not needed for a reproducible compile since #106 (docs/maps.md)
 COMPILER_ARGS = ["--grid-size", "50", "--voxel-size", "0.1", "--num-threads", "1", "--export-pcd"]
 
 

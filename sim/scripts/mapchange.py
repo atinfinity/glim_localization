@@ -21,8 +21,8 @@ Pass conditions (exit 1 otherwise):
     or a short replay fails the suite and never counts as a result;
   - every run uses a derived config with every `*num_threads` key set to 1 (a run with 2 threads is not byte-deterministic);
     the recording's own map is replayed twice (base_a, base_b) and the suite ends in error if they differ;
-  - every map of the suite (`ref` twice and the variants) is compiled with --num-threads 1; with more threads the map_compiler
-    does not write the same files for the same input (#106);
+  - every map of the suite (`ref` twice and the variants) is compiled with --num-threads 1; before #106 the map_compiler
+    did not write the same files for the same input with more threads;
   - the baseline is base_a, the first of two replays (base_a, base_b) of the recording on `ref`, the map that the suite
     compiles in the run from the recording's map.pcd with the binary and arguments it uses for the variants (not the
     recording's own map/). The two replays must be byte-identical. `ref` is compiled twice and the two maps must be

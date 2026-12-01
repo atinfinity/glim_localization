@@ -247,6 +247,11 @@ bool fits_covariance_estimation(size_t num_points) {
   return num_points <= static_cast<size_t>(std::numeric_limits<int>::max());
 }
 
+/// gtsam_points::voxelgrid_sampling writes its blocks of points in the order the threads reach them, so with several
+/// threads the rows (and the last bits of what is summed over them) change from one call to the next. One thread keeps
+/// the order of the sorted voxels, so the compiled map does not depend on PcdMapParams::num_threads.
+constexpr int kVoxelGridThreads = 1;
+
 bool read_binary(std::ifstream& ifs, const std::string& path, const PcdHeader& header, PcdPoints& points) {
   // point_bytes >= 12 (x, y and z). Compare with the file before allocating, so a huge POINTS cannot exhaust memory.
   const auto remaining = remaining_bytes(ifs);
@@ -529,6 +534,8 @@ bool build_pcd_submaps(const PcdPoints& points, const PcdMapParams& params, Load
     return false;
   }
 
+  spdlog::info("voxel grid: {} thread, covariances: {} thread(s)", kVoxelGridThreads, params.num_threads);
+
   // Cell indices are int64, so keep coordinates far inside its range.
   constexpr double kMaxCell = 1e15;
   for (const auto& p : points) {
@@ -561,7 +568,7 @@ bool build_pcd_submaps(const PcdPoints& points, const PcdMapParams& params, Load
     for (size_t i = 0; i < points.size(); i++) {
       local[i] << points[i].head<3>() - center, 1.0;
     }
-    cloud = gtsam_points::voxelgrid_sampling(std::make_shared<gtsam_points::PointCloudCPU>(local), params.voxel_size, params.num_threads);
+    cloud = gtsam_points::voxelgrid_sampling(std::make_shared<gtsam_points::PointCloudCPU>(local), params.voxel_size, kVoxelGridThreads);
     for (size_t i = 0; i < cloud->size(); i++) {
       cloud->points[i].head<3>() += center;
     }

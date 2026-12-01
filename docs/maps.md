@@ -24,7 +24,7 @@ Point cloud options (`.pcd` and `.ply`; rejected for dump input, except `--k-nei
 | `--grid-size <m>` | Tile edge along x and y, at least 1 | 20 |
 | `--voxel-size <m>` | Voxel downsampling before tiling, 0 disables it, otherwise at least 0.01 | 0 |
 | `--k-neighbors <n>` | Neighbours for covariance estimation, 5 to 1000 | 10 |
-| `--num-threads <n>` | Threads for the voxel grid and the covariance estimation, 1 to 1000; see [Compiling the same input again](#compiling-the-same-input-again) | the number of hardware threads |
+| `--num-threads <n>` | Threads for the covariance estimation, 1 to 1000 (the voxel grid always uses one); see [Compiling the same input again](#compiling-the-same-input-again) | the number of hardware threads |
 
 PCD input reads `DATA ascii`, `binary` and `binary_compressed` (PCL's LZF format) with x, y, z as F4 or F8; other fields are ignored. PLY input reads `format ascii` and `binary_little_endian` with vertex x, y, z as `float` or `double`. Other properties (intensity, normals, colors, lists) and other elements (faces) are ignored, and big-endian PLY is rejected. The same points give the same map from either format. Localization uses up to `map_max_submaps` (default 5) tiles whose bounding box is within `map_search_radius` of the robot (nearest box first), so 20 m tiles cover only about 40 x 40 m. For long-range LiDAR use `--grid-size` 50 to 100, or raise `map_max_submaps`. A large map of 50 m tiles still needs `map_max_submaps` 9 to use most of the 60 m radius; a warning at load tells when the tiles within the radius can exceed `map_max_submaps`.
 
@@ -32,20 +32,20 @@ The whole cloud is held in memory (roughly 300 bytes per point), and a cloud wit
 
 ## Compiling the same input again
 
-Compiling a PCD file with `--voxel-size` above 0 and the default thread count may write different files from one compile to the next: in the measurement below, no two of 20 compiles were identical ([#106](https://github.com/atinfinity/glim_localization/issues/106)). The points and covariances were the same rows in another order, and in one pair of compiles one point also differed in its last bits (9.1e-13 m). `--num-threads 1` is a workaround for callers that need the same files from the same input. It does not make the default reproducible, and the default is unchanged; the root fix is the remaining part of [#106](https://github.com/atinfinity/glim_localization/issues/106).
+Compiling the same point cloud again with the same options gave the same files in every measured compile, whatever `--num-threads` was ([#106](https://github.com/atinfinity/glim_localization/issues/106)). The voxel grid always runs with one thread, because the multi-threaded one of gtsam_points writes its points in the order in which the threads finish; the covariance estimation uses `--num-threads`.
 
-Measured on one scene (the PCD map of a Gazebo recording: 664083 points, 235121 after `--voxel-size 0.1`; `--grid-size 50`, 4 tiles), one machine (arm64 Docker, 8 CPUs), and the final `map_compiler`. N of N means identical trees:
+Measured on one machine (arm64 Docker, 8 CPUs), every file of the map compared (`--grid-size 50 --voxel-size 0.1`):
 
-| Compile | Compiles | Result | Mean time |
-| --- | --- | --- | --- |
-| `--voxel-size 0.1`, default threads (8) | 20 | 20 different trees | 164 ms |
-| `--voxel-size 0.1`, `--num-threads 1` | 50 | 50 of 50 identical | 321 ms |
-| no `--voxel-size`, default threads (8) | 20 | 20 of 20 identical | 249 ms |
-| no `--voxel-size`, `--num-threads 1` | 20 | 20 of 20 identical, equal to the line above | 814 ms |
-| `--recompute-covariances` of the compiled map, default threads | 10 | 10 of 10 identical | 133 ms |
-| `--recompute-covariances` of the compiled map, `--num-threads 1` | 20 | 20 of 20 identical | 297 ms |
+| Point cloud | Compiles | Result |
+| --- | --- | --- |
+| Gazebo room, 664083 points | 20 with the default threads (8) | 20 of 20 identical |
+| Gazebo yard, 1622366 points | 20 with the default threads (8) | 20 of 20 identical |
+| both, and 6 edited versions of the room | 1 each at 1, 2, 8, 13 and default threads | identical at every thread count, and equal to the maps that the previous compiler had written with `--num-threads 1` |
+| the same, with the previous compiler | 20 each of the room and the yard, default threads | 40 different trees |
 
-This is one scene, one machine and one binary. It says nothing about other clouds, other machines or large maps, and the times were taken on a host that was not quiet. In test builds on this scene, fixing only the voxel grid to 8 threads made the compiles differ and fixing only the covariance estimation to 8 threads did not. Together with the lines without `--voxel-size` this points to the voxel grid, on this scene. A compile with one thread took 2.0 to 3.3 times as long here, so the default stays the hardware thread count. [Details](progress/2026-11-30-map-compiler-threads.md).
+This is two scenes, one machine and one build; other machines, compilers and libraries may round differently. Maps that an earlier `map_compiler` wrote with several threads and `--voxel-size` above 0 hold the same points in another order, with differences in the last bits, so compiling again gives other files; they stay valid and do not need to be compiled again. Maps written with `--num-threads 1` come out the same.
+
+A compile with the default threads took 1.25 to 1.29 times as long as before on clouds of 0.7, 15 and 20 million points (for 20 million 5.9 s instead of 4.6 s, peak memory about the same, 5.3 GiB; rough numbers of Docker on a Mac). [Details](progress/2026-12-01-map-compiler-reproducible.md), [earlier measurements](progress/2026-11-30-map-compiler-threads.md).
 
 ## Recomputing covariances of a GLIM dump
 
