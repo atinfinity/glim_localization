@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import stat
@@ -1229,6 +1230,9 @@ def test_ros_config_takes_the_shipped_threads_and_nothing_else(tmp_path, extra):
 
 
 # ---- prepared maps (sdf, dump, dump_pcd) and their references ----
+FRAME = {"translation": [3.0, -2.0, 1.0], "quaternion_xyzw": [0, 0, SQ, SQ]}  # of write_tum(moved=True)
+
+
 @pytest.fixture
 def prep(rec):
     """rec with the three prepared maps and their source.json."""
@@ -1245,7 +1249,7 @@ def prep(rec):
         (base / "map_export.pcd").write_bytes(f"VERSION 0.7\nPOINTS 12\nDATA binary\n{name}".encode())
         write_tum(base / "traj_gt.txt", moved=name != "sdf")
         if name != "sdf":
-            (base / "map_frame.json").write_text("{}")
+            (base / "map_frame.json").write_text(json.dumps({"T_map_world": FRAME}))
     for name, pcd in (("sdf", [rec / "map.pcd"]), ("dump", []), ("dump_pcd", [rec / "prepared_maps/dump/map_export.pcd"])):
         args = ["--source-pcd", pcd[0]] if pcd else []
         assert main("source", rec / "prepared_maps" / name, *args) == 0
@@ -1309,7 +1313,7 @@ def test_a_prepared_file_that_changed_is_exit_2(prep, file, capsys):
 
 def test_the_reference_must_be_that_of_the_recording_in_one_other_frame(prep, capsys):
     path = prep / "prepared_maps" / "dump_pcd" / "traj_gt.txt"
-    for kwargs, text in (({}, "equal to"), ({"moved": True, "twist": 1e-4}, "in another frame"),
+    for kwargs, text in (({}, "equal to"), ({"moved": True, "twist": 1e-4}, "after T_map_world"),
                          ({"moved": True, "stamp": 1.0}, "stamps"), ({"moved": True, "rows": 4}, "stamps")):
         write_tum(path, **kwargs)
         resource(prep, "dump_pcd")
@@ -1332,6 +1336,61 @@ def test_a_turned_orientation_with_right_positions_is_refused(prep, capsys):
     assert "rad" in capsys.readouterr().err
 
 
+def change_dumps(prep, gt=None, frame=None):
+    """The same change on dump and dump_pcd, with source.json written again."""
+    for name in ("dump", "dump_pcd"):
+        base = prep / "prepared_maps" / name
+        if gt:
+            rows = [gt(*(float(v) for v in line.split())) for line in (base / "traj_gt.txt").read_text().splitlines()]
+            (base / "traj_gt.txt").write_text("".join(f"{r[0]:.9f} " + " ".join(f"{v:.9f}" for v in r[1:]) + "\n" for r in rows))
+        if frame is not None:
+            (base / "map_frame.json").write_text(frame)
+        pcd = ["--source-pcd", prep / "prepared_maps/dump/map_export.pcd"] if name == "dump_pcd" else []
+        os.remove(base / "source.json")
+        assert main("source", base, *pcd) == 0
+
+
+def yawed(angle, about_origin):
+    """The whole trajectory turned about z; with about_origin the positions too (still one rigid transform)."""
+    c, s = math.cos(angle), math.sin(angle)
+    hc, hs = math.cos(angle / 2), math.sin(angle / 2)
+
+    def turn(t, x, y, z, qx, qy, qz, qw):
+        p = (c * x - s * y, s * x + c * y) if about_origin else (x, y)
+        return (t, *p, z, hc * qx - hs * qy, hc * qy + hs * qx, hc * qz + hs * qw, hc * qw - hs * qz)
+    return turn
+
+
+@pytest.mark.parametrize("gt", [lambda t, x, *rest: (t, x + 0.06, *rest), yawed(1e-3, True), yawed(1e-3, False),
+                                lambda t, x, y, z, *q: (t, x, y, z, 0, 0, 0, 0)],
+                         ids=["offset", "rotation", "orientation", "no quaternion"])
+def test_a_reference_that_is_not_the_one_of_map_frame_json_is_exit_2(prep, gt, capsys):
+    change_dumps(prep, gt=lambda *row: row)
+    assert main("check", prep, "sdf,dump,dump_pcd") == 0
+    change_dumps(prep, gt=gt)
+    assert main("check", prep, "sdf,dump,dump_pcd") == 2
+    err = capsys.readouterr().err
+    assert "after T_map_world" in err or "unit quaternion" in err
+
+
+def frame_json(**change):
+    return json.dumps({"T_map_world": {k: v for k, v in dict(FRAME, **change).items() if v is not None}})
+
+
+@pytest.mark.parametrize("frame,text", [
+    (frame_json(translation=[2.0, 3.0, -1.0], quaternion_xyzw=[0, 0, -SQ, SQ]), "after T_map_world"),  # T_world_map
+    ("{}", "no T_map_world"), ("[]", "no T_map_world"), ("{", "no T_map_world"),
+    (json.dumps({"T_map_world_first_pose": FRAME}), "no T_map_world"),
+    (frame_json(translation=None), "no T_map_world"), (frame_json(quaternion_xyzw=None), "no T_map_world"),
+    (frame_json(translation=[3, -2]), "unit quaternion"), (frame_json(quaternion_xyzw=[0, 0, 0, 0]), "unit quaternion"),
+    (frame_json(quaternion_xyzw=[0, 0, 1, 1]), "unit quaternion"),
+    (frame_json(quaternion_xyzw=[float("nan"), 0, 0, 1]), "unit quaternion")])
+def test_a_map_frame_json_that_is_wrong_is_exit_2(prep, frame, text, capsys):
+    change_dumps(prep, frame=frame)
+    assert main("check", prep, "sdf,dump,dump_pcd") == 2
+    assert text in capsys.readouterr().err
+
+
 def test_the_prepared_maps_must_belong_together(prep, capsys):
     assert main("check", prep, "sdf,dump") == 2
     assert "needs dump_pcd" in capsys.readouterr().err
@@ -1342,7 +1401,7 @@ def test_the_prepared_maps_must_belong_together(prep, capsys):
     assert main("check", prep, "sdf,dump,dump_pcd") == 2
     assert "not compiled from the export of dump" in capsys.readouterr().err
     resource(prep, "dump_pcd")
-    (prep / "prepared_maps/dump_pcd/map_frame.json").write_text('{"other": 1}')
+    (prep / "prepared_maps/dump_pcd/map_frame.json").write_text(json.dumps({"T_map_world": FRAME, "other": 1}))
     resource(prep, "dump_pcd")
     assert main("check", prep, "sdf,dump,dump_pcd") == 2
     assert "differ in map_frame_sha256" in capsys.readouterr().err

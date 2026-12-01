@@ -113,6 +113,8 @@ def read_poses(path):
         raise SetupError(f"{path}: {error}")
     if not all(math.isfinite(v) for _, p, q in poses for v in p + q):
         raise SetupError(f"{path}: a value is not finite")
+    if any(abs(math.hypot(*q) - 1.0) > 1e-3 for _, _, q in poses):
+        raise SetupError(f"{path}: a quaternion is not a unit quaternion")
     return poses
 
 
@@ -128,27 +130,38 @@ def quat_inv(q):
     return [-q[0] / n, -q[1] / n, -q[2] / n, q[3] / n]
 
 
-def check_moved(moved, original):
-    """The reference `moved` is `original` after ONE rigid transform (and not the same file): same stamps, and the
-    transform of the first pose takes every other pose to its place within 1e-5 m and 1e-5 rad."""
-    a, b = read_poses(moved), read_poses(original)
+def read_frame(path):
+    """(translation, quaternion x y z w) of T_map_world in map_frame.json (scripts/fit_map_frame.py)."""
+    try:
+        with open(path) as handle:
+            entry = json.load(handle)["T_map_world"]
+        t, q = ([float(v) for v in entry[key]] for key in ("translation", "quaternion_xyzw"))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise SetupError(f"{path}: no T_map_world with translation and quaternion_xyzw ({error!r})")
+    if len(t) != 3 or len(q) != 4 or not all(math.isfinite(v) for v in t + q) or abs(math.hypot(*q) - 1.0) > 1e-3:
+        raise SetupError(f"{path}: T_map_world is not a finite translation and a unit quaternion")
+    return t, q
+
+
+def check_moved(moved, original, frame):
+    """Every pose of the reference `moved` is T_map_world (map_frame.json) * T_world_imu (the same row of `original`)
+    within 1e-5 m and 1e-5 rad, the stamps are the same, and `moved` is not in the frame of `original`."""
+    a, b, (shift, turn) = read_poses(moved), read_poses(original), read_frame(frame)
     if [row[0] for row in a] != [row[0] for row in b]:
         raise SetupError(f"{moved}: the stamps differ from {original}: not the reference of this recording")
-    turn = quat_mul(a[0][2], quat_inv(b[0][2]))
+    if a == b or (math.hypot(*shift) < 1e-5 and math.hypot(*turn[:3]) < 1e-5):
+        raise SetupError(f"{moved}: not in the frame of the map (equal to {original})")
 
     def moved_by(p):
         return quat_mul(quat_mul(turn, p + [0.0]), quat_inv(turn))[:3]
 
-    shift = [x - y for x, y in zip(a[0][1], moved_by(b[0][1]))]
     for (stamp, p, q), (_, p0, q0) in zip(a, b):
         off = math.dist(p, [x + y for x, y in zip(moved_by(p0), shift)])
         rest = quat_mul(quat_inv(quat_mul(turn, q0)), q)
         angle = 2.0 * math.atan2(math.hypot(*rest[:3]), abs(rest[3]))
         if not (off <= 1e-5 and angle <= 1e-5):
-            raise SetupError(f"{moved}: not the reference of this recording in another frame (at {stamp}: {off:.6f} m, "
-                             f"{angle:.6f} rad)")
-    if math.hypot(*shift) < 1e-5 and math.hypot(*turn[:3]) < 1e-5:
-        raise SetupError(f"{moved}: not in the frame of the map (equal to {original})")
+            raise SetupError(f"{moved}: not the reference of this recording after T_map_world of {frame} (at {stamp}: "
+                             f"{off:.6f} m, {angle:.6f} rad)")
 
 
 def hashes(base, name):
@@ -203,7 +216,7 @@ def check_prepared(out, names):
             raise SetupError(f"{base} does not match its source.json: {', '.join(wrong)}")
         gt, own = os.path.join(base, "traj_gt.txt"), os.path.join(out, "traj_gt.txt")
         if PREPARED[name] == "map":
-            check_moved(gt, own)
+            check_moved(gt, own, os.path.join(base, "map_frame.json"))
         elif found["gt_sha256"] != sha256_file(own):
             raise SetupError(f"{gt} differs from {own}")
     if "sdf" in sources and sources["sdf"].get("source_pcd_sha256") != sha256_file(os.path.join(out, "map.pcd")):
