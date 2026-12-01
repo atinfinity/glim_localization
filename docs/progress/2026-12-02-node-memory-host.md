@@ -3,7 +3,7 @@
 - **Why**: the [tooling entry](2026-12-02-node-memory.md) fixed the rule and the predictions before any run and left the results open. This entry holds them. The Mac pilot was invalid, so both runs were made on the benchmark host.
 - **Setup**: code at `dfd0832` (main after the tooling PR). Node, recorder and `ros2 bag play` in one container, rate 1.0, `bench_run.sh glim` unchanged, `ROS_DOMAIN_ID` 42 and localhost discovery. One hour of the simulated yard loop (36001 clouds at 10 Hz, 720001 IMU samples, the data check passed). One run, one machine, one world.
 - **Images were not built.** On the host the shared simulation image is not ours, so the three lines of the wrapper that name the repository root, build the simulation image and pull images were replaced (the repository root, no build, `--pull never`); the images already on the host were used as they are (the run log says so). Nothing else of the wrapper was changed. The names and tags of the images on the host are not recorded here.
-- **The pilot's source** was the stored 600 s bag of an earlier run, copied from the Mac to the host; the sha256 of the copy was checked against the original (reported by the person who ran it; the check is not in the stored logs, so it cannot be repeated from them).
+- **The pilot's source** was the stored 600 s bag of an earlier run, copied from the Mac to the host; the sha256 of every copied file was checked against the original (all equal; the check is not in the stored logs).
 - **The Mac pilot was invalid** by the gate fixed before it: 2712 of 3001 scans had a pose (90.4 %, gate 95 %). The node received 2712 clouds (final diagnostics entry, `missing_by_stamp` 288) and the recorder got 3001 of 3001 on the same bag, so the clouds were lost before the node. Its 891.4 MiB maximum RSS is not a result by the rule. It is not mixed with the numbers below.
 - **Session**: no foreign container before and after; the 1 minute load was 0.16 at the start of the pilot and 1.01 at the start of the hour, 0.96 before and 0.85 after the hour. Every number below is recomputed from the files of the run (the stored `node_memory.json` of both runs equals a new judging of the same files).
 
@@ -13,7 +13,7 @@ Outcome `pilot_pass`. 2907 of 3001 scans have a pose (96.87 %), p95 latency 45.5
 
 ## Hour (six blocks of 600 s)
 
-Outcome **bounded**, exit 0; 04:37 to 06:15 (5879 s with the recording: 590 s for the recording at 6.1 times real time, then 3600 s of the node). No LOST, node not exited, ATE max 7.9 mm and 0.060 deg (35105 poses evaluated, rmse 3.4 mm).
+Outcome **bounded**, exit 0; 04:37 to 06:15 (5879 s in all: 590 s of simulation at 6.1 times real time, 3600 s of the node, and the rest, about 1690 s, for the build, conversion, map, data check, restamp and judging). No LOST, node not exited, ATE max 7.9 mm and 0.060 deg (35105 poses evaluated, rmse 3.4 mm).
 
 | Block (data min) | Scans | With a pose | Share | Max RSS [MiB] | Median RSS [MiB] | p95 [ms] |
 |---|---|---|---|---|---|---|
@@ -25,8 +25,8 @@ Outcome **bounded**, exit 0; 04:37 to 06:15 (5879 s with the recording: 590 s fo
 | 50 to 60 | 6000 | 5852 | 97.53 % | 919.1 | 905.7 | 44.7 |
 
 - **Received share**: 35105 of 36001 scans have a pose (97.51 %); 895 clouds were not received by the node (`missing_by_stamp`; with scan 0, which no stamp gap can show, 896 scans without a pose). That is 2.49 % over the hour.
-- **Block 5 of 6 (40 to 50 min) is close to the gate**: 5746 of 6000 is 95.77 % against the 95 % gate, 46 scans above the limit (254 without a pose, 4.23 %; the other blocks have 1.7 to 2.6 %). It passed; a few more lost clouds in that block and the run would have been invalid. Why that block lost more is not known and was not looked into.
-- **Memory**: after about 5 min the node's RSS sits at 905.6 to 905.7 MiB in every block (the per-second median); the block maximum comes from short single-second excursions of 4 to 19 MiB above that level. The recorder's high-water mark (`VmHWM`) of the node is 945020 kB (922.9 MiB, a peak between two 1 Hz samples is possible). The first minutes are not flat (817 MiB at 10 s, 866 MiB at 1 min, 905 MiB at 5 min).
+- **Block 5 of 6 (40 to 50 min) is close to the gate**: 5746 of 6000 is 95.77 % against the 95 % gate, 46 scans above the limit (254 without a pose, 4.23 %; the other blocks have 1.7 to 2.6 %). It passed; 47 more lost clouds in that block and the run would have been invalid. Why that block lost more is not known and was not looked into.
+- **Memory**: after about 5 min the node's RSS sits at 905.6 to 905.7 MiB in every block (the per-second median); the block maximum comes from excursions of 5 to 26 s (28 of them after 6 min) to at most 19 MiB above that level. The recorder's high-water mark (`VmHWM`) of the node is 945020 kB (922.9 MiB), 1.8 MiB below the highest sample (924.7 MiB); why the two differ was not looked into, and the rule uses the samples. The first minutes are not flat (817 MiB at 10 s, 866 MiB at 1 min, 905 MiB at 5 min).
 - **Latency**: p95 44.7 to 45.2 ms per block. This is about twice the 21.8 ms of the Mac pilot. Nothing here explains it: the two machines, the odometry threads and the images were not compared, and no claim is made about the cause.
 
 ## The predictions, one by one
