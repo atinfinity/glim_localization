@@ -164,3 +164,75 @@ def test_the_judge_reads_the_files_and_exits_1_for_growth(tmp_path):
         outcome = json.load(open(tmp_path / f"{name}.json"))
         assert outcome["outcome"] == ("bounded" if name == "flat" else "grows") and done.returncode == (0 if name == "flat" else 1), done.stdout
         assert outcome["data_s"] == pytest.approx(599.9) and outcome["w0_s"] == pytest.approx(0.0, abs=1e-6)
+
+
+# --- the second rule (3600 s, blocks of 10 min) ------------------------------------------------------------------
+
+def hour(blocks_mib, seconds=3600, spike=None):
+    """A per-second series in which block b holds blocks_mib[b] at its middle second and 100 MiB less elsewhere."""
+    out = []
+    for s in range(seconds):
+        b = min(s // 600, 5)
+        out.append((s, (blocks_mib[b] if s % 600 == 300 else blocks_mib[b] - 100) * MIB))
+    return out
+
+
+def test_hour_a_flat_run_and_a_rise_in_the_first_block_only_are_bounded():
+    assert rs.judge_hour(hour([800] * 6))["outcome"] == "bounded"
+    first_ten_minutes = rs.judge_hour(hour([700, 800, 800, 800, 800, 800]))   # +14 % but one step up
+    assert first_ten_minutes["outcome"] == "bounded" and first_ten_minutes["steps_up"] == 1 and not first_ten_minutes["rise_ok"]
+
+
+def test_hour_it_grows_with_more_than_10_percent_and_four_of_five_steps_up():
+    grows = rs.judge_hour(hour([1000, 1030, 1030, 1060, 1090, 1120]))          # +12 %, four steps up (one equal)
+    assert grows["outcome"] == "grows" and grows["steps_up"] == 4 and grows["steps"] == 5
+    assert grows["block_max_mib"] == [1000, 1030, 1030, 1060, 1090, 1120]
+    assert rs.judge_hour(hour([1000, 1040, 1040, 1080, 1080, 1120]))["outcome"] == "bounded"   # +12 %, only 3 steps up
+    assert rs.judge_hour(hour([1000, 1020, 1040, 1060, 1080, 1095]))["outcome"] == "bounded"   # 5 steps up, +9.5 %
+    assert rs.judge_hour(hour([1000, 1020, 1040, 1060, 1080, 1105]))["outcome"] == "grows"     # 5 steps up, +10.5 %
+    assert rs.judge_hour(hour([1200, 1180, 1160, 1140, 1120, 1000]))["outcome"] == "bounded"   # a fall is not growth
+    assert rs.judge_hour(hour([1200, 1000, 1010, 1020, 1030, 1040]))["outcome"] == "bounded"   # four steps up but 13 % below the first
+    assert rs.judge_hour(hour([1000, 1020, 1040, 1060, 1150, 1080]))["outcome"] == "bounded"   # the last block decides, not the highest
+
+
+def test_hour_a_block_is_600_data_seconds_and_its_value_is_the_maximum_not_a_median():
+    flat = hour([800] * 6)
+    flat[599] = (599, 1000 * MIB)                       # the last second of block 0
+    assert rs.judge_hour(flat)["block_max_mib"][:2] == [1000, 800]
+    flat = hour([800] * 6)
+    flat[600] = (600, 1000 * MIB)                       # the first second of block 1
+    assert rs.judge_hour(flat)["block_max_mib"][:2] == [800, 1000]
+    assert rs.judge_hour(flat)["block_median_mib"][1] == 700  # the median is reported, the maximum decides
+
+
+def test_hour_a_series_shorter_than_an_hour_has_no_verdict():
+    assert rs.judge_hour(hour([800] * 6, seconds=3000))["outcome"] == "no_data"
+    assert rs.judge_hour(hour([800] * 6, seconds=3500))["outcome"] == "no_data"  # the last block is there, but 100 s short
+    assert rs.judge_hour([])["outcome"] == "no_data"
+    assert rs.judge_hour(hour([800] * 6, seconds=3590 + 1))["outcome"] == "bounded"
+    gap = [(s, v) for s, v in hour([800] * 6) if not 600 <= s < 1200]
+    assert rs.judge_hour(gap)["outcome"] == "no_data"  # a block without a sample
+
+
+def test_hour_the_judge_cli_uses_the_rule_asked_for_and_the_default_rule_is_unchanged(tmp_path):
+    n = 36000
+    with open(tmp_path / "frames.csv", "w", newline="") as handle:
+        w = csv.writer(handle)
+        w.writerow(["stamp_ns", "t_load_ms", "t_preprocess_ms", "t_odometry_ms"])
+        for i in range(n):
+            w.writerow([i * 100_000_000, 1, 5, 14])  # 20 ms of work per 0.1 s of data: 720 s of wall for 3600 s
+    for name, f in (("flat", lambda t: 800), ("leak", lambda t: 800 + t / 2)):
+        with open(tmp_path / f"{name}.csv", "w", newline="") as handle:
+            w = csv.writer(handle)
+            w.writerow(rs.FIELDS)
+            for k in range(0, 7200):  # every 0.1 s of wall for 720 s
+                wall = k * 0.1
+                w.writerow([wall, int(f(wall * 5) * MIB), "", ""])
+        json.dump({"wall_s": 720.0}, open(tmp_path / f"{name}.csv.json", "w"))
+        for rule in ("hour", None):
+            cmd = [sys.executable, SCRIPT, "judge", "--samples", str(tmp_path / f"{name}.csv"), "--frames",
+                   str(tmp_path / "frames.csv"), "--out", str(tmp_path / f"{name}.json")] + (["--rule", rule] if rule else [])
+            done = subprocess.run(cmd, capture_output=True, text=True)
+            outcome = json.load(open(tmp_path / f"{name}.json"))
+            assert outcome["outcome"] == ("bounded" if name == "flat" else "grows") and done.returncode == (0 if name == "flat" else 1), done.stdout
+            assert ("block_max_mib" in outcome) == (rule == "hour") and ("end_over_ref" in outcome) == (rule is None)

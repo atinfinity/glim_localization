@@ -6,8 +6,9 @@
       (and VmHWM, rchar) from /proc/<pid> every <interval> wall seconds until it exits, writes the samples and
       <samples.csv>.json (command, pid, interval, sample count, exit code) and exits with the command's code.
       Where there is no /proc (macOS) the RSS comes from `ps` and the other columns are empty.
-  rss_sampler.py judge --samples <samples.csv> --frames <frames.csv> [--out <judge.json>]
-      puts the samples on the data time of the replay and applies the rule below.
+  rss_sampler.py judge --samples <samples.csv> --frames <frames.csv> [--out <judge.json>] [--rule long|hour]
+      puts the samples on the data time of the replay and applies a rule: "long" (default, below) or "hour" (the
+      second rule, below).
 
 The replay runs faster than the data, so the sample times are wall times and the rule is in data seconds. A sample
 at wall time w is placed at the stamp of the frame whose cumulative processing time (t_load + t_preprocess +
@@ -19,6 +20,13 @@ The rule (fixed before the first long run): the RSS series is the median of the 
 level at a time t is the median of the series over the 10 s ending at t. Bounded = the level at 600 s is within
 10 % of the level at 120 s, and no rise from one 10 s window median to the next above 5 % in the last 300 s.
 Otherwise "grows", with the slope of a least-squares line over the series from 120 s on, in MiB per minute.
+
+The second rule, "hour" (fixed before the 3600 s recording; issue 80): the blocks are by data time, with the placement
+above (BLOCK_S = 600 s each: seconds 0..599, 600..1199, ... of the stamps relative to the first frame), six blocks for a
+3600 s run. The value of a block is the maximum of the per-second series in it (each second the median of its
+samples, as above). "Grows" = the last block value is more than 10 % above the first AND at least 4 of the 5 steps
+from one block value to the next go up (strictly); otherwise "bounded" (over the length of the run). A series that
+does not reach 3590 s is "no_data". Prediction: bounded (the rise of the first 10 min is the allocator filling up).
 Standard library only.
 """
 import argparse
@@ -36,6 +44,11 @@ LEVEL_WINDOW_S = 10.0
 LAST_S = 300.0
 LEVEL_TOLERANCE = 0.10
 STEP_LIMIT = 0.05
+BLOCK_S = 600
+HOUR_BLOCKS = 6
+HOUR_RISE = 0.10
+HOUR_STEPS_UP = 4
+HOUR_MIN_END_S = 3590
 FIELDS = ("wall_s", "vm_rss_kib", "vm_hwm_kib", "rchar")
 
 
@@ -179,14 +192,30 @@ def judge_series(seconds):
     return result
 
 
-def judge(samples_path, frames_path):
+def judge_hour(seconds):
+    """The second rule on a per-second series [(second, kib)]: the maximum of each block of BLOCK_S data seconds."""
+    if not seconds or seconds[-1][0] < HOUR_MIN_END_S:
+        return {"outcome": "no_data", "reason": "the series does not reach %d s" % HOUR_MIN_END_S}
+    blocks = [[v for s, v in seconds if b * BLOCK_S <= s < (b + 1) * BLOCK_S] for b in range(HOUR_BLOCKS)]
+    if not all(blocks):
+        return {"outcome": "no_data", "reason": "a block of %d s has no sample" % BLOCK_S}
+    maxima = [max(b) for b in blocks]
+    ratio = maxima[-1] / maxima[0] - 1.0
+    up = [b > a for a, b in zip(maxima, maxima[1:])]
+    grows = ratio > HOUR_RISE and sum(up) >= HOUR_STEPS_UP
+    return {"outcome": "grows" if grows else "bounded", "block_max_mib": [m / 1024.0 for m in maxima],
+            "last_over_first": ratio, "steps_up": sum(up), "steps": len(up), "rise_ok": ratio <= HOUR_RISE,
+            "block_median_mib": [statistics.median(b) / 1024.0 for b in blocks]}
+
+
+def judge(samples_path, frames_path, rule="long"):
     samples = read_samples(samples_path)
     frames = read_frames(frames_path)
     info = json.load(open(samples_path + ".json")) if os.path.exists(samples_path + ".json") else {}
     wall_total = info.get("wall_s", samples[-1][0] if samples else 0.0)
     series, w0 = to_data_time(samples, frames, wall_total)
     seconds = per_second(series)
-    result = judge_series(seconds)
+    result = judge_hour(seconds) if rule == "hour" else judge_series(seconds)
     result.update(samples=len(samples), data_s=frames[-1][0] - frames[0][0] if frames else 0.0,
                   wall_s=wall_total, w0_s=w0, frame_work_s=sum(t for _, t in frames),
                   peak_mib=max((v for _, v in samples), default=0) / 1024.0,
@@ -206,13 +235,14 @@ def main(argv):
     p_judge.add_argument("--samples", required=True)
     p_judge.add_argument("--frames", required=True)
     p_judge.add_argument("--out")
+    p_judge.add_argument("--rule", choices=("long", "hour"), default="long")
     args = parser.parse_args(argv)
     if args.mode == "run":
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         if not command or args.interval <= 0:
             parser.error("a command after -- and a positive --interval are required")
         return run(args.out, args.interval, command)
-    result = judge(args.samples, args.frames)
+    result = judge(args.samples, args.frames, args.rule)
     text = json.dumps({k: v for k, v in result.items() if k != "series_per_second_mib"}, indent=2)
     print(text)
     if args.out:

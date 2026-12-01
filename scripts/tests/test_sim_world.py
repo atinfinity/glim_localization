@@ -19,6 +19,7 @@ YARD = os.path.join(WORLDS, "sim_eval_yard.sdf")
 MESH = os.path.join(WORLDS, "sim_eval_yard_mesh.sdf")
 LOOP = os.path.join(WORLDS, "sim_eval_yard_loop.sdf")
 sys.path.insert(0, os.path.join(REPO, "sim", "scripts"))
+import loop_world  # noqa: E402
 import mesh_piece  # noqa: E402
 
 
@@ -54,7 +55,7 @@ def test_an_unknown_world_is_refused(name):
 def test_every_world_file_is_selectable_and_named_like_its_file():
     files = sorted(f[:-4] for f in os.listdir(WORLDS) if f.endswith(".sdf"))
     known = subprocess.run(["bash", "-c", f'source "{HELPER}"; echo "${{SIM_WORLDS[*]}}"'], capture_output=True, text=True).stdout.split()
-    assert sorted(known) == files
+    assert sorted(known) == sorted(files + ["sim_eval_yard_loop_1h"])  # the 3600 s loop has no file: loop_world.py generates it
     for name in files:  # record.sh drives /world/<name>/control with the selected name
         assert ET.parse(os.path.join(WORLDS, name + ".sdf")).getroot().find("world").get("name") == name
 
@@ -72,8 +73,8 @@ def test_the_scripts_take_the_world_from_the_helper(path):
 
 def test_record_and_the_map_step_use_the_selected_world_and_name():
     record = "\n".join(code_lines("sim/scripts/record.sh"))
-    assert 'world="${repo_root}/sim/worlds/${sim_world}.sdf"' in record and 'world_name="${sim_world}"' in record
-    assert "--input sim/worlds/${sim_world}.sdf" in "\n".join(code_lines("scripts/sim_eval.sh"))
+    assert 'world="$(sim_world_sdf)"' in record and 'world_name="${sim_world}"' in record
+    assert "--input $(sim_world_sdf)" in "\n".join(code_lines("scripts/sim_eval.sh"))
     localize = "\n".join(code_lines("sim/scripts/localize.sh"))
     assert localize.count("--num-threads") == 1 and "sim_world_one_thread" in localize
     assert "SIM_WORLD" in open(os.path.join(REPO, "docker", "sim", "compose.yaml")).read()
@@ -350,9 +351,9 @@ def test_the_mesh_world_is_selected_with_one_thread():
 LAP_SEGMENTS = 8  # four straights and four turns
 
 
-def loop_laps():
+def loop_laps(path=LOOP):
     """(segments before the loop, the laps as lists of LAP_SEGMENTS segments, segments after)."""
-    _, segments = motion(LOOP)
+    _, segments = motion(path)
     first = next(i for i, s in enumerate(segments) if s[3] == "bump")
     prefix = first - 1  # the first segment of a lap is the short straight before the first turn
     n_laps = (len(segments) - prefix - 2) // LAP_SEGMENTS
@@ -398,6 +399,51 @@ def test_the_loop_closes_within_5_cm_per_lap_and_keeps_2_m_from_every_piece():
     # it is a loop: the lap spans more than 15 m both ways, and the run is not the yard's path
     xs, ys = [p[0] for p in points], [p[1] for p in points]
     assert max(xs) - min(xs) > 15 and max(ys) - min(ys) > 30
+
+
+def test_the_generated_hour_world_is_the_loop_for_3600_s_and_the_600_s_world_is_unchanged(tmp_path):
+    base = open(LOOP).read()
+    same, laps = loop_world.generate(base, "sim_eval_yard_loop", 600)
+    assert same == base and laps == 13                       # the generator reproduces the shipped world byte for byte
+    path = tmp_path / "hour.sdf"
+    path.write_text(loop_world.generate(base, "sim_eval_yard_loop_1h", 3600)[0])
+    assert world(str(path)).get("name") == "sim_eval_yard_loop_1h"
+    assert [ET.tostring(m) for m in world(LOOP).findall("model")] == [ET.tostring(m) for m in world(str(path)).findall("model")]
+    _, segments = motion(str(path))
+    assert sum(s[0] for s in segments) == pytest.approx(3600.0, abs=1e-6)
+    before, laps_, after = loop_laps(str(path))
+    assert len(laps_) == 79 and len(before) == 2 and len(after) == 2 and after[-1][0] == pytest.approx(11.3)  # the spare 10.2 s are held at the end
+    assert all(lap == laps_[0] for lap in laps_) and laps_[0] == loop_laps()[1][0]
+    start = [float(v) for v in world(str(path)).find("include/pose").text.split()]
+    points = integrate(segments, start[0], start[1])
+    t0, lap_s = sum(s[0] for s in before), sum(s[0] for s in laps_[0])
+    ends = [points[int(round((t0 + k * lap_s) / 0.01))] for k in range(len(laps_) + 1)]
+    assert all(math.hypot(e[0] - ends[0][0], e[1] - ends[0][1]) < 0.05 for e in ends)   # 79 laps, every one closed
+    for name, x0, x1, y0, y1, _ in footprints(str(path)):
+        assert min(math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)) for x, y in points[::10]) > 2.0, name
+    for bad in (50.0, 20.0):
+        with pytest.raises(ValueError):
+            loop_world.generate(base, "x", bad)
+
+
+def test_prepare_writes_the_hour_world_of_3600_s_from_the_shipped_loop(tmp_path):
+    scripts, worlds = tmp_path / "sim" / "scripts", tmp_path / "sim" / "worlds"
+    scripts.mkdir(parents=True)
+    worlds.mkdir()
+    (worlds / "sim_eval_yard_loop.sdf").write_text(open(LOOP).read())
+    (scripts / "loop_world.py").write_text(open(os.path.join(REPO, "sim", "scripts", "loop_world.py")).read())
+    (scripts / "sim_world.sh").write_text(open(HELPER).read().replace("/ws/out", str(tmp_path / "out")))
+    done = subprocess.run(["bash", "-c", f'source "{scripts}/sim_world.sh"; sim_world_select && sim_world_prepare && echo "$(sim_world_sdf)"'],
+                          capture_output=True, text=True, env=env_without_world(SIM_WORLD="sim_eval_yard_loop_1h"))
+    generated = tmp_path / "out" / "sim_worlds" / "sim_eval_yard_loop_1h.sdf"
+    assert done.returncode == 0 and done.stdout.strip() == str(generated), done
+    assert sum(s[0] for s in motion(str(generated))[1]) == pytest.approx(3600.0, abs=1e-6) and world(str(generated)).get("name") == "sim_eval_yard_loop_1h"
+
+
+def test_the_hour_world_is_selected_by_name_and_its_sdf_is_the_generated_one():
+    out = subprocess.run(["bash", "-c", f'source "{HELPER}"; SIM_WORLD=sim_eval_yard_loop_1h; sim_world_select && sim_world_sdf; '
+                          f'SIM_WORLD=sim_eval_yard_loop; sim_world_select && sim_world_sdf'], capture_output=True, text=True, env=env_without_world())
+    assert out.stdout.split() == ["/ws/out/sim_worlds/sim_eval_yard_loop_1h.sdf", "sim/worlds/sim_eval_yard_loop.sdf"], out
 
 
 # --- localize.sh and the compose pass-through, run with stubs ----------------------------------------------------
