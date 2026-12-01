@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "sim", "scripts"))
 import bench_init  # noqa: E402
-from test_bench_maps import REPO, harness, rec  # noqa: E402,F401  (fixtures)
+from test_bench_maps import REPO, harness, rec, session, short  # noqa: E402,F401  (fixtures)
 
 ROW = ["10.5", "-2.25", "1.0", "0.1", "0.2", "0.3", "0.9273618495495704"]
 
@@ -180,6 +180,30 @@ def test_bench_run_refuses_a_map_with_an_offset_and_an_unknown_case(rec, harness
     for kwargs in ({"variant": "walls", "offset": "x_2"}, {"gt": rec / "traj_gt.txt", "offset": "x_2"}, {"offset": "x_9"}):
         done, _ = harness("glim", **kwargs)
         assert done.returncode == 2 and not (rec / "bench" / "offsets").exists()
+
+
+def test_the_session_runs_every_case_with_every_method(session):  # noqa: F811
+    done, log, stubs = session("t", "2", SIM_BENCH_INIT_OFFSETS="y_1", STUB_FAIL_ON="lidarloc 1 --init-offset y_1")
+    assert done.returncode == 1 and "FAILED: lidarloc on y_1, run 1" in done.stderr
+    runs = [line.split("/ws/out/t ")[1] for line in log if "bench_run.sh" in line]
+    assert runs == [f"{m} {k} --init-offset {c}" for k in (1, 2) for c in ("exact", "y_1") for m in ("glim", "lidarloc", "lidarloc_noimu")]
+    loads = [line.split("bench_maps.py")[1] for line in log if 'bench_maps.py "$@"' in line and " load " in line]
+    assert len(loads) == 11 and " glim 1 exact " in loads[0]
+    host = json.loads((stubs / "host.json").read_text())
+    assert host["init_offsets"] == ["exact", "y_1"] and "variants" not in host
+    assert (stubs / "compare_args.txt").read_text().split()[-1] == "--offsets"
+
+
+def test_an_empty_list_is_the_session_without_offsets(session):  # noqa: F811
+    _, plain, _ = session("t", "1")
+    done, log, stubs = session("t", "1", SIM_BENCH_INIT_OFFSETS="")
+    assert done.returncode == 0 and short(log) == short(plain) and not any("offset" in line for line in log)
+
+
+@pytest.mark.parametrize("args,value", [(("t", "1"), "x_9"), (("t", "1"), "x_2,"), (("t", "1", "walls"), "x_2")])
+def test_a_bad_list_or_maps_stop_before_anything_runs(session, args, value):  # noqa: F811
+    done, log, _ = session(*args, SIM_BENCH_INIT_OFFSETS=value)
+    assert done.returncode == 2 and log == []
 
 
 # ---- compare_methods.py --offsets ----

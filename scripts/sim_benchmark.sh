@@ -42,6 +42,9 @@
 # loc-cuda), builds in its own volume in step 3 (bench/build_cuda.log) and runs in the service loc-cuda. A compute
 # process of anybody on the GPU stops the script at the start and fails a glim_gpu run before it begins, except the
 # process names in SIM_BENCH_GPU_ALLOW (a comma list of basenames, e.g. a desktop daemon; recorded in host.json).
+# SIM_BENCH_INIT_OFFSETS=<case,case|all> runs every method from wrong initial poses (cases of sim/scripts/bench_init.py;
+# `exact`, the control, is added), for run k, for each case, for each method: bench/offsets/<case>/<method>/run<k>,
+# benchmark_offsets.json and .md. Not with maps. Unset or empty, nothing changes.
 # COMPOSE_PROJECT_NAME selects the compose project (its volumes); the default is glim_localization_sim.
 set -euo pipefail
 
@@ -68,6 +71,11 @@ load_wait="${SIM_BENCH_LOAD_WAIT:-300}"
 expected_containers="${SIM_BENCH_EXPECTED_CONTAINERS:-}"
 [[ -z "${expected_containers}" || "${expected_containers}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*(,[A-Za-z0-9][A-Za-z0-9_.-]*)*$ ]] \
   || { echo "sim_benchmark: SIM_BENCH_EXPECTED_CONTAINERS must be a comma list of container names" >&2; exit 2; }
+offsets="${SIM_BENCH_INIT_OFFSETS:-}"
+if [[ -n "${offsets}" ]]; then
+  [[ -z "${maps}" ]] || { echo "sim_benchmark: SIM_BENCH_INIT_OFFSETS is not for changed or prepared maps" >&2; exit 2; }
+  offsets="$(python3 "${repo_root}/sim/scripts/bench_init.py" check "${offsets}")" || exit "$?"
+fi
 # shellcheck source=scripts/bench_session.sh
 source "${repo_root}/scripts/bench_session.sh"
 host_out="${repo_root}/out/${name}"
@@ -159,12 +167,12 @@ dirty=false
 python3 - "$(nproc)" "$(LC_ALL=C lscpu | sed -n 's/^Model name: *//p' | head -n 1)" \
   "${dev_image}" "$(image_id "${dev_image}")" "$(packages "${dev_image}")" \
   "${baseline_image}" "$(image_id "${baseline_image}")" "$(packages "${baseline_image}")" \
-  "$(git -C "${repo_root}" rev-parse HEAD)" "${dirty}" "${runs}" "${methods[*]}" "${maps}" "${load_limit}" "${load_wait}" "${expected_containers}" <<'PY' \
+  "$(git -C "${repo_root}" rev-parse HEAD)" "${dirty}" "${runs}" "${methods[*]}" "${maps}" "${load_limit}" "${load_wait}" "${expected_containers}" "${offsets}" <<'PY' \
   | run sim bash -c 'cat > "$1/bench/host.json"' _ "${out}"
 import json
 import sys
 (nproc, cpu, dev, dev_id, dev_pkgs, base, base_id, base_pkgs, commit, dirty, runs, methods, variants,
- load_limit, load_wait, expected) = sys.argv[1:]
+ load_limit, load_wait, expected, offsets) = sys.argv[1:]
 def packages(lines):
     return dict(line.split(" ", 1) for line in lines.splitlines() if " " in line)
 host = {"cpu": cpu, "nproc": int(nproc), "images": {dev: dev_id, base: base_id},
@@ -174,6 +182,8 @@ host = {"cpu": cpu, "nproc": int(nproc), "images": {dev: dev_id, base: base_id},
         "expected_containers": expected.split(",") if expected else []}
 if variants:
     host["variants"] = variants.split(",")
+if offsets:
+    host["init_offsets"] = offsets.split(",")
 print(json.dumps(host, indent=2))
 PY
 if [[ "${gpu}" == 1 ]]; then
@@ -203,7 +213,7 @@ check_containers() {  # <method> <run> <when...>: 0, 6 (foreign, names recorded)
 }
 # Exit codes of run_method besides the run's own: 6 = foreign containers (stops the session), 7 = not run: load,
 # 8 = the load cannot be read (stops the session)
-run_method() {  # <method> <run> [variant]
+run_method() {  # <method> <run> [variant, or the initial offset]
   local method="$1" k="$2" variant="${3:-}" before="" after="" rc=0
   # 1. only the expected containers (lists only)
   check_containers "${method}" "${k}" before || return $?
@@ -224,6 +234,7 @@ run_method() {  # <method> <run> [variant]
   check_containers "${method}" "${k}" after the wait || return $?
   before="${BENCH_LOAD_READ}"  # the reading that started the run, not a new one
   shift 2
+  [[ -z "${offsets}" ]] || set -- --init-offset "${variant}"
   [[ "${prepared}" -eq 0 ]] || set -- "$@" --gt "${out}/bench/maps/${variant}/traj_gt.txt"
   if [[ "${method}" == glim_gpu ]]; then
     failure="nothing was run"
@@ -256,15 +267,19 @@ one_run() {  # <method> <run> [variant]: the exit code decides
     exit "${rc}"
   elif [[ "${rc}" -eq 7 ]]; then
     not_run+=("$*")
-  elif [[ "${rc}" -ne 0 && -z "${maps}" ]]; then
-    exit "${rc}"  # without maps a failed run stops the script, as before
+  elif [[ "${rc}" -ne 0 && -z "${maps}${offsets}" ]]; then
+    exit "${rc}"  # without maps or offsets a failed run stops the script, as before
   elif [[ "${rc}" -ne 0 ]]; then
     echo "sim_benchmark: FAILED: ${what} (${failure}; going on)" >&2
     failed+=("${label}")
   fi
 }
 for k in $(seq "${runs}"); do
-  if [[ -z "${maps}" ]]; then
+  if [[ -n "${offsets}" ]]; then
+    for variant in ${offsets//,/ }; do
+      for method in "${methods[@]}"; do one_run "${method}" "${k}" "${variant}"; done
+    done
+  elif [[ -z "${maps}" ]]; then
     for method in "${methods[@]}"; do one_run "${method}" "${k}"; done
   else
     for variant in ${maps//,/ }; do
@@ -288,11 +303,15 @@ fi
 echo "sim_benchmark: 5/5 compare"
 compare_args=()
 [[ -z "${maps}" ]] || compare_args=(--maps)
+[[ -z "${offsets}" ]] || compare_args=(--offsets)
+table=benchmark.md
+[[ -z "${maps}" ]] || table=benchmark_maps.md
+[[ -z "${offsets}" ]] || table=benchmark_offsets.md
 status=0
 run loc bash -c 'env -u PYTHONPATH "${GLIM_LOC_PYTHON}" scripts/compare_methods.py --bench "$1/bench" \
   --gt "$1/traj_gt.txt" --settle 2 --svg "$1/bench/benchmark.svg" "${@:2}"' _ "${out}" ${compare_args[@]+"${compare_args[@]}"} || status=$?
 if [[ "${status}" -eq 3 ]]; then
-  echo "sim_benchmark: INVALID SESSION (compare_methods.py exit 3): the session breaks a rule of docs/benchmark.md (\"Session validity\") or the result files do not show that it keeps them. Nothing is concluded; the reasons are in out/${name}/bench/benchmark_maps.md" >&2
+  echo "sim_benchmark: INVALID SESSION (compare_methods.py exit 3): the session breaks a rule of docs/benchmark.md (\"Session validity\") or the result files do not show that it keeps them. Nothing is concluded; the reasons are in out/${name}/bench/${table}" >&2
 fi
 if [[ ${#not_run[@]} -gt 0 ]]; then
   not_run_list="$(IFS=,; echo "${not_run[*]}")"
@@ -304,6 +323,4 @@ if [[ ${#failed[@]} -gt 0 ]]; then
   [[ "${status}" -ne 0 ]] || status=1
 fi
 [[ "${status}" -eq 0 ]] || exit "${status}"
-table=benchmark.md
-[[ -z "${maps}" ]] || table=benchmark_maps.md
 echo "sim_benchmark: done in $((SECONDS - start)) s; out/${name}/bench/${table}"
