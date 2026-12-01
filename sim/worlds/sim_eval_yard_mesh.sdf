@@ -1,0 +1,198 @@
+<?xml version="1.0"?>
+<!--
+  The yard (sim_eval_yard.sdf, docs/sim_eval.md, "Second world") with one mesh piece in the open east area
+  (docs/sim_eval.md, "Yard with a mesh"; issue 131). Select it with SIM_WORLD=sim_eval_yard_mesh.
+  The piece is an STL that sim/scripts/mesh_piece.py writes to out/sim_meshes/yard_piece.stl (sim/scripts/record.sh
+  does it before the simulator starts; it is never committed): a convex pentagon extruded to a tilted top, in
+  world coordinates, east of the path (x = 42) and clear of the east wall. Everything else is the yard.
+
+  Free space: a yard of x 0..60 m and y 0..40 m. The perimeter walls are 2.5 m thick, and so is every
+  other wall-like piece, thicker than the coarsest map voxel (2 m in config_odometry_localization_cpu.json).
+  Three blocks (one rotated), two wall pieces, pillars and a low box fill the west and the middle; the
+  east part (x > 44 m) has only the perimeter walls, the ground and the mesh piece. The farthest wall
+  corner is 66 m from the start, beyond the 50 m range of the LiDAR. The ground is a finite plane (sdf2map
+  samples a plane only over its <size>). No ceiling.
+
+  The sensor rig is the one of the room (sim/models/sim_eval_rig), starts at (4, 4, 1) facing +x and follows
+  a 60 s scripted profile (ScriptedMotion) at up to 2 m/s: east along y = 4, a left turn, north along
+  x = 42 beside the open area, a left turn, west along y = 34 with a slalom, and a stop at about (5, 25).
+  The rig has no collision, so the path clearance to every piece is checked by scripts/tests/test_sim_world.py.
+  The world frame is the map frame.
+-->
+<sdf version="1.9">
+  <world name="sim_eval_yard_mesh">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <!-- 0: run as fast as possible. Simulation time does not depend on wall time. -->
+      <real_time_factor>0</real_time_factor>
+    </physics>
+    <gravity>0 0 -9.80665</gravity>
+    <scene>
+      <shadows>false</shadows>
+    </scene>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <model name="ground">
+      <static>true</static>
+      <pose>30 20 0 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>70 50</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>70 50</size></plane></geometry>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Perimeter walls, 3 m high, 2.5 m thick. -->
+    <model name="wall_south">
+      <static>true</static>
+      <pose>30 -1.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>65 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>65 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_north">
+      <static>true</static>
+      <pose>30 41.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>65 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>65 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-1.25 20 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 40 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 40 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_east">
+      <static>true</static>
+      <pose>61.25 20 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 40 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 40 3</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Blocks and wall pieces (every thickness at least 2.5 m). -->
+    <model name="block_a">
+      <static>true</static>
+      <pose>18 15 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>14 8 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>14 8 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="block_b">
+      <static>true</static>
+      <pose>31 18 1.5 0 0 0.3</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>6 10 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>6 10 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="block_c">
+      <static>true</static>
+      <pose>20 36.5 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>6 4 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>6 4 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_piece_a">
+      <static>true</static>
+      <pose>8 30.5 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>10 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>10 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_piece_b">
+      <static>true</static>
+      <pose>12 36 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 5 3</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Pillars and a low box. -->
+    <model name="pillar_a">
+      <static>true</static>
+      <pose>30 8 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.5</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.5</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_b">
+      <static>true</static>
+      <pose>36 27 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.5</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.5</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_c">
+      <static>true</static>
+      <pose>6 12 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="low_box">
+      <static>true</static>
+      <pose>20 28 0.3 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>1 1 0.6</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>1 1 0.6</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- The mesh piece (out/sim_meshes/yard_piece.stl, world coordinates). -->
+    <model name="mesh_piece">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><mesh><uri>file:///ws/out/sim_meshes/yard_piece.stl</uri></mesh></geometry></collision>
+        <visual name="visual"><geometry><mesh><uri>file:///ws/out/sim_meshes/yard_piece.stl</uri></mesh></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Sensor rig and the scripted trajectory (60 s). w bump amplitude pi / 6 over 6 s turns 90 deg. -->
+    <include>
+      <uri>model://sim_eval_rig</uri>
+      <name>rig</name>
+      <pose>4 4 1 0 0 0</pose>
+      <plugin filename="ScriptedMotion" name="sim_eval::ScriptedMotion">
+        <joint_x>joint_x</joint_x>
+        <joint_y>joint_y</joint_y>
+        <joint_yaw>joint_yaw</joint_yaw>
+        <pose_link>imu_link</pose_link>
+        <pose_topic>/sim_eval/imu_pose</pose_topic>
+        <pose_rate>100</pose_rate>
+        <segment duration="2" v0="0" v1="0"/>
+        <segment duration="3" v0="0" v1="2"/>
+        <segment duration="14" v0="2" v1="2"/>
+        <segment duration="6" v0="2" v1="2" w="bump" w_amp="0.5235988"/>
+        <segment duration="8" v0="2" v1="2"/>
+        <segment duration="6" v0="2" v1="2" w="bump" w_amp="0.5235988"/>
+        <segment duration="10" v0="2" v1="2" w="sine" w_amp="0.3" w_cycles="1"/>
+        <segment duration="4" v0="2" v1="2"/>
+        <segment duration="5" v0="2" v1="0"/>
+        <segment duration="2" v0="0" v1="0"/>
+      </plugin>
+    </include>
+  </world>
+</sdf>

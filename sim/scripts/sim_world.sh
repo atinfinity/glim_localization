@@ -4,8 +4,9 @@
 # the room. An unknown name is refused before anything runs.
 #   sim_eval_room  sim/worlds/sim_eval_room.sdf (default)
 #   sim_eval_yard  sim/worlds/sim_eval_yard.sdf (60 m x 40 m, one-thread map compile and replay)
+#   sim_eval_yard_mesh  the yard with one mesh piece (STL generated under out/sim_meshes, sim_world_prepare)
 SIM_WORLD_DEFAULT=sim_eval_room
-SIM_WORLDS=(sim_eval_room sim_eval_yard)
+SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh)
 
 # True (0) for every world except the room: such a run compiles the map and replays with one thread.
 sim_world_one_thread() {
@@ -23,4 +24,11 @@ sim_world_select() {
   done
   echo "FAIL: unknown SIM_WORLD '${requested}' (known: ${SIM_WORLDS[*]})" >&2
   return 1
+}
+
+# Writes the files a world needs and does not ship (the STL of the mesh world) to out/sim_meshes, which the world
+# file names as /ws/out/sim_meshes. Needs sim_world_select first and python3; runs inside the simulation image.
+sim_world_prepare() {
+  [[ "${sim_world}" == sim_eval_yard_mesh ]] || return 0
+  python3 "$(dirname "${BASH_SOURCE[0]}")/mesh_piece.py" write /ws/out/sim_meshes > /dev/null
 }
