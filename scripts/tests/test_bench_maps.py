@@ -481,7 +481,7 @@ def test_a_bad_variant_name_runs_nothing(rec, harness):
 DOCKER = """#!/bin/bash
 echo "$*" >> "$STUB_DIR/docker.log"
 [[ -z "$STUB_NO_IMAGE" || "$*" != "image inspect $STUB_NO_IMAGE" ]] || exit 1
-[[ "$1" != ps ]] || { [[ -z "$STUB_PS_FAIL" ]] || exit 1; tr , '\n' <<< "$STUB_PS"; exit 0; }
+[[ "$1" != ps ]] || { [[ -z "$STUB_PS_FAIL" ]] || exit 1; l="$STUB_PS"; [[ -z "$STUB_PS_AFTER" || ! -s "$STUB_DIR/sleep.log" ]] || l="$STUB_PS_AFTER"; tr , '\n' <<< "$l"; exit 0; }
 [[ "$1" != image ]] || { echo sha256:abc; exit 0; }
 [[ -z "$STUB_CUDA_BUILD_FAIL" || "$*" != *build_cuda.log* ]] || exit 7
 [[ "$1" == compose ]] || exit 0
@@ -685,6 +685,38 @@ def test_a_foreign_container_in_a_later_run_stops_there(session, tmp_path):
     assert len([line for line in log if "bench_run.sh" in line]) == 2  # the check is before EVERY run
 
 
+def test_a_name_that_contains_an_expected_name_is_not_accepted(session):
+    done, log, _ = session("t", "1", SIM_BENCH_EXPECTED_CONTAINERS="a", STUB_PS="ab")
+    assert done.returncode == 6
+    assert records(log, "foreign")[0].endswith(" _ foreign /ws/out/t ab a")
+    assert "extra ab, missing a" in done.stderr
+
+
+def test_a_container_that_appears_during_the_load_wait_stops_the_session(session, tmp_path):
+    (tmp_path / "sstubs" / "loadavg").write_text(HIGH)
+    done, log, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="60", STUB_LOAD_FALL="2", STUB_PS="", STUB_PS_AFTER="newjob")
+    assert done.returncode == 6
+    assert "unexpected containers after the wait glim run 1: extra newjob" in done.stderr
+    assert not any("bench_run.sh" in line for line in log)
+    assert records(log, "foreign")[0].endswith(" _ foreign /ws/out/t newjob")
+
+
+@pytest.mark.parametrize("text", ["", "\n", "abc 0.2 0.3 1/1 1\n", "0.1 0.2\n", "-1 0.2 0.3 1/1 1\n", "1e-3 0 0 1/1 1\n",
+                                  "0,5 0 0 1/1 1\n", ".5 0 0 1/1 1\n"])
+def test_a_load_that_cannot_be_read_stops_the_session(session, tmp_path, text):
+    (tmp_path / "sstubs" / "loadavg").write_text(text)
+    done, log, _ = session("t", "1", SIM_BENCH_LOAD_WAIT="0")
+    assert done.returncode == 8 and "cannot be read" in done.stderr
+    assert not any("bench_run.sh" in line or "compare_methods.py" in line for line in log)
+
+
+@pytest.mark.parametrize("maps", [(), ("walls",)])
+def test_a_missing_load_file_stops_the_session(session, tmp_path, maps):
+    done, log, _ = session("t", "1", *maps, BENCH_LOADAVG=str(tmp_path / "nowhere"))
+    assert done.returncode == 8 and "STOPPED by exit 8" in done.stderr
+    assert not any("bench_run.sh" in line or "compare_methods.py" in line for line in log)
+
+
 def test_a_session_that_cannot_list_containers_does_not_go_on(session):
     done, log, _ = session("t", "1", STUB_PS_FAIL="1")
     assert done.returncode == 125 and not any("bench_run.sh" in line for line in log)
@@ -742,6 +774,27 @@ def test_the_received_count_is_read_from_the_input_entry_only(monkeypatch):
     for name, values in [("glim_localization: relocalize", {"received": "5"}), (ENTRY, {}), (ENTRY, {"received": "n/a"}),
                          (ENTRY, {"received": "-1"}), (ENTRY, {"received": ""})]:
         assert rec.input_from_status(name, values) is None  # unknown, never 0
+
+
+def test_the_count_is_the_last_entry_with_its_receive_time(monkeypatch):
+    rec = recorder_module(monkeypatch)
+    count = rec.InputCount()
+    assert count.result() is None  # no entry: unknown, never {"received": 0}
+    count.add("other entry", {"received": "9"}, 5)
+    count.add(ENTRY, {"received": "bad"}, 6)
+    assert count.result() is None
+    count.add(ENTRY, {"received": "10", "missing_by_stamp": "0"}, 100)
+    count.add(ENTRY, {"received": "20", "missing_by_stamp": "1"}, 200)
+    count.add("other entry", {"received": "99"}, 300)
+    assert count.result() == {"received": 20, "missing_by_stamp": 1, "recv_ns": 200, "entries": 2}
+
+
+def test_the_recorder_listens_to_diagnostics_with_the_count(monkeypatch):
+    rec = recorder_module(monkeypatch)
+    assert rec.DIAGNOSTICS_TOPIC == "/diagnostics"
+    source = open(rec.__file__).read()
+    assert "create_subscription(DiagnosticArray, DIAGNOSTICS_TOPIC," in source
+    assert 'resources["input"] = node_input.result()' in source
 
 
 def test_only_the_glim_runs_ask_for_the_count(rec, harness):

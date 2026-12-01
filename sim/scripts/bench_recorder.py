@@ -12,12 +12,14 @@ Runs next to the node, in the same container (the same /proc), until SIGINT or S
 --node-input (glim_localization only) also subscribes to /diagnostics and keeps the LAST entry named
 "glim_localization: input" (the node's own count of received clouds, published about once per
 diagnostics_period and once more at a graceful stop). resources.json then has "input": {"received": <int>,
-"missing_by_stamp": <int or null>, "entries": <number of entries seen>}, or "input": null when no entry
-arrived. Without the flag (the baseline) the key is absent, and without an entry it is null: in both cases
-the count is UNKNOWN, never 0.
-The count is that of the last periodic entry, so it can lag the true end by up to one period (1 s by default)
-and a node that was stopped before its last entry reached the recorder under-counts; it is not a
-transport-level proof of anything.
+"missing_by_stamp": <int or null>, "entries": <number of entries seen>, "recv_ns": <receive time of the last
+entry, the clock of clouds.csv>}, or "input": null when no entry arrived. Without the flag (the baseline) the
+key is absent, and without an entry it is null: in both cases the count is UNKNOWN, never 0.
+The count is complete if an entry arrived after the last cloud (recv_ns greater than the last receive time of
+clouds.csv); a reader that needs that must test it and call the count unknown otherwise. It normally holds,
+because the recorder stops 3 s after the player and an entry comes every 1 s of wall time; it does not hold if
+the node stalled for about 2 s or more, exited, or diagnostics_period is about 3 s or more. The count is not
+a proof of anything about the transport.
 Receive times are CLOCK_MONOTONIC in ns. The cloud subscription is raw and only the stamp is parsed from
 the CDR bytes, so the recorder never deserializes the points. Latency and the other numbers are computed
 from these files by scripts/compare_methods.py. rclpy only.
@@ -46,6 +48,7 @@ def cdr_stamp_ns(data):
 
 
 INPUT_ENTRY = "glim_localization: input"
+DIAGNOSTICS_TOPIC = "/diagnostics"
 
 
 def input_from_status(name, values):
@@ -67,6 +70,24 @@ def input_from_status(name, values):
     except (KeyError, ValueError):
         missing = None
     return {"received": received, "missing_by_stamp": missing}
+
+
+class InputCount:
+    """The last input entry seen, the number of entries and the receive time of the last one."""
+
+    def __init__(self):
+        self.last = None
+        self.entries = 0
+
+    def add(self, name, values, recv_ns):
+        found = input_from_status(name, values)
+        if found is not None:
+            self.last = dict(found, recv_ns=recv_ns)
+            self.entries += 1
+
+    def result(self):
+        """The value of "input" in resources.json: None (unknown, never 0) when no entry arrived."""
+        return None if self.last is None else dict(self.last, entries=self.entries)
 
 
 def cpu_ticks(pid):
@@ -104,7 +125,7 @@ def main():
     poses = []  # (stamp_ns, recv_ns, x, y, z, qx, qy, qz, qw)
     cpu = {}
     rss = []
-    node_input = {"last": None, "entries": 0}
+    node_input = InputCount()
 
     def on_cloud(data):
         now = time.monotonic_ns()
@@ -123,11 +144,9 @@ def main():
                       p.x, p.y, p.z, q.x, q.y, q.z, q.w))
 
     def on_diagnostics(msg):
+        now = time.monotonic_ns()
         for status in msg.status:
-            found = input_from_status(status.name, {kv.key: kv.value for kv in status.values})
-            if found is not None:
-                node_input["last"] = found
-                node_input["entries"] += 1
+            node_input.add(status.name, {kv.key: kv.value for kv in status.values}, now)
 
     def sample_rss():
         try:
@@ -143,7 +162,7 @@ def main():
     node.create_subscription(PointCloud2, args.cloud_topic, on_cloud, cloud_qos, raw=True)
     node.create_subscription(PoseWithCovarianceStamped, args.pose_topic, on_pose, pose_qos)
     if args.node_input:
-        node.create_subscription(DiagnosticArray, "/diagnostics", on_diagnostics,
+        node.create_subscription(DiagnosticArray, DIAGNOSTICS_TOPIC, on_diagnostics,
                                  QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=100,
                                             reliability=ReliabilityPolicy.RELIABLE))
     node.create_timer(1.0, sample_rss)
@@ -177,7 +196,7 @@ def main():
         "rss_kb": rss,  # [monotonic ns, VmRSS kB] at 1 Hz
     }
     if args.node_input:  # without the flag the key is absent: unknown
-        resources["input"] = dict(node_input["last"], entries=node_input["entries"]) if node_input["last"] else None
+        resources["input"] = node_input.result()
     with open(os.path.join(args.out, "resources.json"), "w") as handle:
         json.dump(resources, handle)
     node.destroy_node()

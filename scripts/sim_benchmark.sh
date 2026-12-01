@@ -177,29 +177,42 @@ loadavg() { bench_loadavg; }  # 1, 5 and 15 minute load of the host
 record() {  # <bench_maps.py arguments...>, in a container: out/ belongs to the container user
   run loc bash -c 'env -u PYTHONPATH "${GLIM_LOC_PYTHON}" sim/scripts/bench_maps.py "$@"' _ "$@"
 }
-# Exit codes of run_method besides the run's own: 6 = foreign containers (stops the session), 7 = not run: load
-run_method() {  # <method> <run> [variant]
-  local method="$1" k="$2" variant="${3:-}" before="" rc=0 foreign
-  # 1. only the expected containers (lists only)
+check_containers() {  # <method> <run> <when...>: 0, 6 (foreign, names recorded) or 125 (docker ps failed)
+  local method="$1" k="$2" foreign rc=0
+  shift 2
   foreign="$(bench_foreign "${expected_containers}")" && rc=0 || rc=$?
   if [[ "${rc}" -eq 2 ]]; then
     failure="docker ps failed"
     return 125
   elif [[ "${rc}" -ne 0 ]]; then
-    echo "sim_benchmark: unexpected containers before ${method} run ${k}: ${foreign//$'\n'/, }" >&2
+    echo "sim_benchmark: unexpected containers $* ${method} run ${k}: ${foreign//$'\n'/, }" >&2
     # shellcheck disable=SC2046
     record foreign "${out}" $(sed 's/^[a-z]* //' <<< "${foreign}") || true
     failure="unexpected containers"
     return 6
   fi
+}
+# Exit codes of run_method besides the run's own: 6 = foreign containers (stops the session), 7 = not run: load,
+# 8 = the load cannot be read (stops the session)
+run_method() {  # <method> <run> [variant]
+  local method="$1" k="$2" variant="${3:-}" before="" after="" rc=0
+  # 1. only the expected containers (lists only)
+  check_containers "${method}" "${k}" before || return $?
   # 2. a quiet host
-  if ! bench_wait_load "${load_limit}" "${load_wait}"; then
+  bench_wait_load "${load_limit}" "${load_wait}" && rc=0 || rc=$?
+  if [[ "${rc}" -eq 2 ]]; then
+    echo "sim_benchmark: the load of the host cannot be read (${BENCH_LOADAVG:-/proc/loadavg} missing, empty or not numeric); stopping, nothing is assumed" >&2
+    failure="load unreadable"
+    return 8
+  elif [[ "${rc}" -ne 0 ]]; then
     echo "sim_benchmark: not run: load (1 minute load $(loadavg | cut -d' ' -f1) is not below ${load_limit} after ${load_wait} s): ${method} run ${k}${variant:+ on ${variant}}" >&2
     record load "${out}" "${method}" "${k}" "${variant}" "$(loadavg)" "" --status "not run: load" || true
     failure="not run: load"
     return 7
   fi
-  before="$(loadavg)"
+  # 3. the wait took up to 5 min: look at the containers again
+  check_containers "${method}" "${k}" after the wait || return $?
+  before="$(loadavg)" || { failure="load unreadable"; return 8; }
   shift 2
   if [[ "${method}" == glim_gpu ]]; then
     failure="nothing was run"
@@ -212,7 +225,8 @@ run_method() {  # <method> <run> [variant]
   fi
   failure="the run has no resources.json"
   if [[ "${rc}" -eq 0 ]]; then
-    record load "${out}" "${method}" "${k}" "${variant}" "${before}" "$(loadavg)" || rc=$?
+    after="$(loadavg)" || { failure="the run is kept, but the load cannot be read"; return 8; }
+    record load "${out}" "${method}" "${k}" "${variant}" "${before}" "${after}" || rc=$?
     failure="the run is kept, but its load record failed"
   fi
   return "${rc}"
@@ -226,7 +240,7 @@ one_run() {  # <method> <run> [variant]: the exit code decides
   local rc=0 label="$1${3:+/$3}/run$2" what="$1${3:+ on $3}, run $2"
   # In a condition, so a failure does not stop the script (set -e is off inside): the rest still runs
   run_method "$@" || rc=$?
-  if [[ "${rc}" -eq 130 || "${rc}" -eq 143 || "${rc}" -eq 125 || "${rc}" -eq 6 ]]; then
+  if [[ "${rc}" -eq 130 || "${rc}" -eq 143 || "${rc}" -eq 125 || "${rc}" -eq 6 || "${rc}" -eq 8 ]]; then
     echo "sim_benchmark: STOPPED by exit ${rc} in ${what} (${failure}; interrupted, docker failed or foreign containers); no compare. out/${name}/bench is kept" >&2
     exit "${rc}"
   elif [[ "${rc}" -eq 7 ]]; then
