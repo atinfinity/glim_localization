@@ -298,6 +298,7 @@ int main(int argc, char** argv) {
     if (!map->load(args.map)) {
       throw UsageError("cannot load the map " + args.map);
     }
+    warn_if_tiles_exceed_max_submaps(*map, params);
     const double map_load_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - map_begin).count();
 
     glim::CloudPreprocessor preprocessor;

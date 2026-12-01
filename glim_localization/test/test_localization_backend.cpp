@@ -1,15 +1,22 @@
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 #include <unistd.h>
 
 #include <glim/util/config.hpp>
 
+#include <glim_localization/map/map_io.hpp>
 #include <glim_localization/map/map_manager.hpp>
+#include <glim_localization/map/pcd_map.hpp>
 #include <glim_localization/odometry/localization_backend.hpp>
 #include <glim_localization/odometry/odometry_estimation_localization_cpu.hpp>
 
@@ -64,4 +71,106 @@ TEST(LocalizationBackendTest, GpuNeedsACudaBuild) {
     GTEST_SKIP() << "CUDA build: covered by test_localization_odometry_gpu";
   }
   EXPECT_THROW(make_localization_params(LocalizationBackend::GPU), std::runtime_error);
+}
+
+// The warning for more disjoint tiles within the search radius than map_max_submaps, at the load of the module's own map
+class TileCountWarningTest : public testing::Test {
+protected:
+  void SetUp() override {
+    glim::GlobalConfig::instance(GLIM_LOCALIZATION_CONFIG_DIR, true);
+    dir_ = fs::temp_directory_path() / ("glim_loc_tile_warning_" + std::to_string(::getpid()) + "_" +
+                                        ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    fs::remove_all(dir_);
+    sink_ = std::make_shared<spdlog::sinks::ostream_sink_mt>(log_);
+    spdlog::default_logger()->sinks().push_back(sink_);
+  }
+  void TearDown() override {
+    auto& sinks = spdlog::default_logger()->sinks();
+    sinks.erase(std::remove(sinks.begin(), sinks.end(), sink_), sinks.end());
+    fs::remove_all(dir_);
+  }
+
+  /// A compiled map of n x n disjoint tiles; each holds points over almost its whole cell.
+  std::string write_map(int n, double grid_size, const std::string& source) {
+    PcdPoints points;
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < n; j++) {
+        for (const double x : {0.0, 0.5 * grid_size, grid_size - 0.5}) {
+          for (const double y : {0.0, 0.5 * grid_size, grid_size - 0.5}) {
+            for (const double z : {0.0, 0.5}) {
+              points.emplace_back(i * grid_size + x, j * grid_size + y, z, 1.0);
+            }
+          }
+        }
+      }
+    }
+    PcdMapParams params;
+    params.grid_size = grid_size;
+    LoadedSubmaps submaps;
+    EXPECT_TRUE(build_pcd_submaps(points, params, submaps));
+    EXPECT_EQ(submaps.size(), static_cast<size_t>(n * n));
+    const std::string path = (dir_ / ("map" + std::to_string(count_++))).string();
+    EXPECT_TRUE(save_compiled_map(path, submaps, source));
+    return path;
+  }
+
+  OdometryEstimationLocalizationCPU::Params params(const std::string& map_path, int max_submaps = 5) const {
+    OdometryEstimationLocalizationCPU::Params p;
+    EXPECT_EQ(p.map_factors.max_submaps, 5);
+    EXPECT_EQ(p.map_factors.search_radius, 60.0);
+    p.map_path = map_path;
+    p.map_factors.max_submaps = max_submaps;
+    return p;
+  }
+
+  /// The warnings about the tile count logged since the last call
+  std::vector<std::string> warnings() {
+    std::vector<std::string> result;
+    std::istringstream lines(log_.str());
+    for (std::string line; std::getline(lines, line);) {
+      if (line.find("[warning]") != std::string::npos && line.find("map_max_submaps") != std::string::npos) {
+        result.push_back(line);
+      }
+    }
+    log_.str("");
+    return result;
+  }
+
+  fs::path dir_;
+  int count_ = 0;
+  std::ostringstream log_;
+  std::shared_ptr<spdlog::sinks::ostream_sink_mt> sink_;
+};
+
+TEST_F(TileCountWarningTest, WarnsOnceWhenDisjointTilesExceedTheLimit) {
+  for (const std::string source : {"pcd", "ply"}) {
+    const OdometryEstimationLocalizationCPU odometry(params(write_map(7, 20.0, source)));
+    const auto found = warnings();
+    ASSERT_EQ(found.size(), 1u) << source;
+    EXPECT_NE(found[0].find("up to 45 map tiles"), std::string::npos) << found[0];
+    EXPECT_NE(found[0].find("(60 m)"), std::string::npos) << found[0];
+    EXPECT_NE(found[0].find("the nearest 5 (map_max_submaps)"), std::string::npos) << found[0];
+    EXPECT_NE(found[0].find("--grid-size"), std::string::npos) << found[0];
+
+    // A module that is given a map leaves the warning to whoever loaded it (the R2 node at configure, not per activation)
+    const OdometryEstimationLocalizationCPU second(params(""), odometry.map());
+    EXPECT_TRUE(warnings().empty());
+  }
+}
+
+TEST_F(TileCountWarningTest, TheLimitItselfIsEnough) {
+  const std::string map = write_map(7, 20.0, "pcd");
+  load_localization_map(params(map, 45));
+  EXPECT_TRUE(warnings().empty());
+  load_localization_map(params(map, 44));
+  EXPECT_EQ(warnings().size(), 1u);
+}
+
+TEST_F(TileCountWarningTest, QuietForOverlappingOrUnknownSourcesAndSmallMaps) {
+  for (const std::string source : {"glim_dump", "unknown"}) {
+    load_localization_map(params(write_map(7, 20.0, source)));
+    EXPECT_TRUE(warnings().empty()) << source;
+  }
+  load_localization_map(params(write_map(2, 50.0, "pcd")));
+  EXPECT_TRUE(warnings().empty());
 }

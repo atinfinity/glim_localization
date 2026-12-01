@@ -448,3 +448,96 @@ TEST_F(BlockMapTest, ManyTilesAtTheSameDistanceComeBackById) {
   EXPECT_EQ(ids(manager.query(at(10.0, 5.75, 0.25), 20.0, num_tiles)), all);
   EXPECT_EQ(ids(manager.query(at(10.0, 5.75, 0.25), 20.0, 5)), (std::vector<int>{0, 1, 2, 3, 4}));
 }
+
+namespace {
+
+/// A tile of which only the box and the origin (the box centre) are set
+MapTile::ConstPtr box_tile(int id, const Eigen::Vector3d& min, const Eigen::Vector3d& max) {
+  auto tile = std::make_shared<MapTile>();
+  tile->id = id;
+  tile->T_world_origin = Eigen::Isometry3d::Identity();
+  tile->T_world_origin.translation() = 0.5 * (min + max);
+  tile->bbox_min = min;
+  tile->bbox_max = max;
+  return tile;
+}
+
+/// nx x ny disjoint square tiles of `size`, 4 m high
+std::vector<MapTile::ConstPtr> tile_grid(int nx, int ny, double size) {
+  std::vector<MapTile::ConstPtr> tiles;
+  for (int i = 0; i < nx; i++) {
+    for (int j = 0; j < ny; j++) {
+      tiles.push_back(box_tile(i * ny + j, Eigen::Vector3d(i * size, j * size, 0.0), Eigen::Vector3d((i + 1) * size, (j + 1) * size, 4.0)));
+    }
+  }
+  return tiles;
+}
+
+}  // namespace
+
+TEST(MaxTilesWithinTest, CountsTheBoxesAroundTheBestTileCentre) {
+  EXPECT_EQ(max_tiles_within(tile_grid(7, 7, 20.0), 60.0), 45);  // The four corner tiles are 70.7 m away
+  EXPECT_EQ(max_tiles_within(tile_grid(9, 9, 50.0), 60.0), 9);
+  EXPECT_EQ(max_tiles_within(tile_grid(9, 9, 100.0), 60.0), 5);
+  EXPECT_EQ(max_tiles_within(tile_grid(2, 2, 50.0), 60.0), 4);
+  EXPECT_EQ(max_tiles_within(tile_grid(15, 1, 20.0), 60.0), 7);  // A corridor
+  EXPECT_EQ(max_tiles_within(tile_grid(1, 1, 20.0), 60.0), 1);
+  EXPECT_EQ(max_tiles_within({}, 60.0), 0);
+  for (const double radius : {0.0, -1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+    EXPECT_EQ(max_tiles_within(tile_grid(2, 2, 50.0), radius), 0) << radius;
+  }
+}
+
+TEST(MaxTilesWithinTest, ABoxExactlyAtTheRadiusCounts) {
+  // From the centre (5, 5, 2) of tile 0, the box of tile 1 starts 10 m away in x; from tile 1's centre, tile 0 is 13 m away
+  const std::vector<MapTile::ConstPtr> tiles = {
+    box_tile(0, Eigen::Vector3d(0.0, 0.0, 0.0), Eigen::Vector3d(10.0, 10.0, 4.0)),
+    box_tile(1, Eigen::Vector3d(15.0, 0.0, 0.0), Eigen::Vector3d(31.0, 10.0, 4.0))};
+  EXPECT_EQ(max_tiles_within(tiles, 10.0), 2);
+  EXPECT_EQ(max_tiles_within(tiles, std::nextafter(10.0, 0.0)), 1);
+}
+
+// Tiles of unequal size: the 1 m strips left over by a 100 m grid count as tiles too
+TEST(MaxTilesWithinTest, CountsTinyTilesNextToLargeOnes) {
+  auto tiles = tile_grid(2, 1, 100.0);
+  tiles.push_back(box_tile(2, Eigen::Vector3d(200.0, 0.0, 0.0), Eigen::Vector3d(201.0, 100.0, 4.0)));
+  tiles.push_back(box_tile(3, Eigen::Vector3d(0.0, 100.0, 0.0), Eigen::Vector3d(100.0, 101.0, 4.0)));
+  tiles.push_back(box_tile(4, Eigen::Vector3d(100.0, 100.0, 0.0), Eigen::Vector3d(200.0, 101.0, 4.0)));
+  tiles.push_back(box_tile(5, Eigen::Vector3d(200.0, 100.0, 0.0), Eigen::Vector3d(201.0, 101.0, 4.0)));
+  // From the centre (150, 100.5) of tile 4 all six are within 50.002 m
+  EXPECT_EQ(max_tiles_within(tiles, 60.0), 6);
+}
+
+// Above 2000 tiles only a part of the centres is tested: in a uniform map that changes nothing, and a cluster that
+// spans more tiles than the sampling step is still found wherever it is in the order.
+TEST(MaxTilesWithinTest, SamplesTheCentresOfLargeMaps) {
+  auto tiles = tile_grid(4500, 1, 20.0);
+  EXPECT_EQ(max_tiles_within(tiles, 60.0), 7);
+  for (int i = 0; i < 10; i++) {
+    const Eigen::Vector3d min(1e6 + i, 0.0, 0.0);
+    tiles.push_back(box_tile(4500 + i, min, min + Eigen::Vector3d(1.0, 1.0, 1.0)));
+  }
+  EXPECT_EQ(max_tiles_within(tiles, 60.0), 10);
+}
+
+TEST_F(MapManagerTest, MaxTilesWithinAgreesWithQuery) {
+  const auto tiles = manager_->tiles();
+  for (const double radius : {4.0, 12.0, 25.0, 60.0}) {
+    size_t most = 0;
+    for (const auto& tile : tiles) {
+      Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+      pose.translation() = 0.5 * (tile->bbox_min + tile->bbox_max);
+      most = std::max(most, manager_->query(pose, radius, 100).size());
+    }
+    EXPECT_EQ(max_tiles_within(tiles, radius), static_cast<int>(most)) << radius;
+  }
+}
+
+TEST_F(MapManagerTest, SourceIsTheOneOfTheLoadedMap) {
+  MapManager manager;
+  EXPECT_EQ(manager.source(), "");
+  ASSERT_TRUE(manager.load(dir_->string()));
+  EXPECT_EQ(manager.source(), "glim_dump");
+  EXPECT_FALSE(manager.load((*dir_ / "does_not_exist").string()));
+  EXPECT_EQ(manager.source(), "glim_dump");
+}

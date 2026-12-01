@@ -4,6 +4,7 @@
 #include <functional>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <unordered_map>
 #include <utility>
@@ -17,6 +18,7 @@
 namespace glim_localization {
 
 struct MapManager::State {
+  std::string source;
   std::vector<MapTile::ConstPtr> tiles;
   std::unordered_map<int, MapTile::ConstPtr> tiles_by_id;
 };
@@ -71,12 +73,14 @@ bool MapManager::load(const std::string& path) {
   }
 
   LoadedSubmaps submaps;
-  if (!load_map(path, submaps)) {
+  std::string source;
+  if (!load_map(path, submaps, &source)) {
     return false;
   }
 
   const auto start = std::chrono::steady_clock::now();
   auto state = std::make_shared<State>();
+  state->source = std::move(source);
   state->tiles.reserve(submaps.size());
   for (const auto& submap : submaps) {
     auto tile = make_tile(submap, resolutions);
@@ -95,6 +99,11 @@ bool MapManager::load(const std::string& path) {
 size_t MapManager::size() const {
   const auto state = snapshot();
   return state ? state->tiles.size() : 0;
+}
+
+std::string MapManager::source() const {
+  const auto state = snapshot();
+  return state ? state->source : std::string();
 }
 
 MapTile::ConstPtr MapManager::tile(int id) const {
@@ -156,6 +165,24 @@ std::vector<MapTile::ConstPtr> MapManager::query(const Eigen::Isometry3d& T_worl
     result.push_back(*candidates[i].tile);
   }
   return result;
+}
+
+int max_tiles_within(const std::vector<MapTile::ConstPtr>& tiles, double radius) {
+  if (!(radius > 0.0) || !std::isfinite(radius)) {
+    return 0;
+  }
+  constexpr size_t kMaxCenters = 2000;
+  const size_t num_centers = std::min(tiles.size(), kMaxCenters);
+  std::ptrdiff_t max_count = 0;
+  for (size_t i = 0; i < num_centers; i++) {
+    const auto& from = *tiles[i * tiles.size() / num_centers];
+    const Eigen::Vector3d center = 0.5 * (from.bbox_min + from.bbox_max);
+    const auto count = std::count_if(tiles.begin(), tiles.end(), [&](const auto& tile) {
+      return (tile->bbox_min - center).cwiseMax(center - tile->bbox_max).cwiseMax(0.0).squaredNorm() <= radius * radius;
+    });
+    max_count = std::max(max_count, count);
+  }
+  return static_cast<int>(max_count);
 }
 
 }  // namespace glim_localization

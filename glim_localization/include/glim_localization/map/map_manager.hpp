@@ -32,6 +32,10 @@ public:
 
   size_t size() const;
 
+  /// @return Where the points of the current map came from, as load_map reports it ("glim_dump", "pcd", "ply" or
+  /// "unknown"; empty before the first load)
+  std::string source() const;
+
   /// @return The tile with the given dump id, or nullptr
   MapTile::ConstPtr tile(int id) const;
 
@@ -52,5 +56,10 @@ private:
   mutable std::mutex mutex_;
   std::shared_ptr<const State> state_;
 };
+
+/// The largest number of tiles whose world bounding boxes are within radius of the centre of one tile's bounding box
+/// (the box distance of MapManager::query, the radius included). 0 without tiles, or for a radius that is not positive
+/// and finite. Above 2000 tiles, 2000 of the centres are tested, spread evenly over the order of `tiles`.
+int max_tiles_within(const std::vector<MapTile::ConstPtr>& tiles, double radius);
 
 }  // namespace glim_localization

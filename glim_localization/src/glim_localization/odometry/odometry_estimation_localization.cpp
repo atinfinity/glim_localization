@@ -138,6 +138,21 @@ std::shared_ptr<const MapManager> require_map(std::shared_ptr<const MapManager> 
 
 }  // namespace
 
+void warn_if_tiles_exceed_max_submaps(const MapManager& map, const OdometryEstimationLocalizationParams& params) {
+  const std::string source = map.source();
+  if (source != "pcd" && source != "ply") {
+    return;  // The submaps of a GLIM dump overlap, so more of them than the limit is normal
+  }
+  const int count = max_tiles_within(map.tiles(), params.map_factors.search_radius);
+  if (count > params.map_factors.max_submaps) {
+    spdlog::warn(
+      "up to {} map tiles are within map_search_radius ({:g} m) of a tile centre, but only the nearest {} (map_max_submaps) "
+      "are used: a LiDAR that sees beyond them loses map matches there. Compile the map with a larger --grid-size, or "
+      "raise map_max_submaps (more time per frame; on the GPU also map_gpu_max_tiles)",
+      count, params.map_factors.search_radius, params.map_factors.max_submaps);
+  }
+}
+
 std::shared_ptr<const MapManager> load_localization_map(const OdometryEstimationLocalizationParams& params) {
   MapManagerParams map_params;
   map_params.voxel_resolutions = params.map_voxel_resolutions;
@@ -145,6 +160,7 @@ std::shared_ptr<const MapManager> load_localization_map(const OdometryEstimation
   if (params.map_path.empty() || !map->load(params.map_path)) {
     throw std::runtime_error("failed to load the localization map: " + params.map_path);
   }
+  warn_if_tiles_exceed_max_submaps(*map, params);
   return map;
 }
 

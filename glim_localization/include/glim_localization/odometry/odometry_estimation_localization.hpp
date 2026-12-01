@@ -188,7 +188,11 @@ struct OdometryEstimationLocalizationParams : public glim::OdometryEstimationIMU
 /// factors do, with init_yaw_search.num_threads in place of map_factors.num_threads when it is above 0.
 CandidateSearchParams init_search_params(const OdometryEstimationLocalizationParams& params, const Eigen::Vector3d& hint_position);
 
-/// Load the map at params.map_path with params.map_voxel_resolutions.
+/// Log one warning if the map is made of disjoint tiles (source "pcd" or "ply") and more of them than
+/// map_factors.max_submaps are within map_factors.search_radius of a tile centre. For whoever loads a map, once per load.
+void warn_if_tiles_exceed_max_submaps(const MapManager& map, const OdometryEstimationLocalizationParams& params);
+
+/// Load the map at params.map_path with params.map_voxel_resolutions (and warn_if_tiles_exceed_max_submaps).
 /// @throw std::runtime_error if the map cannot be loaded
 std::shared_ptr<const MapManager> load_localization_map(const OdometryEstimationLocalizationParams& params);
 
