@@ -20,6 +20,7 @@ services:
       - SIM_DURATION
       - SIM_SEED
       - SIM_TIMEOUT
+      - SIM_WORLD
     volumes:
       - ../..:/ws/src/glim_localization
       - sim_build:/ws/build_sim
@@ -37,6 +38,7 @@ services:
       # Passed through when set on the host (sim/scripts/localize.sh)
       - SIM_EVAL_MAX_TRANS
       - SIM_EVAL_MAX_ROT_DEG
+      - SIM_WORLD
     volumes:
       - ../..:/ws/src/glim_localization
       # Its own build volume, not the one of docker/compose.yaml: the first run builds the core here.
