@@ -52,7 +52,7 @@ The `same` map of the benchmark, CPU odometry, six interleaved runs (main first 
 - "Not received" is 33 scans on main and 42 with the cache, over three runs each, with a large spread between runs. It was not predicted and its cause was not examined.
 - The CPU time per scan was 134 to 139 ms on main and 124 ms with the cache (observed, not predicted).
 - The load was still falling from the builds: 5-minute load 5.8 at the first run and 2.0 at the last, 1-minute load below 1.0 at every start. The map and the restamped bag are copies from the session of [#111](https://github.com/atinfinity/glim_localization/issues/111).
-- The benchmark tables were not measured again. Not run: the GPU odometry, other maps, a longer bag.
+- The benchmark tables were not measured again in this session; the Gazebo bag table was later ([entry](2026-12-01-benchmark-with-cache.md)). Not run: the GPU odometry, other maps, a longer bag.
 
 ## Open
 
