@@ -201,7 +201,7 @@ The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - other baselines (another NDT scan matcher, with a pose predictor, hdl_localization);
 - a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a wrong initial pose;
 - one tuned setting per method, and throughput (playback as fast as possible);
-- whether the RSS of glim_localization is bounded on long runs, and what grows;
+- whether the RSS of glim_localization (the node) is bounded on long runs, and what grows: one offline replay of a simulated 1 h loop was bounded by its rule (10 min maxima 911 to 924 MiB, the last 1.5 % above the first, see [Long run (memory)](sim_eval.md#long-run-memory)), but the node, runs longer than 1 h and a creep of a few MiB per 10 min are not covered;
 - the changed maps with the cache of [#142](https://github.com/atinfinity/glim_localization/pull/142) (only the Gazebo bag table was measured again);
 - the scans that the node loses before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)): a [second experiment](progress/2026-12-01-points-qos-experiment.md) found which settings the loss follows in this setup; the rows keep the shipped QoS.
 

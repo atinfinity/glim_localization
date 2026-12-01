@@ -192,6 +192,7 @@ def test_hour_it_grows_with_more_than_10_percent_and_four_of_five_steps_up():
     assert rs.judge_hour(hour([1000, 1020, 1040, 1060, 1080, 1105]))["outcome"] == "grows"     # 5 steps up, +10.5 %
     assert rs.judge_hour(hour([1200, 1180, 1160, 1140, 1120, 1000]))["outcome"] == "bounded"   # a fall is not growth
     assert rs.judge_hour(hour([1200, 1000, 1010, 1020, 1030, 1040]))["outcome"] == "bounded"   # four steps up but 13 % below the first
+    assert rs.judge_hour(hour([1000, 1020, 1040, 1060, 1150, 1080]))["outcome"] == "bounded"   # the last block decides, not the highest
 
 
 def test_hour_a_block_is_600_data_seconds_and_its_value_is_the_maximum_not_a_median():
@@ -209,6 +210,8 @@ def test_hour_a_series_shorter_than_an_hour_has_no_verdict():
     assert rs.judge_hour(hour([800] * 6, seconds=3500))["outcome"] == "no_data"  # the last block is there, but 100 s short
     assert rs.judge_hour([])["outcome"] == "no_data"
     assert rs.judge_hour(hour([800] * 6, seconds=3590 + 1))["outcome"] == "bounded"
+    gap = [(s, v) for s, v in hour([800] * 6) if not 600 <= s < 1200]
+    assert rs.judge_hour(gap)["outcome"] == "no_data"  # a block without a sample
 
 
 def test_hour_the_judge_cli_uses_the_rule_asked_for_and_the_default_rule_is_unchanged(tmp_path):
