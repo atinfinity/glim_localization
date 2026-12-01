@@ -128,6 +128,43 @@ SIM_WORLD=sim_eval_yard scripts/sim_eval.sh yard
 - **Differences from the room's chain:** a run of another world compiles the map with `map_compiler --num-threads 1` and replays with every `num_threads` key of the config set to 1 (as the scenario suites do), so that two replays are byte-identical; the room keeps its shipped settings.
 - **Acceptance** (existing rules): `check_data.py` passes; two replays are equal outside the timing columns (`scenarios.compare_runs`); exit 0; tracking ratio at least 0.9; error below 0.05 m from 3 s on (`evaluate.py --settle 3 --max-trans 0.05`). The numbers of the first recording are in the [progress entry](progress/2026-12-01-sim-second-world.md). The scenario suites, `bench_*` and the benchmark are tied to the room's path and do not take `SIM_WORLD`.
 
+## Map sensitivity (yard)
+
+[#9](https://github.com/atinfinity/glim_localization/issues/9) Step 2 and the accuracy half of the tile question of [#12](https://github.com/atinfinity/glim_localization/issues/12): one finished yard recording, ten maps, one replay each (about 2 minutes in all, one thread). Nothing is re-recorded.
+
+```bash
+SIM_WORLD=sim_eval_yard scripts/sim_eval.sh yard                 # once
+scripts/sim_map_sensitivity.sh yard [case ...]                   # all ten cases, base first; a case with a result is not run again
+```
+
+`scripts/sim_map_sensitivity.sh` samples the maps with sdf2map in the simulation image (`out/<name>/map_sensitivity/pcd/`), then `sim/scripts/map_sensitivity.py` compiles, replays and evaluates each case in the development image and writes `results.json` and `results.md` next to them. A recording whose rig does not start at the yard's (4, 4, 1) is refused. The config of a case is the recording's config (every `num_threads` 1) with `map_max_submaps` set; the replay tool has no option for it.
+
+| Group | Cases | sdf2map | `map_compiler` | `map_max_submaps` |
+| --- | --- | --- | --- | --- |
+| base | `base` | density 400, voxel 0.05, seed 42 | grid 50, voxel 0.1 | 5 |
+| density | `density_25`, `_100`, `_1600` | that density | as base | 5 |
+| voxel | `voxel_0p1`, `_0p2`, `_0p4` | density 400, that voxel | as base | 5 |
+| tiles | `grid20_k5`, `grid20_k9`, `grid50_k9` | as base | grid 20 or 50 | 5 or 9 |
+
+The rules are the yard's (no new limit; a miss is a result, not a reason to change anything): replay exit 0, tracking ratio at least 0.9, translation error below 0.05 m and rotation error below 1 deg from 3 s on (`evaluate.py --settle 3 --max-trans 0.05 --max-rot-deg 1`). Only `base` must pass, and it must equal the stored run (trajectory bytes, `frames.csv` outside the timing columns); a `base` that differs stops the run. Rule 5, fixed before the runs: the defaults trap (20 m tiles, `map_max_submaps` 5) counts as confirmed for accuracy if `grid20_k5` misses or has a `DEGRADED` or `LOST` row from 3 s on while `base` passes. No timing is published from these runs.
+
+Result of 2026-12-01 (one recording, sdf2map seed 42; details and provenance in the [progress entry](progress/2026-12-01-sim-map-sensitivity.md)). "map points" are the points of the compiled map (0.1 m grid); errors and inlier ratio are from 3 s after the first estimate; all ten cases end `TRACKING` only (570 frames from 3 s on), and the tile-count warning was logged exactly for the cases marked.
+
+| Case | map points | tiles | ATE rmse / max [m] | rot max [deg] | inlier min / mean | warning |
+| --- | --- | --- | --- | --- | --- | --- |
+| `base` | 589532 | 6 | 0.0037 / 0.0080 | 0.070 | 0.906 / 0.961 | up to 6 |
+| `density_25` | 145855 | 6 | 0.0052 / 0.0104 | 0.089 | 0.850 / 0.933 | up to 6 |
+| `density_100` | 395815 | 6 | 0.0037 / 0.0085 | 0.079 | 0.908 / 0.984 | up to 6 |
+| `density_1600` | 600992 | 6 | 0.0041 / 0.0106 | 0.070 | 0.905 / 0.959 | up to 6 |
+| `voxel_0p1` | 587864 | 6 | 0.0038 / 0.0080 | 0.069 | 0.906 / 0.958 | up to 6 |
+| `voxel_0p2` | 154447 | 6 | 0.0050 / 0.0109 | 0.095 | 0.907 / 0.980 | up to 6 |
+| `voxel_0p4` | 38663 | 6 | 0.0044 / 0.0113 | 0.092 | 0.893 / 0.967 | up to 6 |
+| `grid20_k5` | 589532 | 20 | 0.0047 / 0.0204 | 0.099 | 0.285 / 0.718 | up to 20 |
+| `grid20_k9` | 589532 | 20 | 0.0046 / 0.0204 | 0.099 | 0.285 / 0.730 | up to 20 |
+| `grid50_k9` | 589532 | 6 | 0.0037 / 0.0080 | 0.070 | 0.906 / 0.961 | no |
+
+All ten pass, including the sparsest maps (density 25, or voxel 0.4 m with 38663 map points). Accuracy does not depend on the map density or voxel here; the largest maximum error among them is 0.0113 m. With 20 m tiles the maximum error rises to 0.0204 m (still a pass) and the lowest inlier ratio falls from 0.906 to 0.285, with `map_max_submaps` 5 or 9 alike, so by rule 5 the defaults trap is **not confirmed for accuracy** in this world: it costs inlier ratio, not accuracy. This is one recording of one world, with no timing, so it justifies no default change. `grid50_k9` gives the same trajectory bytes as `base`: the warning of `base` does not matter for accuracy here, because a frame never used more than 3 tiles (the `num_tiles` column; 5 at grid 20 for `k` 5 and 9).
+
 ## Rendering
 
 Docker on a Mac has no GPU, so `gpu_lidar` renders with Mesa llvmpipe through EGL (`--headless-rendering`, ogre2). The image sets no display. The sensors render in step with the simulation, so a slow renderer slows the run but does not change simulation time or the data. `gz sim` runs under `timeout` (`SIM_TIMEOUT`).
