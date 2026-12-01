@@ -53,6 +53,7 @@ case "${method}" in
             config_path:="${config}" map_path:="${map_dir}")
     exe=lib/glim_localization_ros2/glim_localization_node
     pose_topic=/glim_localization/pose
+    recorder_args=(--node-input)  # the node's own count of received clouds (/diagnostics, bench_recorder.py)
     ready() { grep -q "active: waiting for" "${dir}/node.log"; }
     ;;
   lidarloc | lidarloc_noimu)
@@ -72,6 +73,7 @@ case "${method}" in
             lidar_frame_id:="${frame}" lidar_tf_x:=0.10 lidar_tf_y:=0.0 lidar_tf_z:=0.20)
     exe=lib/lidar_localization_ros2/lidar_localization_node
     pose_topic=/pcl_pose
+    recorder_args=()  # the baseline publishes no count: unknown in the result
     ready() { ros2 lifecycle get /lidar_localization 2> /dev/null | grep -q '^active'; }
     ;;
   *)
@@ -142,7 +144,8 @@ fi
 echo "bench_run: ${method} run ${run}: node pid ${node_pid} active"
 
 "${repo_root}/sim/scripts/bench_recorder.py" --pid "${node_pid}" --cloud-topic "${cloud_topic}" \
-  --pose-topic "${pose_topic}" --out "${dir}" --ready-file "${dir}/.recorder_ready" > "${dir}/recorder.log" 2>&1 &
+  --pose-topic "${pose_topic}" --out "${dir}" --ready-file "${dir}/.recorder_ready" \
+  ${recorder_args[@]+"${recorder_args[@]}"} > "${dir}/recorder.log" 2>&1 &
 recorder=$!
 for _ in $(seq 60); do
   test -e "${dir}/.recorder_ready" && break

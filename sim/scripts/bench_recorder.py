@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
 """Record what the benchmark measures of one localization node (scripts/sim_benchmark.sh, docs/benchmark.md).
 
-  bench_recorder.py --pid <node pid> --cloud-topic <topic> --pose-topic <topic> --out <dir>
+  bench_recorder.py --pid <node pid> --cloud-topic <topic> --pose-topic <topic> --out <dir> [--node-input]
 
 Runs next to the node, in the same container (the same /proc), until SIGINT or SIGTERM, then writes:
 - clouds.csv: the header stamp and the receive time of every cloud;
 - poses.csv: the header stamp, the receive time and the pose of every pose message;
 - traj.txt: the poses in TUM format (stamp x y z qx qy qz qw);
 - resources.json: utime + stime of the node process at the first and the last cloud, VmHWM at the end,
-  and VmRSS sampled at 1 Hz.
+  and VmRSS sampled at 1 Hz; with --node-input also "input" (below).
+--node-input (glim_localization only) also subscribes to /diagnostics and keeps the LAST entry named
+"glim_localization: input" (the node's own count of received clouds, published about once per
+diagnostics_period and once more at a graceful stop). resources.json then has "input": {"received": <int>,
+"missing_by_stamp": <int or null>, "entries": <number of entries seen>}, or "input": null when no entry
+arrived. Without the flag (the baseline) the key is absent, and without an entry it is null: in both cases
+the count is UNKNOWN, never 0.
+The count is that of the last periodic entry, so it can lag the true end by up to one period (1 s by default)
+and a node that was stopped before its last entry reached the recorder under-counts; it is not a
+transport-level proof of anything.
 Receive times are CLOCK_MONOTONIC in ns. The cloud subscription is raw and only the stamp is parsed from
 the CDR bytes, so the recorder never deserializes the points. Latency and the other numbers are computed
 from these files by scripts/compare_methods.py. rclpy only.
@@ -21,6 +30,7 @@ import struct
 import time
 
 import rclpy
+from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
@@ -33,6 +43,30 @@ def cdr_stamp_ns(data):
     order = "<" if data[1] & 1 else ">"
     sec, nanosec = struct.unpack_from(order + "iI", data, 4)
     return sec * 1000000000 + nanosec
+
+
+INPUT_ENTRY = "glim_localization: input"
+
+
+def input_from_status(name, values):
+    """The received count of an entry of /diagnostics, or None when it is not the input entry or malformed.
+
+    values: {key: value} strings of DiagnosticStatus.values. A missing or non-numeric "received" is None
+    (unknown), never 0.
+    """
+    if name != INPUT_ENTRY:
+        return None
+    try:
+        received = int(values["received"])
+    except (KeyError, ValueError):
+        return None
+    if received < 0:
+        return None
+    try:
+        missing = int(values["missing_by_stamp"])
+    except (KeyError, ValueError):
+        missing = None
+    return {"received": received, "missing_by_stamp": missing}
 
 
 def cpu_ticks(pid):
@@ -55,6 +89,8 @@ def main():
     parser.add_argument("--cloud-topic", required=True)
     parser.add_argument("--pose-topic", required=True, help="geometry_msgs/PoseWithCovarianceStamped")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--node-input", action="store_true",
+                        help="record the received count of the node's /diagnostics entry (glim_localization)")
     parser.add_argument("--ready-file", help="created once the subscriptions exist")
     args = parser.parse_args()
 
@@ -68,6 +104,7 @@ def main():
     poses = []  # (stamp_ns, recv_ns, x, y, z, qx, qy, qz, qw)
     cpu = {}
     rss = []
+    node_input = {"last": None, "entries": 0}
 
     def on_cloud(data):
         now = time.monotonic_ns()
@@ -85,6 +122,13 @@ def main():
         poses.append((msg.header.stamp.sec * 1000000000 + msg.header.stamp.nanosec, now,
                       p.x, p.y, p.z, q.x, q.y, q.z, q.w))
 
+    def on_diagnostics(msg):
+        for status in msg.status:
+            found = input_from_status(status.name, {kv.key: kv.value for kv in status.values})
+            if found is not None:
+                node_input["last"] = found
+                node_input["entries"] += 1
+
     def sample_rss():
         try:
             rss.append((time.monotonic_ns(), status_kb(args.pid, "VmRSS")))
@@ -98,6 +142,10 @@ def main():
     pose_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1000, reliability=ReliabilityPolicy.RELIABLE)
     node.create_subscription(PointCloud2, args.cloud_topic, on_cloud, cloud_qos, raw=True)
     node.create_subscription(PoseWithCovarianceStamped, args.pose_topic, on_pose, pose_qos)
+    if args.node_input:
+        node.create_subscription(DiagnosticArray, "/diagnostics", on_diagnostics,
+                                 QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=100,
+                                            reliability=ReliabilityPolicy.RELIABLE))
     node.create_timer(1.0, sample_rss)
     sample_rss()
     if args.ready_file:
@@ -128,6 +176,8 @@ def main():
         "vm_hwm_kb": hwm,
         "rss_kb": rss,  # [monotonic ns, VmRSS kB] at 1 Hz
     }
+    if args.node_input:  # without the flag the key is absent: unknown
+        resources["input"] = dict(node_input["last"], entries=node_input["entries"]) if node_input["last"] else None
     with open(os.path.join(args.out, "resources.json"), "w") as handle:
         json.dump(resources, handle)
     node.destroy_node()
