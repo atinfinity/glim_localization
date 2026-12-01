@@ -7,7 +7,7 @@
   - **Conditions:** 1 min load below 1.0 at the start, no remote desktop client connected, no polling of the host during the runs, the governor read and recorded.
   - **Images:** CPU rows from the CPU images, GPU row from the CUDA image, not equalised. A difference in "Scans with a pose" or tracked share is not attributed to the GPU odometry.
 - **Verification**: Docker, amd64, Intel i7-9800X (8 cores, 16 threads, `nproc` 16), NVIDIA RTX 2080 Ti (11264 MiB, driver 595.99.02), CUDA 13.1. Commit `19d0905f08f55e991999329284b34384a30c9ba0`, `dirty` false, in all three sessions. Each session has its own recording, made with `sim_eval.sh` at the same commit. The one of S1: seed 1, 601 clouds, 12001 IMU samples, 235193 map points.
-  - Images: CPU `sha256:13eeec003456efbfbc761d20c3668ba8c30fa9840a7c956607322d7ea4130a62`, baseline `sha256:2910c151ecd8a098482003042f64c0f9ddb30ac8dda5388c9f84b1cecef8f54c`, CUDA `sha256:d52b25fbe82f0521769bf3ca5beff5bb5dc9325621f3490c025ec23beed1b8e1`. Packages (CPU and baseline image): `ros-jazzy-rclcpp` 28.1.23, `ros-jazzy-fastrtps` 2.14.7, `ros-jazzy-rmw-fastrtps-cpp` 8.4.5, `ros-jazzy-rosbag2` 0.26.11.
+  - Images: CPU `sha256:13eeec003456efbfbc761d20c3668ba8c30fa9840a7c956607322d7ea4130a62`, baseline `sha256:2910c151ecd8a098482003042f64c0f9ddb30ac8dda5388c9f84b1cecef8f54c`, CUDA `sha256:d52b25fbe82f0521769bf3ca5beff5bb5dc9325621f3490c025ec23beed1b8e1`. Packages (CPU and baseline image): `ros-jazzy-rclcpp` 28.1.23, `ros-jazzy-fastrtps` 2.14.7, `ros-jazzy-rmw-fastrtps-cpp` 8.4.5, `ros-jazzy-rosbag2` 0.26.11. The package versions of the CUDA image were not recorded.
   - The three sessions ran on the same images. `SIM_BENCH_GPU=1`, with one desktop daemon allowed on the GPU (seen at the start of every session, 158 MiB).
 
 ### Sessions
@@ -18,11 +18,12 @@
 | S2, first | 08:33:30 to 09:40:21 | 0.83, 1.79, 3.17 | exit 3, **invalid**, not published |
 | S2, second | 10:40:00 to 11:46:24 | 0.90, 1.36, 1.07 | exit 3, **invalid**, not published |
 
-- **S2, first, why invalid:** `same`/`glim` run 1 `incomplete` with a pose share of 0.8864, run 2 `pass` with 0.9174, run 3 `pass` with 0.9363. All three are below 0.95, and without a passing run the shifted control was not evaluated.
+- **S2, first, why invalid:** `same`/`glim` run 1 `incomplete` with a pose share of 0.8864, run 2 `pass` with 0.9174, run 3 `pass` with 0.9363. All three are below 0.95. The shifted control is evaluated only on run 1 of `same`/`glim`, which is not a `pass` here, so it was not evaluated.
 - **S2, second, why invalid:** `same`/`glim` run 3 `pass` with a pose share of 0.9346. The shifted control was right.
 - **Prediction and result ([#111](https://github.com/atinfinity/glim_localization/issues/111)):** fixed before, "every method passes on every map, with an ATE within about twice its value on `same`". Nothing is concluded: the invalid sessions neither confirm nor refute it. The other cells of both sessions, also those of lidar_localization_ros2, stay unpublished.
 - **Conditions as recorded,** by a snapshot before and after each session: `schedutil` (read on one CPU only), 0 remote clients (established connections on the ports 3389 and 5900 only; another remote access, for example ssh, is not counted, and a local desktop session was logged in), no container running, GPU at 0 % with 558 to 578 MiB used. The load after the sessions was 1.36, 1.68 and 1.16 (1 min).
-- **Load during a session:** the limit was checked at the start only. The session's own build step then raises it: the load before the first run on `same` was 21.96 and 22.31 in the two S2 sessions, and 4.03 and 5.00 (first), 2.74 and 2.31 (second) before runs 2 and 3 of `same`/`glim`. S1 has the same step order, but the plain benchmark records no load per run.
+- **Load during a session:** the limit was checked at the start only. In S2 the recorded 1 min load before run 1 of `same`/`glim` was 21.96 (first) and 22.31 (second), right after the session's own build steps (the CUDA build ended 12 s and 11 s before that run's container was created). That fits the build. In the first session an unattributed container also ran then (08:36:47 to 08:38:05), so the cause is not established there. Before runs 2 and 3 the load was 4.03 and 5.00 (first), and 2.74 and 2.31 (second). A whole earlier round had passed and the build ran only once, so the cause is not established. In the first session an unattributed container also overlapped each of these two runs (08:57:12 to 09:01:31 and 09:18:40 to 09:22:42); in the second session no unattributed container ran.
+- **S1, a possible confound, not a cause:** the build order is the same, and `glim` run 1 (47 missing, the worst run) was the first one, its container created within 1 s of the end of the last short preparation container and 6 s after the CUDA build ended. The plain benchmark records no load per run.
 - **Other containers:** a `docker events` log ran during the sessions, without image names. Its names are those of the benchmark's own containers, except the random ones:
   - S1: 2 (08:17:26 and 08:17:27). They fit the harness's package query, which does not name its containers.
   - S2, first: the log of S1 and S2 together has 46 random names. At most 4 are the harness's (the 2 of S1, 2 at 08:37:04 and 08:37:06). The other 42 fall between 08:36:47 and 09:36:33 and are **not attributed**. The snapshots of running containers before and after do not show them. "No foreign container" is not established for this session.
@@ -49,7 +50,7 @@ Missing: clouds of 601 without a pose. The table in benchmark.md was recomputed 
 | NDT, no IMU 3 | pass | 11 | 0.995 | 13.0 | 0.065 | 7.0 | 0.076 | 18.2 | 22.6 | 29.3 | 169.4 | 169 | 96 | - |
 
 - **Stalls:** with the CPU odometry 11, 11 and 12 per run (latency peaks of 376 to 528 ms, at 10.1, 15.1 and 20.1 s or within 0.1 s of it, then every 3.3 to 5.2 s). With the GPU odometry none: one scan above 100 ms per run, the first answered one (stamp 0.1), and at most 42.5 ms after the first second.
-- **What changed against 2026-11-28:** the statement that the misses of glim_localization are not at the stalls does not hold here. 25 of 47, 1 of 23 and 11 of 29 of them come in the 0.5 s after a stall (windows of 55, 55 and 60 of 601 scans). A scan without a pose has no latency, so these misses lower the p95 of their run. CPU scans without a pose are 23 to 47 here against 12 to 19, and the cause of the difference is not established.
+- **What changed against 2026-11-28:** the statement that the misses of glim_localization are not at the stalls does not hold in runs 1 and 3; it holds in run 2. A stall is an answered scan with a latency above 200 ms that is also above that of the previous answered scan. A miss counts when its stamp is in (0, 0.5 s] after the stamp of a stall; the windows are taken over all 601 clouds. This gives 25 of 47, 1 of 23 and 11 of 29 misses, in windows of 55, 55 and 60 clouds. A scan that stalled and got no pose is not visible as a stall. A scan without a pose has no latency, so these misses lower the p95 of their run. CPU scans without a pose are 23 to 47 here against 12 to 19, and the cause of the difference is not established.
 
 ### Scan loss experiment
 
@@ -59,23 +60,23 @@ After the sessions, 12:00:28 to 12:14:57, same commit, the recording of S1 (the 
 
 | Run | Load before | Clouds received by the node | Missing of 601 | p95 latency [ms] |
 | --- | --- | --- | --- | --- |
-| A1 | 0.47 | 592 | 9 | 322 |
+| A1 | 0.47 | 592 | 9 | 320 |
 | B1 | 0.24 | 587 | 14 | 297 |
 | C1 | 1.68 | 601 | 0 | 356 |
-| D1 | 2.03 | 571 | 30 | 285 |
-| A2 | 1.38 | 591 | 10 | 336 |
-| B2 | 0.73 | 578 | 23 | 332 |
+| D1 | 2.03 | 571 | 30 | 284 |
+| A2 | 1.38 | 591 | 10 | 335 |
+| B2 | 0.73 | 578 | 23 | 316 |
 | C2 | 1.58 | 601 | 0 | 367 |
-| D2 | 1.25 | 575 | 26 | 323 |
-| A3 | 1.82 | 525 | 76 | 72 |
-| B3 | 2.17 | 588 | 13 | 344 |
+| D2 | 1.25 | 575 | 26 | 308 |
+| A3 | 1.82 | 525 | 76 | 69 |
+| B3 | 2.17 | 588 | 13 | 342 |
 | C3 | 2.06 | 601 | 0 | 375 |
-| D3 | 0.78 | 577 | 24 | 284 |
+| D3 | 0.78 | 577 | 24 | 282 |
 
 - In all 12 runs the clouds received equal the poses, all drop counters are 0, and the recorder got 601 clouds and the node 12001 IMU samples. The effective QoS was read from the subscription outside the measured runs. One unmeasured smoke run (arm A, 583 poses) was done before and deleted.
 - Conditions: load before 0.47, 0.32, 0.65 and after 0.37, 1.09, 1.04, `schedutil` on all 16 CPUs, 0 remote clients, 12 containers created and all of them the experiment's. The load limit was checked before the first run only.
 - **Reading by the rules fixed before:** B near 1 missing (queue depth) is not met. Only C near 1 is met: the loss is in the best effort transport. D below A in all three runs (image or build) is not met: D lost more than A in runs 1 and 2, less in run 3.
-- **What does not fit, or was not shown:** A3 with 76 is an outlier with an unknown cause. D is worse than A in two of three runs. A trial run in the CUDA image with the CPU odometry on another path had 5 missing (n = 1), which did not recur. C changes depth and reliability together, and reliable with depth 5 was not run. The transport below the reader was not observed. C also got the cloud at stamp 0.0, which the others did not, and its p95 is higher (356 to 375 against 72 to 344 ms, not analysed). No attribution follows for the GPU row of S1: D with 24 to 30 lies between the 9 and the 76 of A.
+- **What does not fit, or was not shown:** A3 with 76 is an outlier with an unknown cause. D is worse than A in two of three runs. A trial run in the CUDA image with the CPU odometry on another path had 5 missing (n = 1), which did not recur. C changes depth and reliability together, and reliable with depth 5 was not run. The transport below the reader was not observed. C also got the cloud at stamp 0.0, which the others did not, and its p95 is higher (356 to 375 against 69 to 342 ms, not analysed). No attribution follows for the GPU row of S1, not to the GPU odometry and not to the image: the GPU odometry was not an arm, and the arms with the shipped setting vary (A: 9 to 76, D: 24 to 30).
 
 ### Open
 
