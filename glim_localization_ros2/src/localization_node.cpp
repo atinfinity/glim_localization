@@ -67,6 +67,7 @@
 #include "glim_localization_msgs/srv/initialize.hpp"
 #include "glim_localization_ros2/estimate_bridge.hpp"
 #include "glim_localization_ros2/init_pose_delay.hpp"
+#include "glim_localization_ros2/input_report.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
 #include "glim_localization_ros2/map_publisher.hpp"
 #include "glim_localization_ros2/relocalize_report.hpp"
@@ -469,6 +470,7 @@ private:
     {
       std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
       relocalize_report_.on_activate(steady_now_ns());
+      input_report_.on_activate();
       // Logs each change of its matched subscribers, as subscribe() does: a reliable publisher
       // sends nothing to a reader it has not matched, so the launch tests wait for this line
       rclcpp::PublisherOptions options;
@@ -521,6 +523,7 @@ private:
             async_odometry_->get_results(results, marginalized);
           }
           report_relocalize_state(false);
+          report_input(false);
     });
   }
 
@@ -561,6 +564,7 @@ private:
     // The thread may have dropped a request after the last tick of the timer: report it before the
     // entry goes away
     report_relocalize_state(true);
+    report_input(true);
     {
       std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
       relocalize_diag_pub_.reset();
@@ -677,6 +681,11 @@ private:
     if (num_points_++ == 0) {
       first_points_stamp_ = raw_points->stamp;
       RCLCPP_INFO(get_logger(), "first point cloud (stamp %.3f)", raw_points->stamp);
+    }
+    {
+      // The header stamp (and the offset), as received: before TimeKeeper rewrites or rejects it
+      std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
+      input_report_.on_cloud(raw_points->stamp);
     }
     if (!time_keeper_->process(raw_points)) {
       RCLCPP_WARN(get_logger(), "skip an invalid point cloud (stamp=%f)", raw_points->stamp);
@@ -896,6 +905,42 @@ private:
     }
   }
 
+  /// Called by the drain timer (and once at stop, with `last`): publish the counts of the received
+  /// clouds when due, as an entry of /diagnostics that is always OK
+  void report_input(bool last)
+  {
+    std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
+    const int64_t now_ns = steady_now_ns();
+    if (!relocalize_diag_pub_ ||
+      !(last || input_report_.due(now_ns, publisher_params_.diagnostics_period)))
+    {
+      return;
+    }
+    const auto snapshot = input_report_.snapshot();
+    diagnostic_msgs::msg::DiagnosticStatus status;
+    status.level = diagnostic_msgs::msg::DiagnosticStatus::OK;
+    status.name = "glim_localization: input";
+    status.hardware_id = publisher_params_.diagnostics_hardware_id;
+    status.message = snapshot.message;
+    const auto add = [&status](const std::string & key, const std::string & value) {
+        diagnostic_msgs::msg::KeyValue kv;
+        kv.key = key;
+        kv.value = value;
+        status.values.push_back(kv);
+      };
+    add("received", std::to_string(snapshot.received));
+    add("first_stamp",
+      std::isfinite(snapshot.first_stamp) ? std::to_string(snapshot.first_stamp) : "none");
+    add("stamp_gaps", std::to_string(snapshot.stamp_gaps));
+    add("missing_by_stamp", std::to_string(snapshot.missing_by_stamp));
+    add("period", snapshot.period > 0.0 ? std::to_string(snapshot.period) : "unknown");
+    DiagnosticArray array;
+    array.header.stamp = get_clock()->now();
+    array.status.push_back(status);
+    relocalize_diag_pub_->publish(array);
+    input_report_.mark_published(now_ns);
+  }
+
   const std::shared_ptr<EstimateBridge> bridge_;
 
   // Set by configure
@@ -937,9 +982,10 @@ private:
   rclcpp::Subscription<PoseMsg>::SharedPtr initial_pose_sub_;
   rclcpp::Subscription<OdometryMsg>::SharedPtr wheel_odom_sub_;
   rclcpp::TimerBase::SharedPtr drain_timer_;
-  std::mutex relocalize_diag_mutex_;  ///< Guards the next two
-  rclcpp::Publisher<DiagnosticArray>::SharedPtr relocalize_diag_pub_;
+  std::mutex relocalize_diag_mutex_;  ///< Guards the next three
+  rclcpp::Publisher<DiagnosticArray>::SharedPtr relocalize_diag_pub_;  ///< Both entries
   RelocalizeReport relocalize_report_;
+  InputReport input_report_;
   rclcpp::TimerBase::SharedPtr autostart_timer_;
 };
 
