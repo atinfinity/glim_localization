@@ -60,6 +60,14 @@ def read_pcd_xyz(path):
         return np.stack([arr[a].astype(float) for a in "xyz"], axis=1)
 
 
+def read_stamp(path):
+    """The stamp [ns] of a frame file, from its header only (a long run does not fit in memory as clouds)."""
+    with open(path, "rb") as f:
+        magic, _, stamp_ns, _, _, step, _ = BIN_HEADER.unpack(f.read(BIN_HEADER.size))
+    assert magic == b"GLRP" and step == 20
+    return stamp_ns
+
+
 def read_frame(path):
     with open(path, "rb") as f:
         magic, _, stamp_ns, n, _, step, _ = BIN_HEADER.unpack(f.read(BIN_HEADER.size))
@@ -177,8 +185,7 @@ def main(argv=None):
     if len(gt) < 2 or len(imu) < 2:
         print("FAIL: fewer than 2 ground truth poses or IMU samples", file=sys.stderr)
         return 2
-    lidar = [read_frame(p) for p in frames]
-    lidar_t = np.array([s for s, _ in lidar]) * 1e-9
+    lidar_t = np.array([read_stamp(p) for p in frames]) * 1e-9
 
     report = {
         "lidar": check_stream(lidar_t, args.lidar_rate, args.duration, 1, "lidar"),
@@ -197,7 +204,8 @@ def main(argv=None):
     slerp = Slerp(gt[:, 0], Rotation.from_quat(gt[:, 4:8]))
     t_imu_lidar = np.asarray(args.t_imu_lidar)
     medians = []
-    for (stamp_ns, xyz), t in list(zip(lidar, lidar_t))[:: args.stride]:
+    for path, t in list(zip(frames, lidar_t))[:: args.stride]:
+        _, xyz = read_frame(path)  # one cloud at a time
         t = min(max(t, gt[0, 0]), gt[-1, 0]) if gt[0, 0] - eps <= t <= gt[-1, 0] + eps else t
         if t < gt[0, 0] or t > gt[-1, 0] or len(xyz) == 0:
             continue
@@ -205,7 +213,7 @@ def main(argv=None):
         pos = np.array([np.interp(t, gt[:, 0], gt[:, i]) for i in (1, 2, 3)])
         dist, _ = tree.query(rot.apply(xyz + t_imu_lidar) + pos)
         medians.append((t, float(np.median(dist)), float(np.percentile(dist, 90))))
-    expected = len(lidar[:: args.stride])
+    expected = len(frames[:: args.stride])
     if not medians:
         report["scan_to_map"] = {"frames": 0, "expected_frames": expected, "ok": False}
         print("scan to map: FAIL, no frame inside the ground truth span has points")
