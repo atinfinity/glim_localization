@@ -128,8 +128,8 @@ def test_main_end_to_end(tmp_path):
     assert lidarloc["pose_fraction"] == pytest.approx(99 / 101)
     assert lidarloc["ate_rot_rmse_deg"] == pytest.approx(0.0, abs=1e-6)
     table = open(bench / "benchmark.md").read()
-    assert "| glim_localization | 2 | 2 pass | 1.000 | 3.0 (2.0 to 4.0) |" in table
-    assert "lidar_localization_ros2 NDT (IMU, default) | 2 |" in table
+    assert "| glim_localization | n = 2 | 2 pass | 1.000 | 3.0 (2.0 to 4.0) |" in table
+    assert "lidar_localization_ros2 NDT (IMU, default) | n = 2 |" in table
     assert not math.isnan(lidarloc["ate_trans_rmse_mm"])
     assert lidarloc["outcome"] == "pass" and run1["outcome"] == "pass"
     assert lidarloc["tracked_share"] == pytest.approx(79 / 81)  # 2 of the 81 clouds of the window have no pose
@@ -362,7 +362,22 @@ def test_mixed_cell_prints_counts_not_ate(tmp_path):
 MAP_JSON = {"variant": "same", "export_sha256": "e" * 64, "map_tree_sha256": "t" * 64}
 
 
-def make_maps(tmp_path, runs=("run1", "run2"), methods=("glim", "lidarloc"), variants=("same", "walls"), bad=None):
+def load_entry(variant, method, run, before="0.10", status=None):
+    return dict({"method": method, "run": int(run[3:]), "variant": variant, "before": [before, "0.2", "0.3"], "after": []},
+                **({"status": status} if status else {}))
+
+
+def write_host(tmp_path, loads, **extra):
+    host = {"load_limit": 1.0, "expected_containers": [], "loads": loads}
+    with open(tmp_path / "bench" / "host.json", "w") as handle:
+        json.dump({k: v for k, v in dict(host, **extra).items() if v is not None}, handle)
+
+
+def all_loads(runs=("run1", "run2", "run3"), methods=("glim", "lidarloc"), variants=("same", "walls")):
+    return [load_entry(v, m, r) for r in runs for v in variants for m in methods]
+
+
+def make_maps(tmp_path, runs=("run1", "run2", "run3"), methods=("glim", "lidarloc"), variants=("same", "walls"), bad=None):
     """bad: {(variant, method, run): kwargs for make_run}"""
     write_gt(tmp_path / "gt.txt", 12)
     for v in variants:
@@ -373,6 +388,7 @@ def make_maps(tmp_path, runs=("run1", "run2"), methods=("glim", "lidarloc"), var
         for m in methods:
             for r in runs:
                 make_run(tmp_path / "bench" / "maps" / v / m / r, map_ref=ref, **(bad or {}).get((v, m, r), {}))
+    write_host(tmp_path, all_loads(runs, methods, variants))
     return ["--maps", "--bench", str(tmp_path / "bench"), "--gt", str(tmp_path / "gt.txt")]
 
 
@@ -387,7 +403,7 @@ def test_maps_all_pass(tmp_path, capsys):
     assert "Session: valid" in out and "Shifted control (glim, same): ok" in out
     report = report_of(tmp_path)
     assert report["variants"] == ["same", "walls"] and report["shifted_control"]["outcome_shift_0.5m"] == "inaccurate"
-    assert "| walls | glim_localization | 2 | 2 pass | 1.000 |" in out
+    assert "| walls | glim_localization | 3 | 3 pass | 1.000 |" in out
 
 
 def test_maps_failure_on_a_changed_map_is_counted(tmp_path, capsys):
@@ -395,23 +411,150 @@ def test_maps_failure_on_a_changed_map_is_counted(tmp_path, capsys):
     assert compare_methods.main(args) == 0  # session is valid: the failure is a result
     out = capsys.readouterr().out
     row = [l for l in out.splitlines() if l.startswith("| walls | lidar")][0]
-    assert "1 pass, 1 stopped" in row
+    assert "2 pass, 1 stopped" in row
     assert "| 0.2" in row or "| 0.1" in row or "| 0.3" in row  # tracked share is the minimum, a low number
 
 
 def test_maps_invalid_session_when_same_fails(tmp_path, capsys):
-    args = make_maps(tmp_path, bad={("same", "lidarloc", "run1"): {"pose": lambda i: (0.1 * i, 0, 1, 0, 0, 0, 1) if i % 2 else None}})
+    args = make_maps(tmp_path, bad={("same", "lidarloc", "run1"): {"pose": lambda i: (0.1 * i + 0.3, 0, 1, 0, 0, 0, 1)}})
     assert compare_methods.main(args) == 3
     assert "INVALID" in capsys.readouterr().out
     assert report_of(tmp_path)["session_valid"] is False
 
 
-def test_maps_session_needs_95_percent_answered(tmp_path):
-    # 81 window clouds, pass requires >= 73; 95 percent is 77 poses: 4 missing is a pass run but an invalid session
-    args = make_maps(tmp_path, bad={("same", "glim", "run1"): {"pose": lambda i: None if 30 <= i < 34 else (0.1 * i, 0, 1, 0, 0, 0, 1)}})
-    assert compare_methods.main(args) == 0  # 77/81 = 0.950: valid
-    args = make_maps(tmp_path, bad={("same", "glim", "run1"): {"pose": lambda i: None if 30 <= i < 35 else (0.1 * i, 0, 1, 0, 0, 0, 1)}})
-    assert compare_methods.main(args) == 3  # 76/81 = 0.938: invalid
+HALF = {"pose": lambda i: (0.1 * i, 0, 1, 0, 0, 0, 1) if i % 2 == 0 else None}  # 51 of 101 clouds: incomplete
+
+
+def test_maps_incomplete_on_same_is_not_invalid(tmp_path, capsys):
+    args = make_maps(tmp_path, bad={("same", "glim", "run3"): HALF, ("same", "lidarloc", "run1"): HALF})
+    assert compare_methods.main(args) == 0  # the answered share is not a rule any more
+    assert "Session: valid" in capsys.readouterr().out and report_of(tmp_path)["session_valid"] is True
+
+
+@pytest.mark.parametrize("kwargs", [{"pose": lambda i: None}, {"pose": lambda i: (0.1 * i, 0, 1, 0, 0, 0, 1) if i < 40 else None},
+                                    {"pose": lambda i: (0.1 * i + 0.3, 0, 1, 0, 0, 0, 1)}, {"node_exited": True}])
+def test_maps_any_other_outcome_on_same_is_invalid(tmp_path, kwargs):
+    assert compare_methods.main(make_maps(tmp_path, bad={("same", "lidarloc", "run2"): kwargs})) == 3
+    assert "same/lidarloc/run2" in report_of(tmp_path)["session_invalid_reasons"][0]
+
+
+def skip_run(tmp_path, variant, method, run, attempts=2):
+    """The run was not started for load at `attempts` attempts: no files, and that many records."""
+    shutil_rmtree(tmp_path / "bench" / "maps" / variant / method / run)
+    host = json.load(open(tmp_path / "bench" / "host.json"))
+    loads = [e for e in host["loads"] if (e["variant"], e["method"], e["run"]) != (variant, method, int(run[3:]))]
+    write_host(tmp_path, loads + [load_entry(variant, method, run, "3.5", "not run: load")] * attempts)
+
+
+def test_maps_a_run_never_started_is_missing_and_its_cell_shows_n(tmp_path, capsys):
+    args = make_maps(tmp_path)
+    skip_run(tmp_path, "walls", "lidarloc", "run2")
+    assert compare_methods.main(args) == 0
+    out = capsys.readouterr().out
+    assert "| walls | lidar_localization_ros2 NDT (IMU, default) | n = 2 | 2 pass |" in out
+    assert "Not started (load), missing: walls/lidarloc/run2" in out and "| same | glim_localization | 3 |" in out
+    skip_run(tmp_path, "same", "lidarloc", "run2")  # a "same" cell with 2 runs
+    assert compare_methods.main(args) == 3
+    assert report_of(tmp_path)["session_invalid_reasons"] == ["same/lidarloc: 2 runs, fewer than 3"]
+
+
+def test_maps_one_record_is_not_enough_for_a_missing_run(tmp_path):
+    args = make_maps(tmp_path)
+    skip_run(tmp_path, "walls", "lidarloc", "run2", attempts=1)  # the second attempt left nothing: it failed
+    assert compare_methods.main(args) == 1
+
+
+def test_maps_more_than_6_runs_not_started_at_the_first_attempt_is_invalid(tmp_path):
+    args = make_maps(tmp_path)
+    first = [(m, r) for m in ("glim", "lidarloc") for r in ("run1", "run2", "run3")]
+    late = [load_entry("walls", m, r, "3.5", "not run: load") for m, r in first]  # all started at the second attempt
+    write_host(tmp_path, late + all_loads())
+    assert compare_methods.main(args) == 0
+    write_host(tmp_path, late + [load_entry("same", "glim", "run1", "3.5", "not run: load")] + all_loads())
+    assert compare_methods.main(args) == 3
+    assert "7 runs not started" in report_of(tmp_path)["session_invalid_reasons"][0]
+    write_host(tmp_path, late[:3] * 3 + all_loads())  # 3 runs, however many records
+    assert compare_methods.main(args) == 0
+
+
+def test_maps_foreign_containers_and_a_high_load_are_invalid(tmp_path):
+    args = make_maps(tmp_path)
+    write_host(tmp_path, all_loads(), foreign_containers=["job"])
+    assert compare_methods.main(args) == 3
+    assert "foreign containers" in report_of(tmp_path)["session_invalid_reasons"][0]
+    for before, code in (("0.99", 0), ("1.00", 3)):
+        write_host(tmp_path, all_loads()[:-1] + [load_entry("walls", "lidarloc", "run3", before)])
+        assert compare_methods.main(args) == code
+
+
+@pytest.mark.parametrize("change", [{"loads": None}, {"loads": "x"}, {"loads": [{"method": "glim"}]}, {"loads": all_loads()[1:]},
+                                    {"loads": [dict(all_loads()[0], status="odd")] + all_loads()},
+                                    {"loads": [dict(all_loads()[0], variant=[])] + all_loads()},
+                                    {"load_limit": None}, {"load_limit": "1"}, {"expected_containers": None}])
+def test_maps_without_the_records_the_session_is_not_judged(tmp_path, capsys, change):
+    args = make_maps(tmp_path)
+    write_host(tmp_path, **dict({"loads": all_loads()}, **change))
+    assert compare_methods.main(args) == 3
+    assert "CANNOT BE JUDGED" in capsys.readouterr().out and report_of(tmp_path)["session_valid"] is None
+
+
+def test_maps_without_host_json_is_not_judged_and_not_a_crash(tmp_path, capsys):
+    args = make_maps(tmp_path)
+    os.remove(tmp_path / "bench" / "host.json")
+    assert compare_methods.main(args) == 3
+    out = capsys.readouterr().out
+    assert "cannot be judged: load" in out and "cannot be judged: containers" in out and "Session: valid" not in out
+
+
+def test_plain_mode_leaves_out_a_run_that_was_never_started(tmp_path):
+    write_gt(tmp_path / "gt.txt", 12)
+    make_run(tmp_path / "bench" / "glim" / "run1")
+    write_host(tmp_path, [load_entry(None, "glim", "run2", "3", "not run: load")] * 2, runs=2, methods=["glim"])
+    assert compare_methods.main(["--bench", str(tmp_path / "bench"), "--gt", str(tmp_path / "gt.txt")]) == 0
+    assert "| glim_localization | n = 1 | 1 pass |" in (tmp_path / "bench" / "benchmark.md").read_text()
+
+
+CLOUDS = [(i, 100 + i) for i in range(10)]  # the last is received at 109
+
+
+@pytest.mark.parametrize("record, poses, unmatched, expected", [
+    ({"received": 8, "recv_ns": 110}, 7, 0, (2, 1)),
+    ({"received": 10, "recv_ns": 110}, 10, 0, (0, 0)),  # a known 0
+    ({"received": 8, "recv_ns": 109}, 7, 0, (None, None)),  # not after the last cloud
+    ({"received": 8, "recv_ns": 110}, 9, 0, (2, None)),  # more poses than received: not clipped
+    ({"received": 11, "recv_ns": 110}, 10, 0, (None, None)),
+    ({"received": 8, "recv_ns": 110}, 7, 1, (2, None)),  # a pose that answers no cloud hides one without a pose
+    (None, 7, 0, (None, None)), ({}, 7, 0, (None, None)), ("8", 7, 0, (None, None)),
+    ({"received": 8}, 7, 0, (None, None)), ({"received": "8", "recv_ns": 110}, 7, 0, (None, None)),
+])
+def test_input_counts(record, poses, unmatched, expected):
+    assert compare_methods.input_counts(record, CLOUDS, poses, unmatched) == expected
+
+
+def set_input(tmp_path, variant, method, run, received, recv_ns=10 ** 12):
+    path = tmp_path / "bench" / "maps" / variant / method / run / "resources.json"
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), input={"received": received, "recv_ns": recv_ns})))
+
+
+def test_maps_received_columns_and_the_transport_loss_label(tmp_path, capsys):
+    args = make_maps(tmp_path, bad={("walls", m, f"run{k}"): HALF for m in ("glim", "lidarloc") for k in (1, 2, 3)})
+    for k, received in ((1, 52), (2, 53), (3, 51)):  # 51 poses: 1, 2 and 0 received without a pose
+        set_input(tmp_path, "walls", "glim", f"run{k}", received)
+    set_input(tmp_path, "same", "glim", "run1", 101)
+    assert compare_methods.main(args) == 0
+    out = capsys.readouterr().out
+    rows = {tuple(x.strip() for x in l.split("|")[1:3]): [x.strip() for x in l.split("|")] for l in out.splitlines() if l.startswith("| ")}
+    walls, same, ndt = rows["walls", "glim_localization"], rows["same", "glim_localization"], rows["walls", compare_methods.LABELS["lidarloc"]]
+    assert rows["Map", "Method"][-3:-1] == ["Not received", "Received, no pose"]
+    assert walls[4] == "1 incomplete, 2 incomplete: transport loss" and walls[-3:-1] == ["49 (48 to 50)", "1 (0 to 2)"]
+    assert same[-3:-1] == ["0 [1 of 3 runs]", "0 [1 of 3 runs]"]  # runs 2 and 3 have no count
+    assert ndt[4] == "3 incomplete" and ndt[-3:-1] == ["n/a", "n/a"]
+    assert report_of(tmp_path)["cells"]["walls/glim"]["summary"]["outcomes"] == {"incomplete": 3}
+    for k in (1, 2, 3):  # the count is too early: unknown, so no label
+        set_input(tmp_path, "walls", "glim", f"run{k}", 52, 5000 * MS)
+    compare_methods.main(args)
+    out = capsys.readouterr().out
+    assert "| 3 incomplete |" in out and "unknown [0 of 3 runs]" in out and "transport loss" not in out
 
 
 def test_maps_missing_run_or_method_is_an_error(tmp_path, capsys):
@@ -419,10 +562,10 @@ def test_maps_missing_run_or_method_is_an_error(tmp_path, capsys):
     import shutil
     shutil.rmtree(tmp_path / "bench" / "maps" / "walls" / "glim" / "run2")
     assert compare_methods.main(args) == 1
-    assert report_of(tmp_path)["cells"]["walls/glim"]["summary"]["outcomes"] == {"pass": 1, "error": 1}
+    assert report_of(tmp_path)["cells"]["walls/glim"]["summary"]["outcomes"] == {"pass": 2, "error": 1}
     shutil.rmtree(tmp_path / "bench" / "maps" / "walls" / "lidarloc")
     assert compare_methods.main(args) == 1
-    assert report_of(tmp_path)["cells"]["walls/lidarloc"]["summary"]["outcomes"] == {"error": 2}
+    assert report_of(tmp_path)["cells"]["walls/lidarloc"]["summary"]["outcomes"] == {"error": 3}
 
 
 def test_maps_variant_without_any_run_is_an_error(tmp_path):
@@ -430,7 +573,7 @@ def test_maps_variant_without_any_run_is_an_error(tmp_path):
     os.makedirs(tmp_path / "bench" / "maps" / "added")
     json.dump(dict(MAP_JSON, variant="added"), open(tmp_path / "bench" / "maps" / "added" / "map.json", "w"))
     assert compare_methods.main(args) == 1
-    assert report_of(tmp_path)["cells"]["added/glim"]["summary"]["outcomes"] == {"error": 2}
+    assert report_of(tmp_path)["cells"]["added/glim"]["summary"]["outcomes"] == {"error": 3}
 
 
 def test_maps_map_ref_mismatch_is_an_error(tmp_path):
@@ -465,10 +608,20 @@ def test_shifted_control_outcomes(tmp_path):
 
 def test_maps_glim_failing_on_same_is_an_invalid_session_not_a_failed_control(tmp_path, capsys):
     off = {"pose": lambda i: (0.1 * i + 1.2, 0, 1, 0, 0, 0, 1)}
-    args = make_maps(tmp_path, bad={("same", "glim", "run1"): off})
+    args = make_maps(tmp_path, bad={("same", "glim", f"run{k}"): off for k in (1, 2, 3)})
     assert compare_methods.main(args) == 3
     assert "not evaluated" in capsys.readouterr().out
     assert report_of(tmp_path)["shifted_control"]["ok"] is None
+
+
+def test_maps_the_control_uses_the_first_passing_run(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(compare_methods, "shifted_control", lambda run_dir, *a: seen.append(run_dir) or {"ok": True})
+    assert compare_methods.main(make_maps(tmp_path, bad={("same", "glim", "run1"): HALF})) == 0
+    assert seen[0].endswith("same/glim/run2")
+    args = make_maps(tmp_path, bad={("same", "glim", f"run{k}"): HALF for k in (1, 2, 3)})
+    assert compare_methods.main(args) == 3  # no run passed: the control says nothing, so the session is not judged
+    assert report_of(tmp_path)["session_valid"] is None
 
 
 def test_maps_without_glim_is_an_invalid_session(tmp_path):
@@ -545,16 +698,16 @@ def test_host_json_lists_the_expected_runs_and_methods(tmp_path):
 
 
 def test_maps_host_json_lists_the_expected_runs_and_variants(tmp_path, capsys):
-    args = make_maps(tmp_path, runs=("run1",))
+    args = make_maps(tmp_path)
     assert compare_methods.main(args) == 0
     assert "not recorded in host.json" in capsys.readouterr().out
-    json.dump({"runs": 3, "methods": ["glim", "lidarloc", "lidarloc_noimu"], "variants": ["same", "walls", "added"]},
+    json.dump({"runs": 4, "methods": ["glim", "lidarloc", "lidarloc_noimu"], "variants": ["same", "walls", "added"]},
               open(tmp_path / "bench" / "host.json", "w"))
     assert compare_methods.main(args) == 1
     cells = report_of(tmp_path)["cells"]
-    assert cells["same/glim"]["summary"]["outcomes"] == {"pass": 1, "error": 2}
-    assert cells["same/lidarloc_noimu"]["summary"]["outcomes"] == {"error": 3}
-    assert cells["added/glim"]["summary"]["outcomes"] == {"error": 3}
+    assert cells["same/glim"]["summary"]["outcomes"] == {"pass": 3, "error": 1}
+    assert cells["same/lidarloc_noimu"]["summary"]["outcomes"] == {"error": 4}
+    assert cells["added/glim"]["summary"]["outcomes"] == {"error": 4}
 
 
 def test_maps_empty_method_directory_is_an_error(tmp_path):
@@ -622,7 +775,7 @@ def test_json_that_is_not_an_object_is_an_error_not_a_traceback(tmp_path):
     assert compare_methods.main(args) == 1
     cells = report_of(tmp_path)["cells"]
     assert cells["walls/glim"]["runs"]["run1"]["outcome"] == "error"
-    assert cells["same/glim"]["summary"]["outcomes"] == {"error": 2}
+    assert cells["same/glim"]["summary"]["outcomes"] == {"error": 3}
     assert cells["walls/lidarloc"]["runs"]["run1"]["outcome"] == "error"
 
 
@@ -639,8 +792,10 @@ def test_accuracy_failure_on_a_tracked_run_is_an_error(tmp_path, monkeypatch):
 # ---- glim_gpu: the opt-in GPU method ----
 HEADER = ("| Method | Runs | Outcomes | Tracked share | ATE trans RMSE [mm] | ATE rot RMSE [deg] | RPE trans RMSE [mm/m] | "
           "RPE rot RMSE [deg/m] | Latency median [ms] | Latency p95 [ms] | Latency max [ms] | CPU per scan [ms] | "
-          "CPU [% of a core] | Peak RSS [MiB] | Scans with a pose |")
-ROW = ("| 1 | 1 pass | 1.000 | 0.0 | 0.000 | 0.0 | 0.000 | 10.0 | 10.0 | 10.0 | 10.0 | 10 | 2 | 1.000 |")
+          "CPU [% of a core] | Peak RSS [MiB] | Scans with a pose | Not received | Received, no pose |")
+ROW = ("| n = 1 | 1 pass | 1.000 | 0.0 | 0.000 | 0.0 | 0.000 | 10.0 | 10.0 | 10.0 | 10.0 | 10 | 2 | 1.000 |")
+UNKNOWN = " unknown [0 of 1 runs] | unknown [0 of 1 runs] |"  # old files: no "input"
+NONE = " n/a | n/a |"  # the baseline publishes no count
 
 
 def gpu_bench(tmp_path, record):
@@ -658,17 +813,17 @@ def gpu_bench(tmp_path, record):
 def test_without_glim_gpu_the_table_is_the_one_before(tmp_path):
     code, lines, report = gpu_bench(tmp_path, False)
     assert code == 0
-    assert lines[:4] == [HEADER, "|" + "---|" * 15, "| glim_localization " + ROW,
-                         "| lidar_localization_ros2 NDT (IMU, default) " + ROW]
+    assert lines[:4] == [HEADER, "|" + "---|" * 17, "| glim_localization " + ROW + UNKNOWN,
+                         "| lidar_localization_ros2 NDT (IMU, default) " + ROW + NONE]
     assert "gpu" not in json.dumps(report).lower()
 
 
 def test_glim_gpu_adds_a_row_and_the_memory_column(tmp_path):
     code, lines, report = gpu_bench(tmp_path, {"backend": "gpu", "before_mib": 500, "peak_mib": 900, "peak_delta_mib": 400})
     assert code == 0
-    assert lines[:5] == [HEADER + " Peak GPU memory [MiB] |", "|" + "---|" * 16, "| glim_localization " + ROW + " n/a |",
-                         "| glim_localization (GPU) " + ROW + " 400 |",
-                         "| lidar_localization_ros2 NDT (IMU, default) " + ROW + " n/a |"]
+    assert lines[:5] == [HEADER + " Peak GPU memory [MiB] |", "|" + "---|" * 18, "| glim_localization " + ROW + UNKNOWN + " n/a |",
+                         "| glim_localization (GPU) " + ROW + UNKNOWN + " 400 |",
+                         "| lidar_localization_ros2 NDT (IMU, default) " + ROW + NONE + " n/a |"]
     assert "peak_gpu_mib" not in report["methods"]["glim"]["runs"]["run1"]
     assert "glim_localization (GPU)" in (tmp_path / "bench" / "b.svg").read_text()
 
