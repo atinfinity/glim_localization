@@ -203,6 +203,18 @@ All ten pass, including the sparsest maps (density 25, or voxel 0.4 m with 38663
 
 So with every tile counted, the nearest 5 tiles of the 20 m grid give a lower inlier ratio than 9, and the maximum error follows (0.0170 against 0.0086 m, `base`: 0.0080 m). One recording; no default change.
 
+## Map built by GLIM (yard)
+
+[#147](https://github.com/atinfinity/glim_localization/issues/147) A map that GLIM itself built, to localize on, with the ground truth of the recording in the frame of that map. `SIM_WORLD=sim_eval_yard_map SIM_DURATION=205 sim/scripts/record.sh <out>` records the yard (same geometry, a test compares it) along another path: a lap of 83.9 s at 1.5 m/s in the direction opposite to the 60 s lap, then a second lap that leaves the loop 2.5 m before it closes (it still drives about 2.3 m of the start straight a third time), a ramp to rest and 20 s of rest at an end point 8.9 m from the 60 s lap (clearance to every piece at least 2.04 m). The world is a recording to feed to `glim_localization_mapper` (config `config/mapping_cpu` with `T_lidar_imu` of the rig), then:
+
+```bash
+scripts/fit_map_frame.py --est <mapped>/traj_glim.txt --gt <out>/traj_gt.txt --out <mapped>/map_frame.json
+scripts/fit_map_frame.py --frame <mapped>/map_frame.json --apply <bench>/traj_gt.txt <bench>/traj_gt_map.txt
+```
+
+- **Frame:** GLIM's map frame starts at its first pose, so the map is not in the world frame of the simulation. `fit_map_frame.py` fits the rigid transform (no scale) from the world positions of the ground truth to the positions of the mapper's own trajectory, poses matched by stamp within 5 ms, and writes it with the residuals, the tilt and the yaw, the transform of the first pose alone and the SHA-256 of both inputs. It exits 1 when the rmse is above 0.03 m, the largest residual above 0.10 m, the translation shorter than 1 m (a map that starts at the world origin could not tell the two frames apart) or when a mapper pose has no ground truth within the tolerance; the file is written either way. `--apply` writes another recording's ground truth in the frame of the map, `T_map_imu = T_map_world * T_world_imu`. The map is never moved. The residuals are the error of the mapper's trajectory against the ground truth, not of every map point. The yaw of the transform is about 0 here (the rig cannot start with another yaw), so a wrong yaw is not exercised.
+- **Three maps** of one dump: `dump` (the GLIM dump as written), `dump_pcd` (its `--export-pcd`, compiled with `--grid-size 50 --voxel-size 0.1`) and `sdf` (the control, from the world's own point cloud). The numbers of one session are in [the progress entry](progress/2026-12-01-sim-dump-map.md). The first two recordings, with earlier versions of the path, failed the max gate (0.1021 m and 0.1215 m, limit 0.10 m); the figures above describe the third, on which it passed.
+
 ## Rendering
 
 Docker on a Mac has no GPU, so `gpu_lidar` renders with Mesa llvmpipe through EGL (`--headless-rendering`, ogre2). The image sets no display. The sensors render in step with the simulation, so a slow renderer slows the run but does not change simulation time or the data. `gz sim` runs under `timeout` (`SIM_TIMEOUT`).
