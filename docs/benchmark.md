@@ -7,23 +7,31 @@ A manual comparison of glim_localization with other LiDAR localization packages 
 
 ## Results (Gazebo bag)
 
-Three runs per method, `ros2 bag play` at 1x, one run at a time. Median over the runs, with the range in brackets when the runs differ. A cell where some runs have no value says "[k of n runs]"; there is none here. Host: Intel i7-9800X (8 cores, 16 threads), Docker, amd64, CPU only.
+Three runs per method, `ros2 bag play` at 1x, one run at a time, all four methods in one session (2026-12-01, commit `19d0905`). Median over the runs, with the range in brackets when the runs differ. A cell where some runs have no value says "[k of n runs]"; there is none here.
 
-| Method | Runs | ATE trans RMSE [mm] | ATE rot RMSE [deg] | RPE trans RMSE [mm/m] | RPE rot RMSE [deg/m] | Latency median [ms] | Latency p95 [ms] | Latency max [ms] | CPU per scan [ms] | CPU [% of a core] | Peak RSS [MiB] | Scans with a pose |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| glim_localization | 3 | 3.5 | 0.038 | 2.0 | 0.027 (0.027 to 0.028) | 40.4 (40.2 to 40.5) | 304.0 (292.5 to 314.0) | 563.8 (535.4 to 574.2) | 137.6 (136.8 to 137.8) | 138 (137 to 138) | 805 (805 to 809) | 0.972 (0.968 to 0.980) |
-| lidar_localization_ros2 NDT (IMU, default) | 3 | 13.3 (13.2 to 13.3) | 0.069 (0.069 to 0.070) | 7.6 | 0.082 (0.076 to 0.086) | 19.3 (19.2 to 19.7) | 22.5 (22.0 to 22.8) | 25.4 (25.4 to 25.5) | 145.3 (145.2 to 146.2) | 145 (145 to 146) | 100 (99 to 100) | 0.995 (0.990 to 0.998) |
-| lidar_localization_ros2 NDT, no IMU | 3 | 13.1 (13.0 to 13.1) | 0.065 (0.064 to 0.067) | 6.8 (6.7 to 7.4) | 0.079 (0.068 to 0.080) | 18.2 (18.1 to 18.5) | 22.9 (22.0 to 23.1) | 27.9 (27.5 to 29.3) | 169.8 (168.9 to 169.9) | 170 (169 to 170) | 99 (99 to 100) | 0.992 (0.987 to 0.995) |
+> [!NOTE]
+> **The hardware differs between the rows.** Host: Intel i7-9800X (8 cores, 16 threads), Docker, amd64, and one NVIDIA RTX 2080 Ti for the `(GPU)` row only. NDT and the first row run on the CPU. The CPU rows use the CPU images and the GPU row uses the CUDA image, each as a user of that build would run it; the images were not equalised. A desktop daemon stayed on the GPU (allowed, 158 MiB), and one GPU model is not a statement about others. Session conditions and every run are in the [progress entry](progress/2026-12-01-gpu-benchmark.md).
+
+| Method | Runs | Outcomes | Tracked share | ATE trans RMSE [mm] | ATE rot RMSE [deg] | RPE trans RMSE [mm/m] | RPE rot RMSE [deg/m] | Latency median [ms] | Latency p95 [ms] | Latency max [ms] | CPU per scan [ms] | CPU [% of a core] | Peak RSS [MiB] | Scans with a pose | Peak GPU memory [MiB] |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| glim_localization | 3 | 3 pass | 0.954 (0.923 to 0.962) | 3.5 | 0.038 | 2.0 (1.8 to 2.1) | 0.025 | 39.6 (38.2 to 40.2) | 202.5 (160.1 to 304.7) | 501.9 (468.0 to 527.9) | 130.5 (129.7 to 133.4) | 131 (130 to 133) | 797 (796 to 809) | 0.952 (0.922 to 0.962) | n/a |
+| glim_localization (GPU) | 3 | 3 pass | 0.997 (0.995 to 0.997) | 3.5 | 0.038 | 2.0 (2.0 to 2.2) | 0.028 (0.026 to 0.028) | 23.6 (23.5 to 23.7) | 26.4 (26.4 to 26.8) | 117.2 (116.7 to 118.2) | 103.4 (103.1 to 104.1) | 103 (103 to 104) | 447 (446 to 452) | 0.993 (0.993 to 0.995) | 227 (224 to 252) |
+| lidar_localization_ros2 NDT (IMU, default) | 3 | 3 pass | 0.998 (0.990 to 0.998) | 13.6 (13.6 to 13.7) | 0.077 | 7.4 (7.3 to 7.9) | 0.079 (0.070 to 0.083) | 19.5 (19.5 to 19.8) | 22.5 (22.2 to 22.7) | 27.0 (24.9 to 27.3) | 146.7 (145.9 to 148.3) | 147 (146 to 148) | 97 (96 to 97) | 0.988 (0.985 to 0.995) | n/a |
+| lidar_localization_ros2 NDT, no IMU | 3 | 3 pass | 0.995 (0.993 to 0.995) | 13.0 | 0.064 (0.063 to 0.065) | 7.0 (7.0 to 7.2) | 0.079 (0.076 to 0.087) | 18.2 (18.2 to 18.3) | 22.6 (22.4 to 22.9) | 29.6 (29.3 to 29.6) | 169.4 (168.3 to 172.6) | 169 (168 to 173) | 96 (96 to 98) | 0.992 (0.982 to 0.993) | n/a |
 
 ![Latency and ATE per method on the Gazebo bag](media/benchmark_gazebo.svg)
 
-In short, on this bag:
-- **Accuracy:** glim_localization is about 4 times more accurate (3.5 mm against 13 mm ATE, and 2.0 against 7 mm/m RPE). Both are in the millimeter range, far below what matters for most robots.
-- **Latency:** NDT answers in half the time at the median (19 ms against 40 ms), and has no tail, with twice the threads (NDT 4, glim_localization 2, each method's default). glim_localization stalls for about 0.5 s 12 times in the 60 s (p95 304 ms, max 564 ms), then catches up within about 6 scans. In every run the stalls come at 10, 15 and 20 s, then every 3.3 to 5 s, more often 3.3 s towards the end. They are likely the same as the CPU odometry's known spike (max 507 ms per frame in the [GPU profile](progress/2026-11-28-gpu-profile.md)); their cause is not investigated yet.
-- **CPU:** about the same CPU time per scan (138 ms against 145 to 170 ms, that is 1.4 to 1.7 cores at 10 Hz), with each method's own thread defaults (glim_localization 2, NDT 4).
-- **Memory:** the peak on this 60 s bag is 805 MiB for glim_localization against 100 MiB for NDT, but it is not a fixed footprint. glim_localization has about 90 MiB at activation, with the map loaded; its RSS grows to about 760 MiB in the first 15 s of the run and in steps to 775 to 800 MiB at the end, without having settled. The growth is not the map, and what grows is not investigated. NDT stays flat at 84 to 100 MiB.
-- **Scans with a pose:** glim_localization gives no pose for 2 to 3 % of the scans, NDT for 0.2 to 1.3 %. Every method misses the first scan (stamp 0). NDT run 1 also misses the scans at 0.1 to 0.4 s and 0.9 s, a start-up burst. The node had loaded the map about 11 s before the playback started and logs no registration for these scans, so it drops them before registration. The other misses are spread over the run, sometimes several in a row, and not at the stalls. The cause is not established. Both nodes subscribe best effort (sensor data QoS), so a scan may be dropped before it reaches the method.
-- **The IMU** makes no difference to NDT's accuracy on this bag; it lowers its CPU time by 15 %.
+In short, on this bag and in this session:
+- **Accuracy:** glim_localization is about 4 times more accurate (3.5 mm against 13 to 14 mm ATE, and 2.0 against 7 mm/m RPE), with either odometry: the CPU and GPU rows have the same ATE. All are in the millimeter range, far below what matters for most robots.
+- **Latency, CPU odometry:** NDT answers in half the time at the median (18 to 20 ms against 40 ms) and has no tail, with twice the threads (NDT 4, glim_localization 2, each method's default). glim_localization stalls for 0.4 to 0.5 s 11 or 12 times in the 60 s of every run (p95 203 ms, max 502 ms), and catches up within about 6 scans. The stalls come at 10, 15 and 20 s, then every 3.3 to 5.2 s. They are likely the same as the CPU odometry's known spike (max 507 ms per frame in the [GPU profile](progress/2026-11-28-gpu-profile.md)); their cause is not investigated yet. The latency covers only the scans with a pose, so the p95 is lower when scans after a stall get no pose (run 1 has the lowest p95 and the most scans without a pose).
+- **Latency, GPU odometry:** 24 ms at the median and 26 ms at p95. **No periodic stall was measured:** the maximum (117 to 118 ms) is the first answered scan of each run, and after the first second no scan takes more than 43 ms. The median is above NDT's, which runs on the CPU.
+- **CPU:** about the same CPU time per scan for glim_localization on the CPU and NDT (131 ms against 147 to 169 ms, that is 1.3 to 1.7 cores at 10 Hz), with each method's own thread defaults. With the GPU odometry it is 103 ms, and the GPU works on top of that (not measured as time).
+- **Memory:** the peak on this 60 s bag is 797 MiB for glim_localization on the CPU against 97 MiB for NDT, but it is not a fixed footprint. glim_localization has about 90 MiB at activation, with the map loaded; its RSS is 709 to 763 MiB after 15 s and 776 to 796 MiB at the end, with drops of up to 83 MiB from an earlier peak in between, without having settled. The growth is not the map, and what grows is not investigated. NDT stays at 82 to 98 MiB. With the GPU odometry the host RSS is 214 MiB at activation, 439 to 448 MiB after 15 s and 446 to 452 MiB at the end; the device memory (224 to 252 MiB) is not part of it.
+- **Scans with a pose**, as measured: without a pose are 3.8 to 7.8 % of the scans for glim_localization on the CPU, 0.5 to 0.7 % on the GPU, and 0.5 to 1.8 % for NDT. Every method misses the first scan (stamp 0). NDT misses the scans at 0.1 to 0.7 s in two of the six runs, a start-up burst: its log has one registration per pose, so it drops these scans before registration. Some of the misses of glim_localization on the CPU come in the 0.5 s after a stall (25 of 47, 1 of 23 and 11 of 29; these windows hold about 10 % of the scans), the others are spread over the run.
+- **The IMU** makes no difference to NDT's accuracy on this bag; it lowers its CPU time by 13 %.
+
+> [!WARNING]
+> **Do not read "Scans with a pose" or "Tracked share" as an advantage of the GPU odometry.** How many scans get no pose varies between runs. In an experiment with the CPU odometry on the same recording and host (the same day, 3 runs each) the node missed 9, 10 and 76 of 601 scans in the CPU image, and 30, 26 and 24 in the CUDA image, all of them lost before the node's callback with the default best effort subscription ([#129](https://github.com/atinfinity/glim_localization/issues/129)). In the GPU runs of the session above the node received exactly as many clouds as it answered; the CPU runs of glim_localization have no received count. The GPU odometry was not an arm of that experiment, so there is no attribution either way: not to the GPU odometry, not to the image.
 
 ## Run
 
@@ -44,7 +52,7 @@ SIM_BENCH_GPU=1 scripts/sim_benchmark.sh my_run 3                 # with the GPU
 | 4. runs | dev, baseline | `sim/scripts/bench_run.sh` for `glim`, `lidarloc` and `lidarloc_noimu`, interleaved: run 1 of every method, then run 2, and so on. |
 | 5. compare | dev | `scripts/compare_methods.py` writes the table, `benchmark.json` (every run) and the chart. |
 
-`bench/host.json` records the CPU, `nproc`, the image IDs, the ROS and Fast DDS package versions of each image, the commit and whether the tree had uncommitted changes (`dirty`). One benchmark with 3 runs per method takes about 15 minutes once the images exist. The baseline image takes about 20 minutes to build the first time.
+`bench/host.json` records the CPU, `nproc`, the image IDs, the ROS and Fast DDS package versions of each image, the commit and whether the tree had uncommitted changes (`dirty`). One benchmark with 3 runs per method takes about 15 minutes once the images exist, and about 22 minutes with the GPU odometry (1349 s in the session above, with the cached image and build steps). The baseline image takes about 20 minutes to build the first time.
 
 ### Changed maps
 
@@ -86,9 +94,9 @@ The output is in `bench/<method>/run<k>`: `launch.txt` (the exact command), `nod
 
 ### Metrics
 
-- **Accuracy:** ATE and RPE (over 1 m) against `traj_gt.txt` with the functions of [`scripts/evaluate.py`](replay.md), without alignment. The window starts 2 s after the first cloud. They cover only the scans with a pose, so a scan without a pose does not lower them; the outcome and the tracked share below do count it, and ATE and RPE are shown for a cell only when every run of it kept tracking (`pass` or `inaccurate`), else the cell shows the outcome counts. Both methods publish the pose of the IMU frame in the map frame, which is what the ground truth gives.
+- **Accuracy:** ATE and RPE (over 1 m) against `traj_gt.txt` with the functions of [`scripts/evaluate.py`](replay.md), without alignment. The window starts 2 s after the first cloud. They cover only the scans with a pose, so a scan without a pose does not lower them; the outcome and the tracked share below do count it, and ATE and RPE are shown for a cell only when every run of it kept tracking (`pass` or `inaccurate`), else the cell shows the outcome counts. All methods publish the pose of the IMU frame in the map frame, which is what the ground truth gives.
 - **Outcome and tracked share:** per run, `scripts/compare_methods.py` gives one outcome, the first that applies: `error` (the harness failed: a run, file or recording is missing or unreadable, or the runs have different clouds; the compare exits 1), `no_pose` (fewer than 2 poses in the window), `diverged` (any pose in the window beyond 1.0 m or 10 deg; a pose that matches no cloud and has no ground truth is only counted), `stopped` (the last pose is more than 1.0 s before the last cloud, or the node was gone at the end), `incomplete` (fewer than 90 % of the clouds in the window have a pose), `pass` (every pose within 0.1 m and 1 deg) or `inaccurate`. The tracked share is the clouds in the window with a pose within 0.1 m and 1 deg, over all clouds in the window.
-- **Latency:** the time the recorder receives the pose minus the time it receives the cloud with the same header stamp (within 1 ms), on its monotonic clock. Both methods stamp the pose with the stamp of the cloud. It includes the transport to the recorder, the same for both.
+- **Latency:** the time the recorder receives the pose minus the time it receives the cloud with the same header stamp (within 1 ms), on its monotonic clock. All methods stamp the pose with the stamp of the cloud. It includes the transport to the recorder, the same for every method.
 - **Scans with a pose:** the share of the clouds that the recorder received (all 601 in every run: its subscription is reliable) that got a pose.
 - **CPU:** `utime + stime` of the node process (`/proc/<pid>/stat`) at the first and the last cloud, divided by the number of scan periods, and as a mean percentage of one core.
 - **Memory:** `VmHWM` (peak RSS) of the node process at the end, which depends on the length of the bag (see the results). The recorder also samples `VmRSS` at 1 Hz (`rss_kb` in `resources.json`). For `glim_gpu` this is not the whole footprint, as the host RSS does not count the device memory.
@@ -96,7 +104,7 @@ The output is in `bench/<method>/run<k>`: `launch.txt` (the exact command), `nod
 
 ## Fairness
 
-- **The same map.** `sim/scripts/localize.sh` exports the compiled map with `map_compiler --export-pcd` as `map_export.pcd` (235193 points, the 0.1 m voxel map of glim_localization). The baseline loads it as one PCD and builds its NDT target at its default 1.0 m resolution, with the scans downsampled at 0.2 m. glim_localization uses the same points in 50 m tiles, with its default VGICP voxel maps at 0.5, 1.0 and 2.0 m.
+- **The same map.** `sim/scripts/localize.sh` exports the compiled map with `map_compiler --export-pcd` as `map_export.pcd` (235193 points, the 0.1 m voxel map of glim_localization). The baseline loads it as one PCD and builds its NDT target at its default 1.0 m resolution, with the scans downsampled at 0.2 m. glim_localization uses the same points in 50 m tiles, with its default VGICP voxel maps at 0.5, 1.0 and 2.0 m. The GPU odometry loads the same compiled map.
 - **The same inputs:** the same topics (`/sim_eval/lidar/points`, `/sim_eval/imu`), the same LiDAR extrinsic (0.10, 0, 0.20 m from the IMU), and the initial pose at the first ground truth pose.
 - **The IMU:** glim_localization always uses it. The baseline's documented default uses it (`use_imu_preintegration: true`), which is the headline row; the second row turns it off.
 - **Defaults only.** Each method keeps its shipped defaults, with only the overrides that the data needs (below). Tuning is a follow-up.
@@ -131,9 +139,12 @@ Both are cloned at these commits when the image is built. They are not vendored,
 
 The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - other baselines (another NDT scan matcher, with a pose predictor, hdl_localization);
-- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a map that differs from the scene, a wrong initial pose;
-- one tuned setting per method, throughput (playback as fast as possible) and the GPU mode;
+- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor, a map that differs from the scene (below), a wrong initial pose;
+- one tuned setting per method, and throughput (playback as fast as possible);
 - whether the RSS of glim_localization is bounded on long runs, and what grows;
-- the cause of glim_localization's periodic stalls.
+- the cause of glim_localization's periodic stalls;
+- the scans that the node loses before its callback ([#129](https://github.com/atinfinity/glim_localization/issues/129)).
 
-Measurements and decisions are in the [progress entry](progress/2026-11-28-benchmark-lidarloc-gazebo.md).
+**Changed maps:** the tool above exists, but there is no map table. Two sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered), so nothing is concluded from them; [#111](https://github.com/atinfinity/glim_localization/issues/111) stays open behind [#129](https://github.com/atinfinity/glim_localization/issues/129).
+
+Measurements and decisions are in the progress entries: the [session above](progress/2026-12-01-gpu-benchmark.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
