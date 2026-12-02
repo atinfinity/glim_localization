@@ -253,6 +253,7 @@ scripts/sim_eval.sh my_run                    # once
 scripts/sim_scenarios.sh my_run offsets       # out/my_run/scenarios/offsets/results.json, results.md, runs/
 scripts/sim_scenarios.sh my_run boundary_full # the 12 boundary cases over the whole recording
 scripts/sim_scenarios.sh my_run drops         # IMU dropouts and frame drops, one-thread config
+scripts/sim_scenarios.sh my_run basin         # initial poses around the start, whole recording, one-thread config
 ```
 
 `SIM_SCENARIOS_JOBS` (default 2) sets the replays in parallel. The suites run in the development image and build the core there when it is not built. The script refuses a directory without the `.sim_eval_out` marker and never changes the recording. Each suite directory is replaced on the next run.
@@ -314,10 +315,28 @@ Full length (`boundary_full`, exit 0, outcomes equal to the 25 s ones in all 12 
 | x_2, y_0p5, yaw_20, z_4, z_m2, roll_60 | pass | pass, ATE max 0.0069 to 0.0074 m |
 | x_3 | wrong convergence, 2.50 m | wrong convergence; recovered: error 2.80 m at 27.9 s, below 0.1 m from 29.8 s |
 | yaw_30 | wrong convergence | recovered at 8.9 s (ATE max 4.30 m) |
-| y_1 | wrong convergence, 2.50 m in y | not recovered, 2.51 m in y at 60 s |
+| y_1 | wrong convergence, 2.50 m in y | not recovered, 2.51 m in y at 60 s (see [Basin](#basin-of-the-initial-pose-basin)) |
 | z_6, z_m4, roll_90 | LOST | LOST (roll_90 ATE max 108.80 and 109.41 m) |
 
 Not run in full: x_4, x_6, y_1p5 to y_6, yaw_m30, yaw_45 and more, all cross and search cases, and the yaw- series.
+
+### Basin of the initial pose (`basin`)
+
+`scripts/sim_scenarios.sh <out> basin` (`sim/scripts/basin.py`, [#162](https://github.com/atinfinity/glim_localization/issues/162)) replays the whole recording from 106 initial poses with a one-thread config: x and y at +/-0.25 to 2 m in steps of 0.25 m, the plane x, y in -2 to 2 m in steps of 0.5 m, `exact`, `y_1` twice, and the yaw search (bound 0 and the offset plus 0.25 m) on y +/-1 and +/-2 m. Rules (fixed before the run, [entry](progress/2026-12-02-sim-y1-basin.md)): `basin` = below 0.1 m from 5 s or earlier to the end, `late` = settles later, `wrong` = does not settle; a case is silent when at least 95 % of its frames from 5 s on that are more than 1 m off (or have no pose) are TRACKING; a shift of the map points above 0.3 m is a period when the share of shifted points within 0.1 m of a map point has a local maximum there of at least twice its median over 0.5 to 4 m. The suite fails when `exact` is not below 0.05 m from 5 s on or the two `y_1` runs differ.
+
+#### Result on the Gazebo recording (2026-12-02)
+
+Exit 0, 12 min 57 s on arm64. `exact`: 0.0077 m at most from 5 s on.
+
+| Question | Result |
+| --- | --- |
+| Border | y+: last `basin` 0.75 m, first `wrong` 1 m. x+, x-, y-: `basin` up to 2 m (no border in the grid). Plane: `wrong` exactly when dy is 1 m or more, for every dx from -2 to 2 m. No `late` case. |
+| Final error | the same in all 32 `wrong` cases: (-0.001, +2.515, -0.001) m |
+| Silent | yes: 551 of 551 frames from 5 s on are more than 1 m off, all TRACKING; median inlier ratio 0.773 (correct runs 0.976, DEGRADED threshold 0.3) |
+| Period | none by the rule: a narrow step of the overlap at 2.45 to 2.55 m (x 0.679 against 0.591 at 2.4 m; y 0.571 against 0.415), 1.12 and 1.30 times the median, below 2 |
+| Yaw search | y +1 m becomes `basin` with either bound (accepted, score 0.974); y +2 m stays at 2.515 m (accepted, score 0.719); y -1 and -2 m stay `basin`; nothing rejected |
+
+So a start 1 to 2 m off in +y in this room is silent: the status stays TRACKING and the inlier ratio stays above the DEGRADED threshold, so neither shows the 2.5 m error. Why the basin is one-sided and why the error is 2.515 m was not measured.
 
 ### Map changes (`mapchange`)
 
