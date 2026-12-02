@@ -18,6 +18,8 @@ namespace glim_localization {
 /// - each block of 1024 sorted points starts a new output point, so a voxel across a block edge gives two points.
 ///
 /// `voxel_size` must be positive and finite. `num_threads` below 1 is taken as 1.
+/// The copy always runs on OpenMP; upstream's TBB path is not copied. The bytes are those of upstream's one-thread
+/// output either way.
 PcdPoints voxel_grid_downsample(const PcdPoints& points, double voxel_size, int num_threads);
 
 }  // namespace glim_localization

@@ -83,6 +83,25 @@ TEST(VoxelGridTest, RandomCloudMatchesUpstream) {
   }
 }
 
+TEST(VoxelGridTest, VariedWMatchesUpstream) {
+  // w is not 1: it is averaged like x, y and z, and it enters the key range check (a w beyond 2^20 voxels makes the
+  // point invalid). Upstream and the copy must still give the same bytes.
+  std::mt19937 mt(1480);
+  std::uniform_real_distribution<double> w(-3.0, 3.0);
+  PcdPoints points = random_cloud(50000, 5.0, 149);
+  for (auto& p : points) {
+    p.w() = w(mt);
+  }
+  for (size_t i = 0; i < points.size(); i += 997) {
+    points[i].w() = (i % 2 ? 1.0 : -1.0) * 1e6;  // Beyond 2^20 voxels of 0.5 m
+  }
+  for (const double voxel_size : {0.1, 0.5}) {
+    SCOPED_TRACE(voxel_size);
+    const PcdPoints expected = expect_equal_to_upstream(points, voxel_size);
+    EXPECT_LT(expected.size(), points.size());
+  }
+}
+
 TEST(VoxelGridTest, NegativeCoordinatesAndVoxelFacesMatchUpstream) {
   // Coordinates on the faces of 0.5 m voxels (exact multiples), negative ones included, with several points per face.
   std::mt19937 mt(7);
