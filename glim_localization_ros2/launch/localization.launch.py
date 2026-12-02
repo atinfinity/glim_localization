@@ -9,6 +9,8 @@ R2: glim_localization_node (a lifecycle node), standalone or as a component in a
 
     ros2 launch glim_localization_ros2 localization.launch.py map_path:=<map>
     ros2 launch glim_localization_ros2 localization.launch.py map_path:=<map> use_composition:=true
+    ros2 launch glim_localization_ros2 localization.launch.py map_path:=<map> \
+        use_composition:=true container_executable:=component_container_mt
     ros2 launch glim_localization_ros2 localization.launch.py map_path:=<map> rviz:=true
 
 Arguments (`ros2 launch glim_localization_ros2 localization.launch.py --show-args` lists them):
@@ -22,6 +24,10 @@ Arguments (`ros2 launch glim_localization_ros2 localization.launch.py --show-arg
                    (default false)
   container_name   the container to create when use_composition is true (default
                    glim_localization_container)
+  container_executable
+                   the rclcpp_components executable of that container (default
+                   component_container, one thread; component_container_mt runs the callbacks on a
+                   MultiThreadedExecutor)
   rviz             start rviz2 with rviz/localization.rviz (default false; skipped with a warning
                    if rviz2 is not installed)
 """
@@ -90,7 +96,7 @@ def launch_setup(context):
             name=LaunchConfiguration('container_name').perform(context),
             namespace='',
             package='rclcpp_components',
-            executable='component_container',
+            executable=LaunchConfiguration('container_executable').perform(context),
             composable_node_descriptions=[
                 ComposableNode(
                     package=PACKAGE, plugin='glim_localization_ros2::LocalizationNode',
@@ -131,6 +137,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'container_name', default_value='glim_localization_container',
             description='container created when use_composition is true'),
+        DeclareLaunchArgument(
+            'container_executable', default_value='component_container',
+            description='executable of that container (component_container or '
+                        'component_container_mt)'),
         DeclareLaunchArgument(
             'rviz', default_value='false', description='start rviz2 (if installed)'),
         OpaqueFunction(function=launch_setup),
