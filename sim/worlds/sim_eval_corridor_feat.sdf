@@ -1,0 +1,358 @@
+<?xml version="1.0"?>
+<!--
+  The corridor world (sim_eval_corridor.sdf, the same models and run) plus 21 square pillars of 0.5 m x 0.5 m x
+  3 m on the inner faces of the corridor walls, every 10 m from x = 25 m to x = 225 m, alternating north (x = 25,
+  45, ...) and south (x = 35, 55, ...). They stand 0.5 m into the corridor (1.5 m from the path) and make the
+  position along the corridor observable: the control of the corridor (issue 145).
+
+  The phases are those of the corridor world, by the same x values.
+
+  The sensor rig (sim/models/sim_eval_rig) starts at (5, 0, 1) facing +x and drives east along y = 0 for 116 s
+  (SIM_DURATION=116). The world frame is the map frame.
+-->
+<sdf version="1.9">
+  <world name="sim_eval_corridor_feat">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <!-- 0: run as fast as possible. Simulation time does not depend on wall time. -->
+      <real_time_factor>0</real_time_factor>
+    </physics>
+    <gravity>0 0 -9.80665</gravity>
+    <scene>
+      <shadows>false</shadows>
+    </scene>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <!-- Ground: one plane under the lobby (x -2.5..22.5, y -8.5..8.5) and one under the corridor. -->
+    <model name="ground">
+      <static>true</static>
+      <pose>10 0 0 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>25 17</size></plane></geometry></collision>
+        <visual name="visual"><geometry><plane><normal>0 0 1</normal><size>25 17</size></plane></geometry></visual>
+      </link>
+    </model>
+    <model name="ground_corridor">
+      <static>true</static>
+      <pose>127.5 0 0 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>210 9</size></plane></geometry></collision>
+        <visual name="visual"><geometry><plane><normal>0 0 1</normal><size>210 9</size></plane></geometry></visual>
+      </link>
+    </model>
+    <!-- Lobby walls, 3 m high, 2.5 m thick. The east wall has the mouth of the corridor at y -2..2. -->
+    <model name="wall_south">
+      <static>true</static>
+      <pose>10 -7.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>25 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>25 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_north">
+      <static>true</static>
+      <pose>10 7.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>25 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>25 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-1.25 0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 12 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 12 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_east_south">
+      <static>true</static>
+      <pose>21.25 -4 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 4 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 4 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_east_north">
+      <static>true</static>
+      <pose>21.25 4 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 4 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 4 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <!-- Lobby features, as in the room: the LiDAR (at 1.2 m) sees the top edge of the island. -->
+    <model name="island">
+      <static>true</static>
+      <pose>11 -3.5 0.75 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>3 1.5 1.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>3 1.5 1.5</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_a">
+      <static>true</static>
+      <pose>16 3.5 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_b">
+      <static>true</static>
+      <pose>7 4 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_c">
+      <static>true</static>
+      <pose>1.5 -4.5 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.8 0.8 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.8 0.8 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="rotated_box">
+      <static>true</static>
+      <pose>16.5 -4.2 1.0 0 0 0.5236</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>1.2 2.4 2.0</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>1.2 2.4 2.0</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="low_box">
+      <static>true</static>
+      <pose>3 4.5 0.3 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>1 1 0.6</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>1 1 0.6</size></box></geometry></visual>
+      </link>
+    </model>
+    <!-- Corridor walls (x 22.5..230), plain, and the end wall. -->
+    <model name="corridor_south">
+      <static>true</static>
+      <pose>126.25 -3.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>207.5 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>207.5 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_north">
+      <static>true</static>
+      <pose>126.25 3.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>207.5 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>207.5 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_end">
+      <static>true</static>
+      <pose>231.25 0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 9 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 9 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <!-- Pillars of the control, on the inner faces of the corridor walls. -->
+    <model name="corridor_pillar_00">
+      <static>true</static>
+      <pose>25 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_01">
+      <static>true</static>
+      <pose>35 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_02">
+      <static>true</static>
+      <pose>45 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_03">
+      <static>true</static>
+      <pose>55 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_04">
+      <static>true</static>
+      <pose>65 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_05">
+      <static>true</static>
+      <pose>75 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_06">
+      <static>true</static>
+      <pose>85 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_07">
+      <static>true</static>
+      <pose>95 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_08">
+      <static>true</static>
+      <pose>105 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_09">
+      <static>true</static>
+      <pose>115 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_10">
+      <static>true</static>
+      <pose>125 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_11">
+      <static>true</static>
+      <pose>135 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_12">
+      <static>true</static>
+      <pose>145 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_13">
+      <static>true</static>
+      <pose>155 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_14">
+      <static>true</static>
+      <pose>165 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_15">
+      <static>true</static>
+      <pose>175 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_16">
+      <static>true</static>
+      <pose>185 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_17">
+      <static>true</static>
+      <pose>195 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_18">
+      <static>true</static>
+      <pose>205 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_19">
+      <static>true</static>
+      <pose>215 -1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_pillar_20">
+      <static>true</static>
+      <pose>225 1.75 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.5 0.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.5 0.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Sensor rig and the scripted trajectory (116 s, straight east along y = 0): hold, 2 m/s, a dip to 1 m/s inside
+         phase B (x 110 to 132), 2 m/s again, stop at x = 206 and hold. -->
+    <include>
+      <uri>model://sim_eval_rig</uri>
+      <name>rig</name>
+      <pose>5 0 1 0 0 0</pose>
+      <plugin filename="ScriptedMotion" name="sim_eval::ScriptedMotion">
+        <joint_x>joint_x</joint_x>
+        <joint_y>joint_y</joint_y>
+        <joint_yaw>joint_yaw</joint_yaw>
+        <pose_link>imu_link</pose_link>
+        <pose_topic>/sim_eval/imu_pose</pose_topic>
+        <pose_rate>100</pose_rate>
+        <segment duration="2" v0="0" v1="0"/>
+        <segment duration="3" v0="0" v1="2"/>
+        <segment duration="51" v0="2" v1="2"/>
+        <segment duration="4" v0="2" v1="1"/>
+        <segment duration="10" v0="1" v1="1"/>
+        <segment duration="4" v0="1" v1="2"/>
+        <segment duration="36" v0="2" v1="2"/>
+        <segment duration="2" v0="2" v1="0"/>
+        <segment duration="4" v0="0" v1="0"/>
+      </plugin>
+    </include>
+  </world>
+</sdf>

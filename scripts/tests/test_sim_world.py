@@ -592,3 +592,139 @@ def test_the_map_path_covers_the_yard_lap_within_one_metre():
     path = integrate(segments, start[0], start[1])[::10]
     far = max(min(math.hypot(a - x, b - y) for x, y in path) for a, b in bench)
     assert far < 1.0, far  # the ground returns of the LiDAR reach about 4.5 m, so the map holds every point of the lap
+
+
+# --- the corridor and its control (issue 145) --------------------------------------------------------------------
+
+CORRIDOR = os.path.join(WORLDS, "sim_eval_corridor.sdf")
+CORRIDOR_FEAT = os.path.join(WORLDS, "sim_eval_corridor_feat.sdf")
+RIG = os.path.join(REPO, "sim", "models", "sim_eval_rig", "model.sdf")
+# Phase B of the corridor, by the IMU x of the ground truth (docs/sim_eval.md, "Corridor"): written down before the
+# first recording, and checked here against the geometry and the LiDAR range, not fitted to any data.
+PHASE_B = (72.4, 179.9)
+
+
+def lidar():
+    """(x offset of the LiDAR in the IMU frame, its maximum range), from the rig model."""
+    sensor = next(s for s in ET.parse(RIG).getroot().iter("sensor") if s.get("type") == "gpu_lidar")
+    return float(sensor.find("pose").text.split()[0]), float(sensor.find("lidar/range/max").text)
+
+
+def solids(path):
+    """name -> (xmin, xmax, ymin, ymax) of every model that is not a ground plane (boxes are axis-aligned here or bounded by
+    their rotated square, cylinders by their square)."""
+    out = {}
+    for model in world(path).findall("model"):
+        geometry = model.find("link/collision/geometry")
+        if geometry.find("plane") is not None:
+            continue
+        pose = [float(v) for v in model.find("pose").text.split()]
+        if geometry.find("box") is not None:
+            sx, sy, _ = (float(v) for v in geometry.find("box/size").text.split())
+            half_x = (abs(sx * math.cos(pose[5])) + abs(sy * math.sin(pose[5]))) / 2
+            half_y = (abs(sx * math.sin(pose[5])) + abs(sy * math.cos(pose[5]))) / 2
+        else:
+            half_x = half_y = float(geometry.find("cylinder/radius").text)
+        out[model.get("name")] = (pose[0] - half_x, pose[0] + half_x, pose[1] - half_y, pose[1] + half_y)
+    return out
+
+
+def corridor_path(path):
+    _, segments = motion(path)
+    start = [float(v) for v in world(path).find("include/pose").text.split()]
+    return segments, integrate(segments, start[0], start[1])
+
+
+def gap(box, x, y):
+    x0, x1, y0, y1 = box
+    return math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1))
+
+
+def test_the_corridor_worlds_are_selected_with_one_thread_and_share_the_rig_and_physics_of_the_room():
+    for name in ("sim_eval_corridor", "sim_eval_corridor_feat"):
+        assert select(SIM_WORLD=name)[:2] == (0, [name, "1"])
+    room_plugin, _ = motion(ROOM)
+    for path in (CORRIDOR, CORRIDOR_FEAT):
+        plugin, _ = motion(path)
+        for key in ("joint_x", "joint_y", "joint_yaw", "pose_link", "pose_topic", "pose_rate"):
+            assert plugin.find(key).text == room_plugin.find(key).text
+        assert world(path).find("include/uri").text == "model://sim_eval_rig"
+        assert ET.tostring(world(path).find("physics")) == ET.tostring(world(ROOM).find("physics"))
+        assert [p.get("filename") for p in world(path).findall("plugin")] == [p.get("filename") for p in world(ROOM).findall("plugin")]
+
+
+def test_the_corridor_profile_is_116_s_straight_east_with_a_speed_dip_inside_phase_b():
+    segments, points = corridor_path(CORRIDOR)
+    assert sum(s[0] for s in segments) == 116  # SIM_DURATION=116
+    assert all(s[3] is None for s in segments)  # no turn: yaw 0 on the whole path
+    assert [s[:3] for s in segments] == [(2, 0, 0), (3, 0, 2), (51, 2, 2), (4, 2, 1), (10, 1, 1), (4, 1, 2), (36, 2, 2), (2, 2, 0), (4, 0, 0)]
+    assert all(abs(y) < 1e-9 for _, y in points)
+    at = lambda t: points[int(round(t / 0.01))][0]
+    assert at(0) == 5 and at(5) == pytest.approx(8, abs=0.03)  # integrate() lags by one step of 0.01 s
+    dip = (at(56), at(74))  # from the start of the slow-down to the end of the speed-up
+    assert dip == (pytest.approx(110, abs=0.03), pytest.approx(132, abs=0.03))
+    assert PHASE_B[0] < dip[0] and dip[1] < PHASE_B[1]
+    assert points[-1][0] == pytest.approx(206, abs=0.03) and all(points[-k] == points[-1] for k in (1, 200, 399))
+    assert at(2) == 5 and points[-1][0] > PHASE_B[1] + 25  # at rest in phase C for the last 4 s
+
+
+def test_the_corridor_is_4_m_wide_with_thick_plain_walls_and_the_ground_under_every_wall():
+    boxes = solids(CORRIDOR)
+    south, north, end = boxes["corridor_south"], boxes["corridor_north"], boxes["corridor_end"]
+    assert (south[3], north[2]) == (-2.0, 2.0) and south[2] == -4.5 and north[3] == 4.5
+    assert south[:2] == north[:2] == (22.5, 230.0) and end[:2] == (230.0, 232.5) and end[2] <= -4.5 and end[3] >= 4.5
+    # the mouth: the lobby east wall leaves y -2..2 open, from x 20 to 22.5
+    assert boxes["wall_east_south"] == (20.0, 22.5, -6.0, -2.0) and boxes["wall_east_north"] == (20.0, 22.5, 2.0, 6.0)
+    text = open(CORRIDOR).read()
+    assert re.search(r"<pose>127.5 0 0 0 0 0</pose>", text) and re.search(r"<size>210 9</size>", text)  # x 22.5..232.5, y -4.5..4.5
+    assert re.search(r"<pose>10 0 0 0 0 0</pose>", text) and re.search(r"<size>25 17</size>", text)    # x -2.5..22.5, y -8.5..8.5
+    names = [m.get("name") for m in world(CORRIDOR).findall("model")]
+    assert len(names) == len(set(names))
+
+
+@pytest.mark.parametrize("path,clearance", [(CORRIDOR, 2.0), (CORRIDOR_FEAT, 1.5)])
+def test_the_corridor_path_keeps_its_clearance_to_every_piece(path, clearance):
+    _, points = corridor_path(path)
+    for name, box in solids(path).items():
+        g = min(gap(box, x, y) for x, y in points[::10])
+        assert g >= clearance - 1e-9, (name, g)
+
+
+def test_phase_b_sees_only_the_two_side_walls_and_its_bounds_follow_from_the_geometry_and_the_range():
+    offset, max_range = lidar()
+    assert (offset, max_range) == (0.10, 50.0)
+    boxes = solids(CORRIDOR)
+    walls = ("corridor_south", "corridor_north")
+    mouth, end = boxes["corridor_south"][0], boxes["corridor_end"][0]
+    assert PHASE_B == (round(mouth + max_range - offset, 3), round(end - max_range - offset, 3))
+    _, points = corridor_path(CORRIDOR)
+    in_b = [(x + offset, y) for x, y in points if PHASE_B[0] < x < PHASE_B[1]]
+    assert len(in_b) > 100 * 50
+    for name, box in boxes.items():
+        if name in walls:  # the side walls: their ends (the mouth and the end) are out of range
+            assert all(x - box[0] > max_range and box[1] - x > max_range for x, _ in in_b)
+        else:
+            assert all(gap(box, x, y) > max_range for x, y in in_b), name
+    # tight: just outside B the mouth or the end wall is within range
+    assert gap((mouth, mouth, -2, 2), PHASE_B[0] - 0.01 + offset, 0) < max_range
+    assert gap(boxes["corridor_end"], PHASE_B[1] + 0.01 + offset, 0) < max_range
+
+
+def test_the_control_is_the_corridor_plus_21_pillars_every_10_m_alternating_on_the_inner_wall_faces():
+    plain, feat = world(CORRIDOR), world(CORRIDOR_FEAT)
+    assert feat.get("name") == "sim_eval_corridor_feat"
+    same = lambda e: ET.tostring(e).strip()  # without the whitespace after the element
+    plain_models = [same(m) for m in plain.findall("model")]
+    feat_models = feat.findall("model")
+    assert [same(m) for m in feat_models[:len(plain_models)]] == plain_models
+    for key in ("physics", "include", "scene", "gravity"):
+        assert same(plain.find(key)) == same(feat.find(key))
+    pillars = feat_models[len(plain_models):]
+    assert len(pillars) == 21
+    boxes = solids(CORRIDOR_FEAT)
+    for k, model in enumerate(pillars):
+        assert model.get("name") == f"corridor_pillar_{k:02d}"
+        assert model.find("link/collision/geometry/box/size").text == "0.5 0.5 3"
+        x0, x1, y0, y1 = boxes[model.get("name")]
+        assert (x0 + x1) / 2 == 25 + 10 * k
+        assert (y0, y1) == ((1.5, 2.0) if k % 2 == 0 else (-2.0, -1.5))  # on the inner face, 0.5 m into the corridor
