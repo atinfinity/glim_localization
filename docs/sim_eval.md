@@ -232,6 +232,21 @@ scripts/fit_map_frame.py --frame <mapped>/map_frame.json --apply <bench>/traj_gt
 - **Frame:** GLIM's map frame starts at its first pose, so the map is not in the world frame of the simulation. `fit_map_frame.py` fits the rigid transform (no scale) from the world positions of the ground truth to the positions of the mapper's own trajectory, poses matched by stamp within 5 ms, and writes it with the residuals, the tilt and the yaw, the transform of the first pose alone and the SHA-256 of both inputs. It exits 1 when the rmse is above 0.03 m, the largest residual above 0.10 m, the translation shorter than 1 m (a map that starts at the world origin could not tell the two frames apart) or when a mapper pose has no ground truth within the tolerance; the file is written either way. `--apply` writes another recording's ground truth in the frame of the map, `T_map_imu = T_map_world * T_world_imu`. The map is never moved. The residuals are the error of the mapper's trajectory against the ground truth, not of every map point. The yaw of the transform is about 0 here (the rig cannot start with another yaw), so a wrong yaw is not exercised.
 - **Three maps** of one dump: `dump` (the GLIM dump as written), `dump_pcd` (its `--export-pcd`, compiled with `--grid-size 50 --voxel-size 0.1`) and `sdf` (the control, from the world's own point cloud). The numbers of one session are in [the progress entry](progress/2026-12-01-sim-dump-map.md). The first two recordings, with earlier versions of the path, failed the max gate (0.1021 m and 0.1215 m, limit 0.10 m); the figures above describe the third, on which it passed.
 
+## Corridor
+
+[#145](https://github.com/atinfinity/glim_localization/issues/145) A long plain corridor, to measure drift along a degenerate direction ([DESIGN 5.4](DESIGN.md): a scan along such a corridor stays TRACKING, so drift along it is not detected). Two worlds with the same run:
+
+```bash
+SIM_WORLD=sim_eval_corridor SIM_DURATION=116 scripts/sim_eval.sh corr
+SIM_WORLD=sim_eval_corridor_feat SIM_DURATION=116 scripts/sim_eval.sh corr_feat
+```
+
+- **World** (`sim/worlds/sim_eval_corridor.sdf`): a lobby of 20 m x 12 m with the kind of features of the room (an island, pillars, a rotated box, a low box), and through a mouth of 4 m a corridor of free width 4 m from x = 22.5 m to 230 m between plain walls 2.5 m thick and 3 m high, closed by an end wall. No ceiling; the ground is a plane under the lobby and one under the corridor.
+- **Control** (`sim_eval_corridor_feat.sdf`): the same plus 21 pillars of 0.5 m on the inner wall faces, every 10 m and alternating sides, so that the position along the corridor is observable. A test checks that it is the corridor plus these pillars.
+- **Run**: from (5, 0, 1) straight east at 2 m/s, with a dip to 1 m/s from x = 110 m to 132 m, stopping at x = 206 m; 116 s. The rig has no collision; a test integrates the path and requires 2 m to every piece (1.5 m to the pillars of the control).
+- **Phases** by the x of the ground truth: A up to 72.4 m, B between 72.4 m and 179.9 m, C from 179.9 m. In B the LiDAR (50 m range) is more than 50 m from the mouth and from the end wall and sees only the two side walls and the ground; a test derives the bounds from the world and the rig model.
+- **Rule and predictions** (fixed before the first recording) and the first look: [progress entry](progress/2026-12-02-sim-corridor.md). A run with the default `sim_eval.sh` acceptance (0.05 m) is expected to fail in the corridor: that is the measurement, not a broken chain.
+
 ## Rendering
 
 Docker on a Mac has no GPU, so `gpu_lidar` renders with Mesa llvmpipe through EGL (`--headless-rendering`, ogre2). The image sets no display. The sensors render in step with the simulation, so a slow renderer slows the run but does not change simulation time or the data. `gz sim` runs under `timeout` (`SIM_TIMEOUT`).
