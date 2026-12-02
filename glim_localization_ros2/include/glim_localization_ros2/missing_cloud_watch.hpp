@@ -20,11 +20,13 @@ namespace glim_localization_ros2
 /// missing / (received + missing). It warns when that share exceeds `ratio` and at least
 /// `min_missing` scans are missing in the window, then not again for `throttle` seconds.
 ///
-/// Defaults: 30 s, 2 %, 5 scans, 60 s. With the shipped best effort points_qos the simulated
-/// benchmark (#129) lost 20, 47 and 34 of 601 clouds at 10 Hz (3.3 to 7.8 %), about 10 to 23 in
-/// 30 s if spread evenly; the reliable setting and the Fast DDS profile lost none. So 2 % (6 of
-/// 300 in 30 s) catches every default run with a margin of 1.6 or more, while a single dropped
-/// scan, or a few in a burst, stays silent: under 5 nothing is said, also early in a run when the
+/// Defaults: 30 s, 2 %, 5 scans, 60 s. In arm A of the simulated benchmark of #129 the shipped
+/// best effort points_qos lost 20, 47 and 34 of 601 clouds at 10 Hz (3.3 to 7.8 %), about 10 to
+/// 23 in 30 s if spread evenly; the reliable setting and the Fast DDS profile lost none. A window
+/// holds up to about 310 scans (its span reaches up to window + 1 s), so the strict share needs 7
+/// missing; 2 % is 1.6 times under the lowest loss of arm A. Lighter default losses, about 2 % or
+/// less (other sessions in docs/benchmark.md lost 0.5 to 1.7 %), stay silent by design: the
+/// warning is for a loss that is large. Under 5 nothing is said, also early in a run when the
 /// share of a few clouds would be large. Plain C++, tested without ROS. Not thread-safe.
 class MissingCloudWatch
 {
@@ -34,7 +36,9 @@ public:
     bool warn = false;
     uint64_t missing = 0;   ///< In the window
     uint64_t received = 0;  ///< In the window
-    double span = 0.0;      ///< Seconds the window covers (up to `window`)
+    double span = 0.0;      ///< Seconds the window covers (up to `window` + 1)
+    double ratio = 0.0;     ///< The settings, for the message
+    double throttle = 0.0;
   };
 
   explicit MissingCloudWatch(
@@ -72,6 +76,8 @@ public:
     result.missing = missing - base.missing;
     result.received = received - base.received;
     result.span = now - base.time;
+    result.ratio = ratio_;
+    result.throttle = throttle_;
     const uint64_t total = result.missing + result.received;
     const bool over = result.missing >= min_missing_ &&
       static_cast<double>(result.missing) > ratio_ * static_cast<double>(total);
@@ -83,8 +89,6 @@ public:
   }
 
   double window() const {return window_;}
-  double ratio() const {return ratio_;}
-  double throttle() const {return throttle_;}
 
 private:
   struct Sample

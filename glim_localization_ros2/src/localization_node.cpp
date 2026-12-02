@@ -632,8 +632,8 @@ private:
         "with a larger shared memory segment (not under ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST, "
         "needs room in /dev/shm). See docs/ros2.md",
         std::to_string(result.missing).c_str(), points_sub_->get_topic_name(), result.span,
-        std::to_string(result.received).c_str(), missing_cloud_watch_.ratio() * 100.0,
-        missing_cloud_watch_.throttle(), qos_str(sub_qos).c_str(), points_qos_->depth());
+        std::to_string(result.received).c_str(), result.ratio * 100.0, result.throttle,
+        qos_str(sub_qos).c_str(), points_qos_->depth());
   }
 
   static std::string qos_str(const rmw_qos_profile_t & qos)

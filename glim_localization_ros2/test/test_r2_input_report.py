@@ -19,7 +19,8 @@ counted when they arrive) and reliably, so no cloud is lost other than the ones 
 waits for the entry with the expected count, and no step waits for a time: a deadline only fails
 the test.
   1. An entry without clouds: received 0, no first stamp.
-  2. Clouds 0 to 40 without the LOST ones: all received, the missing scans counted.
+  2. Clouds 0 to 40 without the LOST ones: all received, the missing scans counted, and the
+     warning on lost clouds logged once (checked after shutdown).
   3. Clouds 0 to 5 again (stamps that go back, rejected by TimeKeeper): received, no gap counted.
   4. Deactivate and activate: the counts start again.
 Every entry is OK.
@@ -47,8 +48,13 @@ import r2_helpers  # noqa: E402, I100
 
 ENTRY = 'glim_localization: input'
 LAST = 40
-LOST = (10, 30, 31, 32)  # one gap in the first window of 21 periods, one after it
+# One gap in the first window of 21 periods, one after it. Five missing scans of 41: above the 5
+# and the 2 % of the warning on lost clouds (MissingCloudWatch)
+LOST = (10, 30, 31, 32, 33)
 AGAIN = 6
+WARNING = re.compile(
+    r'%d point clouds on /points missing by stamp in the last \d+ s \(\d+ received; warns '
+    r'above 2 %%, at most every 60 s;.*points_qos\.reliability to reliable.*Fast DDS' % len(LOST))
 
 
 @pytest.mark.launch_test
@@ -132,6 +138,9 @@ class TestR2InputReport(unittest.TestCase):
         self.assertEqual(values['missing_by_stamp'], str(len(LOST)), str(values))
         self.assertAlmostEqual(float(values['period']), 0.1, places=3)
         self.assertIn('transport or driver', message)
+        proc_output.assertWaitFor(
+            expected_output=WARNING, process=proc, timeout=r2_helpers.SERVICE_TIMEOUT_S,
+            stream='stderr')
 
         # 3. Stamps that go back
         for k in range(AGAIN):
@@ -159,6 +168,11 @@ class TestR2InputReport(unittest.TestCase):
 
 @launch_testing.post_shutdown_test()
 class TestShutdown(unittest.TestCase):
+    def test_lost_clouds_warned_once(self, proc_output, proc):
+        # Throttled, and the counts start again at the new activation
+        stderr = ''.join(o.text.decode() for o in proc_output[proc] if o.fd == 2)
+        self.assertEqual(len(WARNING.findall(stderr)), 1, stderr[-2000:])
+
     def test_exit_code(self, proc_info):
         launch_testing.asserts.assertExitCodes(
             proc_info, allowable_exit_codes=[launch_testing.asserts.EXIT_OK, -2, 130])

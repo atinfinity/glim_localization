@@ -127,3 +127,28 @@ TEST(MissingCloudWatch, CountsThatGoBackStartAfresh) {
   EXPECT_TRUE(r.warn);
   EXPECT_EQ(r.missing, 10u);
 }
+
+TEST(MissingCloudWatch, TheShareMustExceedTheRatio) {
+  // A ratio exact in binary: 1 of 4 is the ratio itself, not above it
+  MissingCloudWatch watch(30.0, 0.25, 1, 60.0);
+  const auto at = watch.update(1.0, 3, 1);
+  EXPECT_FALSE(at.warn);
+  EXPECT_EQ(at.ratio, 0.25);
+  const auto above = watch.update(1.5, 5, 2);
+  EXPECT_TRUE(above.warn);
+  EXPECT_EQ(above.throttle, 60.0);
+}
+
+TEST(MissingCloudWatch, AFullWindowSpansTheWindow) {
+  MissingCloudWatch watch;
+  double t = 0.0;
+  uint64_t received = 0, missing = 0;
+  run(watch, t, received, missing, 45.0, 0);
+  for (int i = 0; i < 20; ++i, t += 0.1) {
+    const auto r = watch.update(t, ++received, missing);
+    // At least the window, and at most one sample interval more (1 s, up to 1.1 s at this tick)
+    EXPECT_GE(r.span, watch.window()) << t;
+    EXPECT_LE(r.span, watch.window() + 1.2) << t;
+    EXPECT_GE(r.received, 295u) << t;
+  }
+}
