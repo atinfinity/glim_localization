@@ -18,6 +18,15 @@
 - Mutants (10, all killed): the bounds of A and C, the drift bound (≥ 0.5 m), the cross bound (< 0.1 m), the silent bound (≥ 0.95), no pose in the last 5 s, the last-5-s window, control 3 of 3, the sign of e_x, the pose share of the B clouds. After review, 7 more on the pinned bounds and the error runs, all killed: recovery < 0.1 m, the window from exactly 5 s before the end, the control < 0.1 m, < 1 deg and from exactly 3 s, the `error` outcome, no `resources.json`.
 - **Reproduces the first look**: `corridor_readings.py replay` on the two first-look outputs gives every number of the [first-look table](2026-12-02-sim-corridor.md#first-look-offline-replay-cpu-odometry) (poses, e_x first / last, max |e_x|, |e_y| / |e_z|, yaw, TRACKING share, inlier median and min, per phase and world), and per run: corridor drifts, silent (1.000), does not recover (32.001 m), dip change 1.843 m, not attributed; control drifts, silent, recovers (0.004 m), not within 0.1 m from 3 s on. Supplementary: onset at 37.1 s, x 56.2 m (corridor) and 42.0 s, x 66.0 m (control).
 
+## Session validity (fixed before the session)
+
+The validity verdict of `compare_methods.py` covers only map sessions, so for the corridor and control sessions, which are plain sessions, it is fixed here, before any host data. A world's session is **valid** when:
+- the driver saw no foreign container before any run;
+- every run started under the driver's load limit;
+- every method has 3 runs.
+
+Otherwise the session is invalid and gets one rerun, never a third. Error runs (above) do not make a session invalid; they are reported as errors.
+
 ## Open
 
 - The benchmark session (PR 3) on the shipped defaults (50 m tiles), as the owner decided; the tiling effect of the diagnosis ([#169](https://github.com/atinfinity/glim_localization/pull/169)) is [#170](https://github.com/atinfinity/glim_localization/issues/170).
