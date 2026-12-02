@@ -1,0 +1,198 @@
+<?xml version="1.0"?>
+<!--
+  Corridor world for the Gazebo evaluation (docs/sim_eval.md, "Corridor"), from primitives only: a lobby with
+  features and a long plain corridor, to measure drift along a degenerate direction (issue 145).
+
+  Lobby: free space x 0..20 m, y -6..6 m, 2.5 m thick walls, with an island, pillars, a rotated box and a low box
+  (asymmetric, more than 2 m from the path). Its east wall has an opening at y -2..2 m, the mouth of the corridor.
+  Corridor: free space x 22.5..230 m, y -2..2 m, between two plain walls 2.5 m thick and 3 m high, closed by an
+  end wall at x 230..232.5 m. No ceiling. The ground is two finite planes, one under the lobby and one under the
+  corridor (sdf2map samples a plane only over its <size>).
+
+  Phases, from this geometry and the 50 m range of the LiDAR (at x + 0.10 m of the IMU, yaw 0 on the whole path):
+  A while the IMU x is at most 72.4 m (the mouth at x = 22.5 m within range), B for 72.4 < x < 179.9 m (the
+  LiDAR more than 50 m from the mouth and from the end wall: only the two side walls and the ground), C from
+  179.9 m (the end wall within range).
+
+  The sensor rig (sim/models/sim_eval_rig) starts at (5, 0, 1) facing +x and turns once in place, then drives east along y = 0;
+  124 s (SIM_DURATION=124). The world frame is the map frame.
+-->
+<sdf version="1.9">
+  <world name="sim_eval_corridor">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <!-- 0: run as fast as possible. Simulation time does not depend on wall time. -->
+      <real_time_factor>0</real_time_factor>
+    </physics>
+    <gravity>0 0 -9.80665</gravity>
+    <scene>
+      <shadows>false</shadows>
+    </scene>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <!-- Ground: one plane under the lobby (x -2.5..22.5, y -8.5..8.5) and one under the corridor. -->
+    <model name="ground">
+      <static>true</static>
+      <pose>10 0 0 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>25 17</size></plane></geometry></collision>
+        <visual name="visual"><geometry><plane><normal>0 0 1</normal><size>25 17</size></plane></geometry></visual>
+      </link>
+    </model>
+    <model name="ground_corridor">
+      <static>true</static>
+      <pose>127.5 0 0 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>210 9</size></plane></geometry></collision>
+        <visual name="visual"><geometry><plane><normal>0 0 1</normal><size>210 9</size></plane></geometry></visual>
+      </link>
+    </model>
+    <!-- Lobby walls, 3 m high, 2.5 m thick. The east wall has the mouth of the corridor at y -2..2. -->
+    <model name="wall_south">
+      <static>true</static>
+      <pose>10 -7.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>25 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>25 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_north">
+      <static>true</static>
+      <pose>10 7.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>25 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>25 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-1.25 0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 12 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 12 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_east_south">
+      <static>true</static>
+      <pose>21.25 -4 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 4 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 4 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_east_north">
+      <static>true</static>
+      <pose>21.25 4 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 4 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 4 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <!-- Lobby features, as in the room: the LiDAR (at 1.2 m) sees the top edge of the island. -->
+    <model name="island">
+      <static>true</static>
+      <pose>11 -3.5 0.75 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>3 1.5 1.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>3 1.5 1.5</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_a">
+      <static>true</static>
+      <pose>16 3.5 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_b">
+      <static>true</static>
+      <pose>7 4 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_c">
+      <static>true</static>
+      <pose>1.5 -4.5 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.8 0.8 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.8 0.8 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="rotated_box">
+      <static>true</static>
+      <pose>16.5 -4.2 1.0 0 0 0.5236</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>1.2 2.4 2.0</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>1.2 2.4 2.0</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="low_box">
+      <static>true</static>
+      <pose>3 4.5 0.3 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>1 1 0.6</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>1 1 0.6</size></box></geometry></visual>
+      </link>
+    </model>
+    <!-- Corridor walls (x 22.5..230), plain, and the end wall. -->
+    <model name="corridor_south">
+      <static>true</static>
+      <pose>126.25 -3.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>207.5 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>207.5 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_north">
+      <static>true</static>
+      <pose>126.25 3.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>207.5 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>207.5 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="corridor_end">
+      <static>true</static>
+      <pose>231.25 0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 9 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 9 3</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Sensor rig and the scripted trajectory (124 s, straight east along y = 0): hold, a full turn in place (w bump
+         amplitude 1.5707963 over 8 s turns 360 deg; for the gyro check of check_data.py, which needs a yaw rate), 2 m/s,
+         a dip to 1 m/s inside phase B (x 110 to 132), 2 m/s again, stop at x = 206 and hold. -->
+    <include>
+      <uri>model://sim_eval_rig</uri>
+      <name>rig</name>
+      <pose>5 0 1 0 0 0</pose>
+      <plugin filename="ScriptedMotion" name="sim_eval::ScriptedMotion">
+        <joint_x>joint_x</joint_x>
+        <joint_y>joint_y</joint_y>
+        <joint_yaw>joint_yaw</joint_yaw>
+        <pose_link>imu_link</pose_link>
+        <pose_topic>/sim_eval/imu_pose</pose_topic>
+        <pose_rate>100</pose_rate>
+        <segment duration="2" v0="0" v1="0"/>
+        <segment duration="8" v0="0" v1="0" w="bump" w_amp="1.5707963"/>
+        <segment duration="3" v0="0" v1="2"/>
+        <segment duration="51" v0="2" v1="2"/>
+        <segment duration="4" v0="2" v1="1"/>
+        <segment duration="10" v0="1" v1="1"/>
+        <segment duration="4" v0="1" v1="2"/>
+        <segment duration="36" v0="2" v1="2"/>
+        <segment duration="2" v0="2" v1="0"/>
+        <segment duration="4" v0="0" v1="0"/>
+      </plugin>
+    </include>
+  </world>
+</sdf>
