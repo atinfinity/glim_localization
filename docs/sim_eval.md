@@ -246,6 +246,16 @@ SIM_WORLD=sim_eval_corridor_feat SIM_DURATION=124 scripts/sim_eval.sh corr_feat
 - **Run**: from (5, 0, 1), a full turn in place over 8 s after a 2 s hold (the gyro check of `check_data.py` needs a yaw rate), then straight east at 2 m/s, with a dip to 1 m/s from x = 110 m to 132 m, stopping at x = 206 m; 124 s. The rig has no collision; a test integrates the path and requires 2 m to every piece (1.5 m to the pillars of the control).
 - **Phases** by the x of the ground truth: A up to 72.4 m, B between 72.4 m and 179.9 m, C from 179.9 m. In B the LiDAR (50 m range) is more than 50 m from the mouth and from the end wall and sees only the two side walls and the ground; a test derives the bounds from the world and the rig model.
 - **Rule and predictions** (fixed before the first recording) and the first look: [progress entry](progress/2026-12-02-sim-corridor.md). A run with the default `sim_eval.sh` acceptance (0.05 m) is expected to fail in the corridor: that is the measurement, not a broken chain. In the first look the control missed it too (1.75 m).
+- **Readings**: `sim/scripts/corridor_readings.py` computes the rule from finished runs (standard library only); it prints the table per phase and per run and writes everything with `--json`:
+
+  ```bash
+  # offline replay (localize.sh output: <out>/run, <out>/traj_gt.txt)
+  python3 sim/scripts/corridor_readings.py replay out/corr out/corr_feat
+  # benchmark runs; attribution reads the control's outcomes from <control bench>/benchmark.json (compare_methods.py)
+  python3 sim/scripts/corridor_readings.py bench out/corr/bench out/corr_feat/bench --gt out/corr/traj_gt.txt
+  ```
+
+  For the node, "silent" is the share of the B clouds that got a pose ([entry](progress/2026-12-02-sim-corridor-readings.md)). The onset and the `num_tiles` share are supplementary readings added after the first look; they never change a verdict.
 
 ## Rendering
 
