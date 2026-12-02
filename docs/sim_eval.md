@@ -336,7 +336,7 @@ Exit 0, 12 min 57 s on arm64. `exact`: 0.0077 m at most from 5 s on.
 | Period | none by the rule: a narrow step of the overlap at 2.45 to 2.55 m (x 0.679 against 0.591 at 2.4 m; y 0.571 against 0.415), 1.12 and 1.30 times the median, below 2 |
 | Yaw search | y +1 m becomes `basin` with either bound (accepted, score 0.974); y +2 m stays at 2.515 m (accepted, score 0.719); y -1 and -2 m stay `basin`; nothing rejected |
 
-So a start 1 m or more off in +y in this room is silent: the status and the inlier ratio do not show the 2.5 m error. Why the basin is one-sided and why the error is 2.515 m was not measured.
+So a start 1 to 2 m off in +y in this room is silent: the status stays TRACKING and the inlier ratio stays above the DEGRADED threshold, so neither shows the 2.5 m error. Why the basin is one-sided and why the error is 2.515 m was not measured.
 
 ### Map changes (`mapchange`)
 
