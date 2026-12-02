@@ -5,7 +5,7 @@
 
 ## Why a redraw
 
-glim's `CloudPreprocessor` passes one persistent RNG and `num_threads` to `gtsam_points::randomgrid_sampling`. Each thread seeds its own RNG from it, and the blocks go to threads by `schedule(guided, 4)`. So the thread count changes which points are picked in each voxel, but not how many: `num_points_preprocessed` is identical at every stamp in the runs compared. A cloud that is never preprocessed, whether lost in DDS in the node or removed by `scripts/replay_drop.py` in the replay, does not advance that RNG, so every later cloud is sampled differently. Dropping k clouds therefore gives a new draw for each k. Equal counts give equal streams.
+glim's `CloudPreprocessor` passes one persistent RNG and `num_threads` to `gtsam_points::randomgrid_sampling`. Each thread seeds its own RNG from it, and the blocks go to threads by `schedule(guided, 4)`. So the thread count changes which points are picked in each voxel, but not how many: `num_points_preprocessed` is identical at every stamp in the runs compared. A cloud that is never preprocessed, whether lost in DDS in the node or removed by `scripts/replay_drop.py` in the replay, does not advance that RNG, so every later cloud is sampled differently. Dropping k clouds therefore gives a new draw for each k. Equal drop sets give equal streams.
 
 ## S1 (void)
 
@@ -116,7 +116,7 @@ Beside K, not judged:
 
 - **K1 = 2, so the E0 recovery is luck** (K1 <= 3). The reference replay's recovery in C is one favourable draw of the sampler, not a property of the one-thread path: at one thread the control fails in 8 of 10 draws.
 - **K1 - K2 = 2: two threads are not shown to be worse.** The registered test (worse only if K1 - K2 >= 5) could not fire at K1 = 2. The 2-thread failures of [#181](https://github.com/atinfinity/glim_localization/issues/181) are consistent with a redraw; a thread effect is not excluded.
-- **Unregistered pattern, consistent but not tested.** In 20 of 20 runs, those with e_x of 1.29 m or more at the end of A leave at x 73 to 75 m; the others leave at x 92 to 96 m. The fate looks set by drift inside A. This is an observation for I2, not a finding.
+- **Unregistered pattern, consistent but not tested.** In 20 of 20 runs, those with e_x of 1.29 m or more at the end of A leave at x 73 to 75 m; the others leave at x 92 to 96 m. The fate looks set by drift inside A. This is an observation for the benchmark follow-up, not a finding.
 
 ## Predictions
 
