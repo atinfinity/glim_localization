@@ -7,7 +7,7 @@
 
 ## Decisions (fixed before the first recording)
 
-After review, three descriptive numbers in this section were corrected after the first look (the shake shifts, the closest distance and the gyro rmse at the room's lags); the world, the run, the phases, the rule and the predictions are unchanged.
+After review, three descriptive numbers in this section were corrected after the first look (the shake shifts, the closest distance and the gyro rmse at the room's lags); the world, the run, the phases, the rule and the predictions are unchanged. One cell of the first-look table was rounded twice (0.024 to 0.023 deg), corrected in the [readings entry](2026-12-02-sim-rotation-readings.md#verification).
 
 - **World** (`sim/worlds/sim_eval_yard_spin.sdf`): the models, physics, plugins and rig of `sim_eval_yard.sdf` (a test compares them), so the map is the yard's. The yard rather than the room: the run needs about 28 m of straight in a part with structure in range, which the yard has along y = 4 m west of its open area (x < 44 m); the room's straights are shorter.
 - **Run**: start at (4, 4, 1) facing +x; hold 2 s, 0 to 1 m/s in 2 s, 1 m/s for 3 s (**P0**, 0 to 7 s). Then four steps, k = 1..4 with the peak yaw rate A = 0.5, 1, 2, 3 rad/s, in this order (a method that breaks at a high rate is read last). Each step is six segments:
@@ -81,6 +81,6 @@ One recording (seed 1, 105 s) on a Mac under Docker, `sim/scripts/localize.sh` w
 | 1 | 0.5 | 0.0084 / 0.042 | 0.0025 / 0.015 | 1.00 | 0.0035 / 0.007 | yes |
 | 2 | 1 | 0.0059 / 0.037 | 0.0039 / 0.019 | 1.00 | 0.0058 / 0.016 | yes |
 | 3 | 2 | 0.0049 / 0.033 | 0.0059 / 0.024 | 1.00 | 0.0070 / 0.013 | yes |
-| 4 | 3 | 0.0050 / 0.024 | 0.0053 / 0.019 | 1.00 | 0.0072 / 0.009 | yes |
+| 4 | 3 | 0.0050 / 0.023 | 0.0053 / 0.019 | 1.00 | 0.0072 / 0.009 | yes |
 
 First break: none. Step 1 holds, so the ladder is attributed (for the first look: one replay). Every burst pose is TRACKING. Prediction 2 holds for the CPU replay, by a wide margin (burst errors below 0.01 m and 0.05 deg against bounds of 0.15 m and 1.5 deg): with instantaneous scans and an IMU without bias, a turn of 17 deg per scan does not trouble glim_localization's IMU-predicted odometry. The GPU, the node and the NDT baselines (predictions 2 to 4) are for the benchmark session (PR 3).

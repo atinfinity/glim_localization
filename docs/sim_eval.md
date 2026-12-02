@@ -273,6 +273,12 @@ SIM_WORLD=sim_eval_yard_spin SIM_DURATION=105 scripts/sim_eval.sh spin
 - **Phases** by simulation time from the segments; a test pins the table, which is in the progress entry.
 - **check_data.py**: a test runs `check_imu` on a model of the rig for this run and requires its gates to pass over a range of IMU lags around those that reproduce the room's recordings.
 - **Rule and predictions** (fixed before the first recording) and the first look: [progress entry](progress/2026-12-02-sim-rotation.md).
+- **Readings**: `sim/scripts/rotation_readings.py` computes the rule per step from finished runs (standard library only); it prints the table per step and per run and writes everything with `--json`. A run that did not finish or that `compare_methods.py` marks `error` gets no verdict ([readings entry](progress/2026-12-02-sim-rotation-readings.md)):
+
+  ```bash
+  python3 sim/scripts/rotation_readings.py replay out/spin
+  python3 sim/scripts/rotation_readings.py bench out/spin/bench --gt out/spin/traj_gt.txt
+  ```
 
 ## Rendering
 
