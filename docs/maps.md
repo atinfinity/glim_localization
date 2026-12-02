@@ -28,6 +28,9 @@ Point cloud options (`.pcd` and `.ply`; rejected for dump input, except `--k-nei
 
 PCD input reads `DATA ascii`, `binary` and `binary_compressed` (PCL's LZF format) with x, y, z as F4 or F8; other fields are ignored. PLY input reads `format ascii` and `binary_little_endian` with vertex x, y, z as `float` or `double`. Other properties (intensity, normals, colors, lists) and other elements (faces) are ignored, and big-endian PLY is rejected. The same points give the same map from either format. Localization uses up to `map_max_submaps` (default 5) tiles whose bounding box is within `map_search_radius` of the robot (nearest box first), so 20 m tiles cover only about 40 x 40 m. For long-range LiDAR use `--grid-size` 50 to 100, or raise `map_max_submaps`. A large map of 50 m tiles still needs `map_max_submaps` 9 to use most of the 60 m radius; a warning at load tells when the tiles within the radius can exceed `map_max_submaps`.
 
+> [!WARNING]
+> In a long corridor with plain walls the tile layout changes the result: each tile's voxel grid pulls the estimate along the corridor by a few mm per frame, and how these pulls add up sets the sign and size of the drift ([Status and limitations](status.md#limitations), [#170](https://github.com/atinfinity/glim_localization/issues/170)). Features along the walls reduce it; no tile size removes it.
+
 The whole cloud is held in memory (roughly 300 bytes per point), and a cloud with more than 2^31 - 1 points after downsampling is rejected; use `--voxel-size` or split the cloud ([#12](https://github.com/atinfinity/glim_localization/issues/12)). See [Status and limitations](status.md).
 
 ## Compiling the same input again
