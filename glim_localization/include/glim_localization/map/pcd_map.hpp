@@ -41,7 +41,7 @@ struct PcdMapParams {
   double grid_size = 20.0;  ///< Tile edge along world x and y [m], >= kMinPcdGridSize. Tiles span all z.
   double voxel_size = 0.0;  ///< Voxel grid downsampling before tiling [m]. 0 disables it, otherwise >= kMinPcdVoxelSize.
   int k_neighbors = 10;     ///< Neighbours for covariance estimation, searched in the whole cloud, >= kMinPcdKNeighbors
-  int num_threads = 1;      ///< Threads of the covariance estimation. The voxel grid always uses one.
+  int num_threads = 1;      ///< Threads of the voxel grid and the covariance estimation; the files do not depend on it.
 };
 
 /// Empty if `params` is valid, otherwise a message that names the bad parameter.
