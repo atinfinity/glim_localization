@@ -8,7 +8,8 @@
 # Images: glim_localization:sim (docker/sim/Dockerfile, built or refreshed from the cache every run) and
 # glim_localization:dev. Environment passed to the containers: SIM_DURATION, SIM_SEED, SIM_TIMEOUT
 # (record.sh), SIM_WORLD (sim_eval_room, the default, sim_eval_yard, sim_eval_yard_mesh, sim_eval_yard_loop, sim_eval_yard_loop_1h, sim_eval_yard_map (SIM_DURATION=205),
-# sim_eval_corridor or sim_eval_corridor_feat (both SIM_DURATION=124); sim/scripts/sim_world.sh),
+# sim_eval_corridor or sim_eval_corridor_feat (both SIM_DURATION=124), sim_eval_yard_spin (SIM_DURATION=105);
+# sim/scripts/sim_world.sh),
 # SIM_EVAL_MAX_TRANS, SIM_EVAL_MAX_ROT_DEG (localize.sh). COMPOSE_PROJECT_NAME selects the compose project
 # (its volumes and network); the default is glim_localization_sim.
 set -euo pipefail

@@ -6,7 +6,8 @@
 # hold a bag. Environment: SIM_DURATION (simulation seconds, default 60), SIM_SEED (gz sim --seed,
 # default 1), SIM_TIMEOUT (wall seconds allowed for gz sim, default 900), SIM_WORLD (sim_eval_room, the
 # default, sim_eval_yard, sim_eval_yard_mesh, sim_eval_yard_loop, sim_eval_yard_loop_1h, sim_eval_yard_map (SIM_DURATION=205),
-# sim_eval_corridor or sim_eval_corridor_feat (both SIM_DURATION=124); sim/scripts/sim_world.sh).
+# sim_eval_corridor or sim_eval_corridor_feat (both SIM_DURATION=124), sim_eval_yard_spin (SIM_DURATION=105);
+# sim/scripts/sim_world.sh).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

@@ -257,6 +257,23 @@ SIM_WORLD=sim_eval_corridor_feat SIM_DURATION=124 scripts/sim_eval.sh corr_feat
 
   For the node, "silent" is the share of the B clouds that got a pose ([entry](progress/2026-12-02-sim-corridor-readings.md)). The onset and the `num_tiles` share are supplementary readings added after the first look; they never change a verdict.
 
+## Fast rotation
+
+[#145](https://github.com/atinfinity/glim_localization/issues/145) A ladder of yaw rates in the yard, to see at which rate each method loses the pose:
+
+```bash
+SIM_WORLD=sim_eval_yard_spin SIM_DURATION=105 scripts/sim_eval.sh spin
+```
+
+> [!NOTE]
+> **Not deskewing.** The scans are instantaneous (no per-point time), so this case has no motion distortion: it tests large rotations between scans (17 deg per scan at 3 rad/s), rate reversals and each method's initial guess, not deskewing. The IMU has no bias, so the methods that use it get an almost perfect gyro.
+
+- **World** (`sim/worlds/sim_eval_yard_spin.sdf`): the yard (the same pieces, so the same map) with another run. A test compares it with the yard.
+- **Run**: from (4, 4, 1) east along y = 4 m at 1 m/s, west of the open area. After 7 s, four steps with the peak yaw rate 0.5, 1, 2 and 3 rad/s: a stop, a spin in place (one full turn, a bump of 4 pi / A s), a hold of 4 s, a start, a shake while driving (a sine of the same amplitude, 2 cycles in 2 s, zero net yaw) and 3 s of cruise. Then a stop and a hold to 105 s. The rig has no collision; a test integrates the path and requires 2 m to every piece.
+- **Phases** by simulation time from the segments; a test pins the table, which is in the progress entry.
+- **check_data.py**: a test runs `check_imu` on a model of the rig for this run and requires its gates to pass over a range of IMU lags around those that reproduce the room's recordings.
+- **Rule and predictions** (fixed before the first recording) and the first look: [progress entry](progress/2026-12-02-sim-rotation.md).
+
 ## Rendering
 
 Docker on a Mac has no GPU, so `gpu_lidar` renders with Mesa llvmpipe through EGL (`--headless-rendering`, ogre2). The image sets no display. The sensors render in step with the simulation, so a slow renderer slows the run but does not change simulation time or the data. `gz sim` runs under `timeout` (`SIM_TIMEOUT`).

@@ -10,9 +10,10 @@
 #   sim_eval_yard_map  the yard with a lap and a half in the opposite direction, ending at rest (SIM_DURATION=205; the map of GLIM in issue 147)
 #   sim_eval_corridor  a lobby and a plain corridor of 207.5 m, a turn in place, then driven straight; 124 s (SIM_DURATION=124; issue 145)
 #   sim_eval_corridor_feat  the corridor with pillars every 10 m along its walls, the same run (SIM_DURATION=124; its control)
+#   sim_eval_yard_spin  the yard with spins in place and shakes while driving at peak yaw rates up to 3 rad/s (SIM_DURATION=105; issue 145)
 SIM_WORLD_DEFAULT=sim_eval_room
 SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh sim_eval_yard_loop sim_eval_yard_loop_1h sim_eval_yard_map
-  sim_eval_corridor sim_eval_corridor_feat)
+  sim_eval_corridor sim_eval_corridor_feat sim_eval_yard_spin)
 
 # True (0) for every world except the room: such a run compiles the map and replays with one thread.
 sim_world_one_thread() {
