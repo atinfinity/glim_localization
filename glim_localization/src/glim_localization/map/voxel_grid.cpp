@@ -120,6 +120,8 @@ PcdPoints voxel_grid_downsample(const PcdPoints& points, double voxel_size, int 
     }
   }
 
+  // The thread count actually used, so that a test sees what the caller passed.
+  spdlog::info("voxel grid: {} points to {} with {} thread(s)", points.size(), downsampled.size(), num_threads);
   return downsampled;
 }
 
