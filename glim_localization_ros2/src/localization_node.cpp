@@ -50,6 +50,7 @@
 #include "lifecycle_msgs/msg/state.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
+#include "rmw/qos_string_conversions.h"
 #include "sensor_msgs/msg/imu.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "std_srvs/srv/trigger.hpp"
@@ -70,6 +71,7 @@
 #include "glim_localization_ros2/input_report.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
 #include "glim_localization_ros2/map_publisher.hpp"
+#include "glim_localization_ros2/points_qos_watch.hpp"
 #include "glim_localization_ros2/relocalize_report.hpp"
 #include "glim_localization_ros2/wheel_odom_input.hpp"
 
@@ -503,6 +505,10 @@ private:
         [this](const ImuMsg::ConstSharedPtr msg) {on_imu(*msg);});
     points_sub_ = subscribe<PointsMsg>(input_.points_topic, *points_qos_,
         [this](const PointsMsg::ConstSharedPtr msg) {on_points(*msg);});
+    // Until the first cloud: warn when the QoS of the subscription and a publisher do not match, or
+    // when a publisher sends nothing (#167)
+    points_qos_watch_ = PointsQosWatch();
+    points_qos_timer_ = create_wall_timer(std::chrono::seconds(1), [this] {check_points_qos();});
     initial_pose_sub_ = subscribe<PoseMsg>("/initialpose", rclcpp::QoS(10),
         [this](const PoseMsg::ConstSharedPtr msg) {on_initial_pose(*msg);});
     if (!input_.wheel_odom_topic.empty()) {
@@ -551,10 +557,64 @@ private:
     }
   }
 
+  /// One poll of the publishers on the points topic until the first cloud arrives (PointsQosWatch)
+  void check_points_qos()
+  {
+    if (!points_sub_) {
+      return;
+    }
+    // The actual QoS: a system default reliability is resolved by the RMW
+    const auto sub_qos = points_sub_->get_actual_qos().get_rmw_qos_profile();
+    const std::string topic = points_sub_->get_topic_name();
+    const auto publishers = get_publishers_info_by_topic(topic);
+    std::size_t num_best_effort = 0;
+    std::string publisher_qos;
+    for (const auto & info : publishers) {
+      const auto & qos = info.qos_profile().get_rmw_qos_profile();
+      num_best_effort += qos.reliability == RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT;
+      publisher_qos += std::string(publisher_qos.empty() ? "" : ", ") + info.node_name() + " (" +
+        qos_str(qos) + ")";
+    }
+    const auto result = points_qos_watch_.update(
+      steady_now_ns() * 1e-9, sub_qos.reliability == RMW_QOS_POLICY_RELIABILITY_RELIABLE,
+      publishers.size(), num_best_effort, num_points_.load() > 0);
+    if (result.done) {
+      points_qos_timer_->cancel();
+      return;
+    }
+    const std::string sub_str = qos_str(sub_qos) + ", depth " +
+      std::to_string(points_qos_->depth());
+    if (result.warn_mismatch) {
+      RCLCPP_WARN(get_logger(),
+          "no point cloud can arrive on %s from %zu best effort publisher(s): the subscription is "
+          "reliable (%s) and a reliable subscription does not match a best effort publisher. "
+          "Publishers: %s. Set glim_ros.points_qos.reliability to best_effort in config_ros.json, "
+          "or make the publisher reliable", topic.c_str(), num_best_effort, sub_str.c_str(),
+          publisher_qos.c_str());
+    }
+    if (result.warn_no_cloud) {
+      RCLCPP_WARN(get_logger(),
+          "no point cloud on %s %.0f s after a publisher appeared. Subscription: %s; publishers: "
+          "%s. Check that the publisher sends, and that glim_ros.points_qos in config_ros.json is "
+          "compatible with it", topic.c_str(), points_qos_watch_.no_cloud_after(), sub_str.c_str(),
+          publisher_qos.c_str());
+    }
+  }
+
+  static std::string qos_str(const rmw_qos_profile_t & qos)
+  {
+    // to_str returns null for an unknown value
+    const char * reliability = rmw_qos_reliability_policy_to_str(qos.reliability);
+    const char * durability = rmw_qos_durability_policy_to_str(qos.durability);
+    return std::string("reliability ") + (reliability ? reliability : "unknown") +
+           ", durability " + (durability ? durability : "unknown");
+  }
+
   /// Stop estimation. Idempotent.
   void stop()
   {
     drain_timer_.reset();
+    points_qos_timer_.reset();
     initial_pose_sub_.reset();
     wheel_odom_sub_.reset();
     points_sub_.reset();
@@ -982,6 +1042,8 @@ private:
   rclcpp::Subscription<PoseMsg>::SharedPtr initial_pose_sub_;
   rclcpp::Subscription<OdometryMsg>::SharedPtr wheel_odom_sub_;
   rclcpp::TimerBase::SharedPtr drain_timer_;
+  rclcpp::TimerBase::SharedPtr points_qos_timer_;
+  PointsQosWatch points_qos_watch_;
   std::mutex relocalize_diag_mutex_;  ///< Guards the next three
   rclcpp::Publisher<DiagnosticArray>::SharedPtr relocalize_diag_pub_;  ///< Both entries
   RelocalizeReport relocalize_report_;
