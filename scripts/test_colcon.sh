@@ -41,7 +41,7 @@ export GLIM_R2_GAP_BAG="${fixture}/gap_bag"
 
 pkg_build="${base}/build/glim_localization_ros2"
 # Every gtest that must run. Add the name of a new test here.
-expected=(test_message_constants test_localization_publisher test_estimate_bridge test_map_publisher test_gyro_buffer test_init_pose_delay test_init_pose_lead test_wheel_odom_input test_relocalize_report test_input_report test_points_qos_watch)
+expected=(test_message_constants test_localization_publisher test_estimate_bridge test_map_publisher test_gyro_buffer test_init_pose_delay test_init_pose_lead test_wheel_odom_input test_relocalize_report test_input_report test_points_qos_watch test_missing_cloud_watch)
 # Every launch test that must run (the file name without .py). Add the name of a new test here.
 expected_launch=(test_r1_extension test_r1_initialpose_lead test_r2_node test_r2_imu_gap test_r2_wheel_odom test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_input_report test_r2_single_instance test_r2_points_qos_warning test_launch_r1 test_launch_r1_live test_launch_r2 test_launch_r2_component test_launch_r2_component_mt)
 # Every ament linter test that must run (ament_lint_auto, see CONTRIBUTING.md), per package. cpplint_derived
@@ -69,7 +69,7 @@ jobs="${CTEST_JOBS:-$(nproc)}"
 # Every test of glim_localization_ros2 that is not a linter must run through run_test_isolated.py, except the gtests
 # that use no ROS graph (listed here). A new ROS test registered without the runner would share domain 0 with the
 # others under ctest -j.
-no_ros_tests=(test_gyro_buffer test_init_pose_delay test_init_pose_lead test_wheel_odom_input test_relocalize_report test_points_qos_watch)
+no_ros_tests=(test_gyro_buffer test_init_pose_delay test_init_pose_lead test_wheel_odom_input test_relocalize_report test_points_qos_watch test_missing_cloud_watch)
 ctest --test-dir "${pkg_build}" --show-only=json-v1 | python3 -c '
 import json, sys
 no_ros = set(sys.argv[1:])
