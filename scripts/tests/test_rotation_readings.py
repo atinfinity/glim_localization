@@ -251,3 +251,16 @@ def test_bench_an_unreadable_run_is_an_error_and_the_cli_prints_it(tmp_path, cap
     assert json.load(open(out))["methods"]["a"]["runs"]["run2"]["first_break"] == "error"
     assert "| a/run2 | error:" in capsys.readouterr().out
     assert rr.main(["replay", str(tmp_path / "none")]) == 2
+
+
+@pytest.mark.parametrize("rows", [[], "short"])
+def test_a_ground_truth_that_does_not_cover_the_ladder_is_an_error(tmp_path, capsys, rows):
+    out = str(tmp_path / "spin")
+    write_replay(out, est_rows())
+    gt = [] if rows == [] else [r for r in gt_rows() if r[0] <= 99.0]
+    write_tum(os.path.join(out, "traj_gt.txt"), gt)
+    assert rr.main(["replay", out]) == 2
+    assert "does not cover" in capsys.readouterr().err
+    args = bench_dir(tmp_path, {("a", "run1"): est_rows()})
+    write_tum(args.gt, [r for r in gt_rows() if r[0] >= 8.01])
+    assert rr.main(["bench", args.bench, "--gt", args.gt]) == 2

@@ -7,7 +7,7 @@
 
 ## Decisions (fixed before the first recording)
 
-After review, three descriptive numbers in this section were corrected after the first look (the shake shifts, the closest distance and the gyro rmse at the room's lags); the world, the run, the phases, the rule and the predictions are unchanged.
+After review, three descriptive numbers in this section were corrected after the first look (the shake shifts, the closest distance and the gyro rmse at the room's lags); the world, the run, the phases, the rule and the predictions are unchanged. One cell of the first-look table was rounded twice (0.024 to 0.023 deg), corrected in the [readings entry](2026-12-02-sim-rotation-readings.md#verification).
 
 - **World** (`sim/worlds/sim_eval_yard_spin.sdf`): the models, physics, plugins and rig of `sim_eval_yard.sdf` (a test compares them), so the map is the yard's. The yard rather than the room: the run needs about 28 m of straight in a part with structure in range, which the yard has along y = 4 m west of its open area (x < 44 m); the room's straights are shorter.
 - **Run**: start at (4, 4, 1) facing +x; hold 2 s, 0 to 1 m/s in 2 s, 1 m/s for 3 s (**P0**, 0 to 7 s). Then four steps, k = 1..4 with the peak yaw rate A = 0.5, 1, 2, 3 rad/s, in this order (a method that breaks at a high rate is read last). Each step is six segments:

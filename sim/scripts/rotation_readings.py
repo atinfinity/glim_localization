@@ -81,6 +81,17 @@ class Truth:
         return tuple(a[k] + w * (b[k] - a[k]) for k in (1, 2, 3)) + (ya + w * wrap(yaw(b[4:8]) - ya),)
 
 
+def covering_truth(path):
+    """The ground truth of path; ValueError when it does not cover the ladder (spin 1 to cruise 4), which would otherwise
+    drop every pose and read as a break."""
+    truth = Truth(read_tum(path))
+    t0, t1 = STEPS[0][1][0], STEPS[-1][4][1]
+    if not truth.t or truth.t[0] > t0 or truth.t[-1] < t1:
+        span = f"{truth.t[0]:.3f} to {truth.t[-1]:.3f} s" if truth.t else "empty"
+        raise ValueError(f"{path}: the ground truth ({span}) does not cover {t0} to {t1} s")
+    return truth
+
+
 def pose_errors(est, truth):
     """One dict per pose with a ground truth: t, e (3D distance [m]), eyaw (absolute wrapped yaw difference [deg])."""
     out = []
@@ -138,7 +149,7 @@ def ladder(rows, scans, has_pose, state_of=None):
 # --- replay ----------------------------------------------------------------------------------------------------------
 
 def replay(args):
-    truth = Truth(read_tum(os.path.join(args.out, "traj_gt.txt")))
+    truth = covering_truth(os.path.join(args.out, "traj_gt.txt"))
     with open(os.path.join(args.out, args.run, "frames.csv")) as handle:
         frames = {round(int(r["stamp_ns"]) / 1e6): r for r in csv.DictReader(handle)}
     est = read_tum(os.path.join(args.out, args.run, "traj_localization.txt"))
@@ -191,7 +202,7 @@ def outcomes(bench):
 
 
 def bench(args):
-    truth = Truth(read_tum(args.gt))
+    truth = covering_truth(args.gt)
     own = outcomes(args.bench)
     methods = {}
     for m in sorted(os.listdir(args.bench)):
@@ -227,7 +238,7 @@ def render(report):
         for s in res["steps"]:
             mark = " (after a break)" if s["after_break"] else ""
             lines.append(f"| {name} | {s['step']} | {s['rate']:g} | {f(s['spin_max_m'])} / {f(s['spin_max_deg'], 3)} | "
-                         f"{f(s['shake_max_m'])} / {f(s['shake_max_deg'], 3)} | {s['posed_share']:.2f} | "
+                         f"{f(s['shake_max_m'])} / {f(s['shake_max_deg'], 3)} | {s['posed_share']:.3f} | "
                          f"{f(s['recover_max_m'])} / {f(s['recover_max_deg'], 3)} | {'yes' if s['holds'] else 'no'}{mark} | "
                          f"{s['silent']} |")
     lines += ["", "| Run | First break [rad/s] | Attributed | Outcome |", "|---|---|---|---|"]
