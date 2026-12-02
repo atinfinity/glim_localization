@@ -66,3 +66,19 @@ For a run, the poses of the method are matched to the ground truth by stamp (`tr
 - No change of the world, the run, the phases or the rule after the first recording is seen. Every method holding at 3 rad/s is a result, not a reason to add a faster step (that is another case).
 - Step 1 does not hold for a method: that method is "not attributed", with no rerun to fix it.
 - An invalid session gets one rerun, never a third.
+
+## First look (after the recording)
+
+One recording (seed 1, 105 s) on a Mac under Docker, `sim/scripts/localize.sh` with `SIM_WORLD=sim_eval_yard_spin` (one-thread map compile and replay, CPU odometry), read by the rule above with a scratch script (not committed; the reading script is PR 2). Instantaneous scans and an IMU without bias, as said at the top.
+
+- **check_data.py passes** (prediction 1 holds): gyro z rmse 0.0046 rad/s with the rate up to 3.00 rad/s; horizontal acceleration rmse 0.0074 m/s^2 (up to 2.95 m/s^2); scan to map 1051 of 1051 frames, worst frame 0.0311 m at 96.9 s (in the shake of step 4), median 0.0302 m; 1051 scans and 21001 IMU samples as expected.
+- **Replay**: `RESULT: PASS`; states INITIALIZING x5 then TRACKING x1046; 1050 poses of 1051 scans (the first is skipped for lack of IMU); ATE max 0.0087 m and 0.067 deg over the whole run; odometry median 10.1 ms, max 17.6 ms.
+
+| Step | A [rad/s] | spin max [m / deg] | shake max [m / deg] | posed | recovery max [m / deg] | holds |
+|---|---|---|---|---|---|---|
+| 1 | 0.5 | 0.0084 / 0.042 | 0.0025 / 0.015 | 1.00 | 0.0035 / 0.007 | yes |
+| 2 | 1 | 0.0059 / 0.037 | 0.0039 / 0.019 | 1.00 | 0.0058 / 0.016 | yes |
+| 3 | 2 | 0.0049 / 0.033 | 0.0059 / 0.024 | 1.00 | 0.0070 / 0.013 | yes |
+| 4 | 3 | 0.0050 / 0.024 | 0.0053 / 0.019 | 1.00 | 0.0072 / 0.009 | yes |
+
+First break: none. Step 1 holds, so the ladder is attributed (for the first look: one replay). Every burst pose is TRACKING. Prediction 2 holds for the CPU replay, by a wide margin (burst errors below 0.01 m and 0.05 deg against bounds of 0.15 m and 1.5 deg): with instantaneous scans and an IMU without bias, a turn of 17 deg per scan does not trouble glim_localization's IMU-predicted odometry. The GPU, the node and the NDT baselines (predictions 2 to 4) are for the benchmark session (PR 3).
