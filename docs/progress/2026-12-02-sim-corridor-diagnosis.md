@@ -35,9 +35,9 @@ Maps: `map_compiler --grid-size 500` gives the "one-tile" map: two tiles x 0..23
 | corridor C1b | 50 m, `map_min_overlap` 0 | 3.12 / 12.02 / 58.80 | 58.80 | 37.0 s, 56 m | 5 | 161.8 → 147.2 |
 | corridor C3 | one tile, `map_factor_weight` 0.01 | 0.08 / 7.60 / 8.89 | 8.73 | 57.6 s, 97 m | 2 | 214.6 → 213.3 |
 | control c0 | 50 m, shipped | 1.16 / 1.75 / 0.10 | 0.004 | 42.0 s, 66 m | 2 to 4 | 206.0 → 206.0 |
-| control C1 | one tile, shipped | 0.32 / 0.39 / 0.10 | 0.004 | none | 2 | 204.0 → 206.0 |
-| control C1b | 50 m, `map_min_overlap` 0 | 0.44 / 0.57 / 1.72 | 0.004 | 46.3 s, 75 m | 5 | 204.0 → 206.0 |
-| control C3 | one tile, `map_factor_weight` 0.01 | 0.05 / 0.37 / 0.18 | 0.004 | none | 2 | 204.0 → 206.0 |
+| control C1 | one tile, shipped | 0.32 / 0.39 / 0.10 | 0.004 | none | 2 | 206.0 → 206.0 |
+| control C1b | 50 m, `map_min_overlap` 0 | 0.44 / 0.57 / 1.72 | 0.004 | 46.3 s, 75 m | 5 | 206.0 → 206.0 |
+| control C3 | one tile, `map_factor_weight` 0.01 | 0.05 / 0.37 / 0.18 | 0.004 | none | 2 | 206.0 → 206.0 |
 
 All runs are TRACKING for 100% of B, |e_y| ≤ 0.001 m and yaw error ≤ 0.02 deg in B.
 
