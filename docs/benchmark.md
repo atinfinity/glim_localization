@@ -162,6 +162,35 @@ What it does not show:
 - **Why** a case fails, for any method: no cause was measured.
 - **A ranking, a rate or the size of the basin:** one room, one trajectory, 3 runs, 5 offsets that were chosen with the offline results of glim_localization known and none of the NDT known, the defaults of both packages. Other rooms, offsets and settings (the yaw search, a larger search of the baseline) were not run.
 
+## Results (degenerate corridor)
+
+The four methods in the [corridor world and its control](sim_eval.md#corridor) ([#145](https://github.com/atinfinity/glim_localization/issues/145)): a 207.5 m corridor between plain walls, and the same corridor with a pillar every 10 m. One session per world (2026-12-03, 04:34 to 05:54 JST, commit `e205a5f`, the host of the first table), shipped defaults with 50 m tiles, 3 runs per method, both sessions valid by the [rule fixed before them](progress/2026-12-02-sim-corridor-readings.md#session-validity-fixed-before-the-session), with two deviations stated in the [progress entry](progress/2026-12-03-sim-corridor-results.md#validity) (an idle container of another project, declared as expected; images rebuilt from the same commit). The readings are rule v1 of the [corridor entry](progress/2026-12-02-sim-corridor.md#rule-fixed-before-the-first-recording) from `corridor_readings.py`; e_x is the error along the corridor, phase B is where only the two side walls are within the 50 m range of the LiDAR, C is where the end wall is.
+
+> [!WARNING]
+> **glim_localization diverges in the control too, where both NDT rows hold.** With pillars on the walls, all 6 glim_localization runs (CPU and GPU) are `diverged`, 9.7 to 75.8 m off along the corridor in phase B, and none recovers in C; NDT stays within 0.45 m (rule v1: holds, 3 of 3 each) and is `inaccurate` only by the 0.1 m limit of `pass`. Up to x = 92 to 95 m (74 m in 2 GPU runs) the node follows the offline replay of the first look, which recovers; then it does not.
+
+Median over the runs, range in brackets when they differ. "Pose share of B" is the share of the clouds of phase B with a pose; it is the node's "silent" reading, which sees LOST (no pose) but not DEGRADED.
+
+| World | Method | Outcomes | Tracked share | max \|e_x\| in B [m] | max \|e_x\| last 5 s [m] | Pose share of B | Recovers in C |
+|---|---|---|---|---|---|---|---|
+| corridor | glim_localization | 3 diverged | 0.266 (0.256 to 0.274) | 32.7 (28.5 to 67.1) | 67.1 (59.8 to 94.7) | 0.980 (0.970 to 0.997) | 0 of 3 |
+| corridor | glim_localization (GPU) | 3 diverged | 0.273 (0.269 to 0.274) | 22.3 (21.3 to 22.8) | 51.0 (41.2 to 52.0) | 0.993 (0.990 to 0.995) | 0 of 3 |
+| corridor | NDT (IMU, default) | 3 diverged | 0.518 (0.516 to 0.518) | 14.7 (14.1 to 23.3) | no pose | 0.995 (0.993 to 0.997) | 0 of 3 |
+| corridor | NDT, no IMU | 3 diverged | 0.263 (0.260 to 0.263) | 129.7 | 155.9 | 0.995 (0.993 to 0.998) | 0 of 3 |
+| control | glim_localization | 3 diverged | 0.271 (0.269 to 0.274) | 31.5 (9.7 to 31.7) | 30.2 (2.5 to 31.5) | 0.997 (0.988 to 0.998) | 0 of 3 |
+| control | glim_localization (GPU) | 3 diverged | 0.272 (0.268 to 0.275) | 57.0 (31.8 to 75.8) | 63.4 (40.9 to 130.9) | 0.984 (0.970 to 0.993) | 0 of 3 |
+| control | NDT (IMU, default) | 3 inaccurate, ATE 31.6 mm | 0.993 (0.991 to 0.994) | 0.099 | 0.029 | 0.995 (0.992 to 0.997) | 3 of 3 |
+| control | NDT, no IMU | 3 inaccurate, ATE 45.5 mm | 0.970 (0.958 to 0.975) | 0.448 (0.448 to 0.450) | 0.052 (0.044 to 0.052) | 0.985 (0.984 to 0.998) | 3 of 3 |
+
+What it shows:
+- **Every method drifts silently in the plain corridor** (rule v1 "drifts" in 12 of 12 runs, cross errors at most 0.005 m and 0.04 deg, at least 0.970 of the B clouds with a pose), and none recovers in C. NDT with the IMU has the lowest median (14.7 m; range 14.1 to 23.3 m, which overlaps the GPU row's 21.3 to 22.8 m), and publishes no pose after 106 to 112 s; NDT without the IMU stops at x = 50.1 m and stays there.
+- **Not attributed to the corridor**, by the rule: no method is `pass` 3 of 3 in the control.
+- **glim_localization in both worlds** starts to drift in phase A at the place the offline replay did (x 56 m in the corridor, 66 m in the control), not at the start. The predictions for it (0.2 to 5 m over B, recovery in C, a speed dip effect below 0.5 m) are missed; 5 of the 10 predicted items are missed ([table](progress/2026-12-03-sim-corridor-results.md#against-the-predictions-fixed-before-the-first-recording)).
+
+What it does not show:
+- **Why** the node leaves the replay in the control. They differ in threads (2 against 1), real-time input, CPU architecture and, for one row, the odometry; the tiles per frame are not recorded on the node. Not examined.
+- Anything about one-tile maps or other tilings, real corridors, or other speeds: one world pair, one session per world, 50 m tiles, 3 runs per method.
+
 ## Run
 
 ```bash
@@ -362,7 +391,7 @@ Both are cloned at these commits when the image is built. They are not vendored,
 
 The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - other baselines (another NDT scan matcher, with a pose predictor, hdl_localization);
-- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation, a degenerate corridor;
+- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation (a [degenerate corridor](#results-degenerate-corridor) is measured, one world pair);
 - one tuned setting per method, and throughput (playback as fast as possible);
 - the memory of glim_localization on runs longer than 1 h, what it is made of (map, smoother, allocator) and a creep of a few MiB per 10 min. One simulated hour is bounded by its rule for the [node](#memory-of-the-node-one-hour) and for an [offline replay](sim_eval.md#long-run-memory), one run each;
 - a map built by GLIM: [one yard map](#results-a-map-built-by-glim) only. The accuracy of the CPU odometry on `dump` in the benchmark, why its scans are lost there and real maps ([#5](https://github.com/atinfinity/glim_localization/issues/5)) are not covered;
@@ -375,4 +404,4 @@ The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 
 **Changed maps:** [above](#results-changed-maps). Two earlier sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered); they stay invalid, also after the [rule was replaced](#session-validity); nothing is concluded from them, and their numbers are not mixed with the table. The table covers four maps of one room.
 
-Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-benchmark-with-cache.md), the [one before it](progress/2026-12-01-gpu-benchmark.md) (commit `19d0905`), the [changed maps](progress/2026-12-01-bench-changed-maps.md), the [map built by GLIM](progress/2026-12-02-bench-glim-map.md), the [wrong initial poses](progress/2026-12-02-bench-init-offset-results.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
+Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-benchmark-with-cache.md), the [one before it](progress/2026-12-01-gpu-benchmark.md) (commit `19d0905`), the [changed maps](progress/2026-12-01-bench-changed-maps.md), the [map built by GLIM](progress/2026-12-02-bench-glim-map.md), the [wrong initial poses](progress/2026-12-02-bench-init-offset-results.md), the [degenerate corridor](progress/2026-12-03-sim-corridor-results.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
