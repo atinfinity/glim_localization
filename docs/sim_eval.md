@@ -237,13 +237,13 @@ scripts/fit_map_frame.py --frame <mapped>/map_frame.json --apply <bench>/traj_gt
 [#145](https://github.com/atinfinity/glim_localization/issues/145) A long plain corridor, to measure drift along a degenerate direction ([DESIGN 5.4](DESIGN.md): a scan along such a corridor stays TRACKING, so drift along it is not detected). Two worlds with the same run:
 
 ```bash
-SIM_WORLD=sim_eval_corridor SIM_DURATION=116 scripts/sim_eval.sh corr
-SIM_WORLD=sim_eval_corridor_feat SIM_DURATION=116 scripts/sim_eval.sh corr_feat
+SIM_WORLD=sim_eval_corridor SIM_DURATION=124 scripts/sim_eval.sh corr
+SIM_WORLD=sim_eval_corridor_feat SIM_DURATION=124 scripts/sim_eval.sh corr_feat
 ```
 
 - **World** (`sim/worlds/sim_eval_corridor.sdf`): a lobby of 20 m x 12 m with the kind of features of the room (an island, pillars, a rotated box, a low box), and through a mouth of 4 m a corridor of free width 4 m from x = 22.5 m to 230 m between plain walls 2.5 m thick and 3 m high, closed by an end wall. No ceiling; the ground is a plane under the lobby and one under the corridor.
 - **Control** (`sim_eval_corridor_feat.sdf`): the same plus 21 pillars of 0.5 m on the inner wall faces, every 10 m and alternating sides, so that the position along the corridor is observable. A test checks that it is the corridor plus these pillars.
-- **Run**: from (5, 0, 1) straight east at 2 m/s, with a dip to 1 m/s from x = 110 m to 132 m, stopping at x = 206 m; 116 s. The rig has no collision; a test integrates the path and requires 2 m to every piece (1.5 m to the pillars of the control).
+- **Run**: from (5, 0, 1), a full turn in place over 8 s after a 2 s hold (the gyro check of `check_data.py` needs a yaw rate), then straight east at 2 m/s, with a dip to 1 m/s from x = 110 m to 132 m, stopping at x = 206 m; 124 s. The rig has no collision; a test integrates the path and requires 2 m to every piece (1.5 m to the pillars of the control).
 - **Phases** by the x of the ground truth: A up to 72.4 m, B between 72.4 m and 179.9 m, C from 179.9 m. In B the LiDAR (50 m range) is more than 50 m from the mouth and from the end wall and sees only the two side walls and the ground; a test derives the bounds from the world and the rig model.
 - **Rule and predictions** (fixed before the first recording) and the first look: [progress entry](progress/2026-12-02-sim-corridor.md). A run with the default `sim_eval.sh` acceptance (0.05 m) is expected to fail in the corridor: that is the measurement, not a broken chain.
 

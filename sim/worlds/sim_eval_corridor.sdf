@@ -14,8 +14,8 @@
   LiDAR more than 50 m from the mouth and from the end wall: only the two side walls and the ground), C from
   179.9 m (the end wall within range).
 
-  The sensor rig (sim/models/sim_eval_rig) starts at (5, 0, 1) facing +x and drives east along y = 0 for 116 s
-  (SIM_DURATION=116). The world frame is the map frame.
+  The sensor rig (sim/models/sim_eval_rig) starts at (5, 0, 1) facing +x and turns once in place, then drives east along y = 0;
+  124 s (SIM_DURATION=124). The world frame is the map frame.
 -->
 <sdf version="1.9">
   <world name="sim_eval_corridor">
@@ -168,8 +168,9 @@
       </link>
     </model>
 
-    <!-- Sensor rig and the scripted trajectory (116 s, straight east along y = 0): hold, 2 m/s, a dip to 1 m/s inside
-         phase B (x 110 to 132), 2 m/s again, stop at x = 206 and hold. -->
+    <!-- Sensor rig and the scripted trajectory (124 s, straight east along y = 0): hold, a full turn in place (w bump
+         amplitude 1.5707963 over 8 s turns 360 deg; for the gyro check of check_data.py, which needs a yaw rate), 2 m/s,
+         a dip to 1 m/s inside phase B (x 110 to 132), 2 m/s again, stop at x = 206 and hold. -->
     <include>
       <uri>model://sim_eval_rig</uri>
       <name>rig</name>
@@ -182,6 +183,7 @@
         <pose_topic>/sim_eval/imu_pose</pose_topic>
         <pose_rate>100</pose_rate>
         <segment duration="2" v0="0" v1="0"/>
+        <segment duration="8" v0="0" v1="0" w="bump" w_amp="1.5707963"/>
         <segment duration="3" v0="0" v1="2"/>
         <segment duration="51" v0="2" v1="2"/>
         <segment duration="4" v0="2" v1="1"/>

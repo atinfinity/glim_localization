@@ -653,19 +653,22 @@ def test_the_corridor_worlds_are_selected_with_one_thread_and_share_the_rig_and_
         assert [p.get("filename") for p in world(path).findall("plugin")] == [p.get("filename") for p in world(ROOM).findall("plugin")]
 
 
-def test_the_corridor_profile_is_116_s_straight_east_with_a_speed_dip_inside_phase_b():
+def test_the_corridor_profile_is_124_s_a_turn_in_place_then_straight_east_with_a_speed_dip_inside_phase_b():
     segments, points = corridor_path(CORRIDOR)
-    assert sum(s[0] for s in segments) == 116  # SIM_DURATION=116
-    assert all(s[3] is None for s in segments)  # no turn: yaw 0 on the whole path
-    assert [s[:3] for s in segments] == [(2, 0, 0), (3, 0, 2), (51, 2, 2), (4, 2, 1), (10, 1, 1), (4, 1, 2), (36, 2, 2), (2, 2, 0), (4, 0, 0)]
-    assert all(abs(y) < 1e-9 for _, y in points)
+    assert sum(s[0] for s in segments) == 124  # SIM_DURATION=124
+    assert [s[:3] for s in segments] == [(2, 0, 0), (8, 0, 0), (3, 0, 2), (51, 2, 2), (4, 2, 1), (10, 1, 1), (4, 1, 2), (36, 2, 2), (2, 2, 0), (4, 0, 0)]
+    # one turn, in place at the start (the gyro check of check_data.py needs a yaw rate above 0.3 rad/s): 360 deg, peak 1.57 rad/s
+    turn = segments[1]
+    assert turn[3] == "bump" and turn[4] * turn[0] / 2 == pytest.approx(2 * math.pi, abs=1e-6) and turn[4] > 0.3
+    assert all(s[3] is None for i, s in enumerate(segments) if i != 1)  # yaw 0 again after the turn, for the rest of the path
+    assert all(abs(y) < 0.01 for _, y in points)  # the integrated turn leaves a yaw of 2 pi up to the step error
     at = lambda t: points[int(round(t / 0.01))][0]
-    assert at(0) == 5 and at(5) == pytest.approx(8, abs=0.03)  # integrate() lags by one step of 0.01 s
-    dip = (at(56), at(74))  # from the start of the slow-down to the end of the speed-up
+    assert at(0) == at(10) == 5 and at(13) == pytest.approx(8, abs=0.03)  # integrate() lags by one step of 0.01 s
+    dip = (at(64), at(82))  # from the start of the slow-down to the end of the speed-up
     assert dip == (pytest.approx(110, abs=0.03), pytest.approx(132, abs=0.03))
     assert PHASE_B[0] < dip[0] and dip[1] < PHASE_B[1]
     assert points[-1][0] == pytest.approx(206, abs=0.03) and all(points[-k] == points[-1] for k in (1, 200, 399))
-    assert at(2) == 5 and points[-1][0] > PHASE_B[1] + 25  # at rest in phase C for the last 4 s
+    assert points[-1][0] > PHASE_B[1] + 25  # at rest in phase C for the last 4 s
 
 
 def test_the_corridor_is_4_m_wide_with_thick_plain_walls_and_the_ground_under_every_wall():
@@ -687,7 +690,7 @@ def test_the_corridor_path_keeps_its_clearance_to_every_piece(path, clearance):
     _, points = corridor_path(path)
     for name, box in solids(path).items():
         g = min(gap(box, x, y) for x, y in points[::10])
-        assert g >= clearance - 1e-9, (name, g)
+        assert g >= clearance - 0.01, (name, g)
 
 
 def test_phase_b_sees_only_the_two_side_walls_and_its_bounds_follow_from_the_geometry_and_the_range():

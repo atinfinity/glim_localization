@@ -8,8 +8,8 @@
 #   sim_eval_yard_loop  the yard with a closed-loop run of 600 s (SIM_DURATION=600; the long-run memory check)
 #   sim_eval_yard_loop_1h  the same loop for 3600 s (SIM_DURATION=3600): loop_world.py writes it under out/sim_worlds
 #   sim_eval_yard_map  the yard with a lap and a half in the opposite direction, ending at rest (SIM_DURATION=205; the map of GLIM in issue 147)
-#   sim_eval_corridor  a lobby and a plain corridor of 207.5 m, driven straight for 116 s (SIM_DURATION=116; issue 145)
-#   sim_eval_corridor_feat  the corridor with pillars every 10 m along its walls, the same run (SIM_DURATION=116; its control)
+#   sim_eval_corridor  a lobby and a plain corridor of 207.5 m, a turn in place, then driven straight; 124 s (SIM_DURATION=124; issue 145)
+#   sim_eval_corridor_feat  the corridor with pillars every 10 m along its walls, the same run (SIM_DURATION=124; its control)
 SIM_WORLD_DEFAULT=sim_eval_room
 SIM_WORLDS=(sim_eval_room sim_eval_yard sim_eval_yard_mesh sim_eval_yard_loop sim_eval_yard_loop_1h sim_eval_yard_map
   sim_eval_corridor sim_eval_corridor_feat)
