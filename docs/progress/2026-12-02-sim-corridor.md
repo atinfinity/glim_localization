@@ -46,3 +46,23 @@ For a run, the poses of the method are matched to the ground truth by stamp (`tr
 - `check_data.py` or sdf2map fails: stop and report; the world is not changed to make it pass.
 - No change of the world, the phases or the rule after seeing data. glim_localization holding in the corridor is a result, not a reason to lengthen it.
 - An invalid session gets one rerun, never a third.
+
+## First look (offline replay, CPU odometry)
+
+Docker on a Mac, arm64, CPU only; images `glim_localization:sim` and `glim_localization:main-4f81643`; core built from 260a994 (no core change since) in its own volume. Both worlds recorded with seed 1 and 124 s (1241 scans each), mapped and replayed with `localize.sh` (one thread, exact initial pose), run by hand with `docker run --network none`. `check_data.py` passed in both. A second replay of each gave byte-identical trajectories. The readings are the rule above, computed with a scratch script (the tested reading script is PR 2), so they are a first look, not a result of the session.
+
+| World | Phase | Poses | e_x first / last [m] | max \|e_x\| [m] | max \|e_y\| / \|e_z\| [m] | max yaw error [deg] | TRACKING | Inlier ratio median (min) |
+|---|---|---|---|---|---|---|---|---|
+| corridor | A | 451 | 0.000 / 6.759 | 6.759 | 0.001 / 0.006 | 0.034 | 0.991 | 0.995 (0.842) |
+| corridor | B | 608 | 6.853 / 6.261 | 24.163 | 0.001 / 0.007 | 0.011 | 1.000 | 0.961 (0.856) |
+| corridor | C | 181 | 6.044 / -32.001 | 32.001 | 0.000 / 0.006 | 0.002 | 1.000 | 0.923 (0.918) |
+| control | A | 451 | 0.000 / 1.115 | 1.160 | 0.002 / 0.006 | 0.040 | 0.991 | 0.994 (0.847) |
+| control | B | 608 | 1.104 / -0.054 | 1.748 | 0.001 / 0.006 | 0.016 | 1.000 | 0.953 (0.835) |
+| control | C | 181 | -0.054 / -0.001 | 0.099 | 0.001 / 0.006 | 0.012 | 1.000 | 0.999 (0.861) |
+
+The TRACKING share below 1 in A is the 4 INITIALIZING frames at the start; no other state occurs.
+
+- **Corridor**: drifts, silent (TRACKING in 608 of 608 B poses), does not recover in C (max |e_x| 32.0 m in the last 5 s), speed-dip change 1.84 m. The drift starts in A, not at the B bound: e_x is 0.007 m at 30 s (x = 42 m) and 2.0 m at 40 s (x = 62 m), with the mouth 40 m behind. In C the estimate stops near x = 185.8 m while the rig is still moving, and while the rig is at rest at x = 206 m (from 118 s) it moves back by about 12 m (183.7 m at 120 s, 174.0 m at 124 s). Not examined.
+- **Control**: drifts too by the rule (max |e_x| 1.75 m in B, cross errors within the limits), silent, recovers in C (0.004 m in the last 5 s). Within 0.1 m and 1 deg from 3 s on: no.
+- **Against the predictions**: 1 (control within 0.1 m) is wrong. 2 is wrong in size (max |e_x| over B 24.2 m, above the 0.2 to 5 m range), in C (no recovery) and in the dip (1.84 m, above 0.5 m); silent and the small cross errors are as predicted. 3 is for the benchmark and has no first look.
+- **Attribution**: by the rule, the corridor drift is not attributed to the corridor, since the control does not pass. The control's pillars every 10 m do not hold the position to 0.1 m on this path. Why (the pillars, the rest of the scan, or the odometry) is not examined here; the rule and the worlds are not changed.
