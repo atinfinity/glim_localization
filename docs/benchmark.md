@@ -183,13 +183,13 @@ Median over the runs, range in brackets when they differ. "Pose share of B" is t
 | control | NDT, no IMU | 3 inaccurate, ATE 45.5 mm | 0.970 (0.958 to 0.975) | 0.448 (0.448 to 0.450) | 0.052 (0.044 to 0.052) | 0.985 (0.984 to 0.998) | 3 of 3 |
 
 What it shows:
-- **Every method drifts silently in the plain corridor** (rule v1 "drifts" in 12 of 12 runs, cross errors at most 0.005 m and 0.04 deg, at least 0.970 of the B clouds with a pose), and none recovers in C. NDT with the IMU drifts least (14.1 to 23.3 m), and publishes no pose after 106 to 112 s; NDT without the IMU stops at x = 50.1 m and stays there.
+- **Every method drifts silently in the plain corridor** (rule v1 "drifts" in 12 of 12 runs, cross errors at most 0.005 m and 0.04 deg, at least 0.970 of the B clouds with a pose), and none recovers in C. NDT with the IMU has the lowest median (14.7 m; range 14.1 to 23.3 m, which overlaps the GPU row's 21.3 to 22.8 m), and publishes no pose after 106 to 112 s; NDT without the IMU stops at x = 50.1 m and stays there.
 - **Not attributed to the corridor**, by the rule: no method is `pass` 3 of 3 in the control.
 - **glim_localization in both worlds** starts to drift in phase A at the place the offline replay did (x 56 m in the corridor, 66 m in the control), not at the start. The predictions for it (0.2 to 5 m over B, recovery in C, a speed dip effect below 0.5 m) are missed; 5 of the 10 predicted items are missed ([table](progress/2026-12-03-sim-corridor-results.md#against-the-predictions-fixed-before-the-first-recording)).
 
 What it does not show:
 - **Why** the node leaves the replay in the control. They differ in threads (2 against 1), real-time input, CPU architecture and, for one row, the odometry; the tiles per frame are not recorded on the node. Not examined.
-- Anything about one-tile maps or other tilings, real corridors, or other speeds: one world pair, one run, 50 m tiles, 3 runs per method.
+- Anything about one-tile maps or other tilings, real corridors, or other speeds: one world pair, one session per world, 50 m tiles, 3 runs per method.
 
 ## Run
 
