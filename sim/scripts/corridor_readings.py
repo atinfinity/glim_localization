@@ -6,7 +6,8 @@
 
 replay: the offline replay of localize.sh, <out>/<run>/traj_localization.txt and frames.csv against <out>/traj_gt.txt.
 bench: the benchmark runs of sim/scripts/bench_run.sh, <bench>/<method>/run<k>/ (traj.txt, clouds.csv), against --gt (the
-corridor's traj_gt.txt). Attribution reads the outcomes of scripts/compare_methods.py in <control bench>/benchmark.json
+corridor's traj_gt.txt). A run without resources.json (it did not finish), one that compare_methods.py marks "error" in
+<corridor bench>/benchmark.json, or one whose files cannot be read gets no verdict: it is listed as "error". Attribution reads the outcomes of scripts/compare_methods.py in <control bench>/benchmark.json
 and never decides an outcome itself.
 
 Every pose is matched to the ground truth by stamp (linear interpolation; yaw of the nearer sample). The phase of a pose is
@@ -205,6 +206,34 @@ def bench_run(run_dir, truth):
     return result
 
 
+def error_run(message):
+    """A run with no verdict: the harness failed (listed as "error", never read as a measurement)."""
+    return {"error": message, "phases": {}, "rule": {"verdict": "error"}, "supplementary_after_first_look": {"onset_t_x": None}}
+
+
+def own_outcomes(bench):
+    """{(method, run): outcome} of compare_methods.py in <bench>/benchmark.json, {} without that file."""
+    path = os.path.join(bench, "benchmark.json")
+    if not os.path.isfile(path):
+        return {}
+    with open(path) as handle:
+        report = json.load(handle)
+    return {(m, r): x.get("outcome") for m, v in report["methods"].items() for r, x in v["runs"].items()}
+
+
+def checked_run(run_dir, truth, outcome):
+    """bench_run, or error_run without resources.json (no run, bench_run.sh), with an "error" outcome of compare_methods.py
+    or with a file that cannot be read."""
+    if not os.path.isfile(os.path.join(run_dir, "resources.json")):
+        return error_run("no resources.json: the run did not finish")
+    if outcome == "error":
+        return error_run("compare_methods.py: error")
+    try:
+        return bench_run(run_dir, truth)
+    except (OSError, ValueError, KeyError) as error:
+        return error_run(str(error))
+
+
 def control_outcomes(bench):
     with open(os.path.join(bench, "benchmark.json")) as handle:
         report = json.load(handle)
@@ -226,13 +255,14 @@ def list_runs(bench):
 def bench(args):
     truth = Truth(read_tum(args.gt))
     outcomes = control_outcomes(args.control)
+    own = own_outcomes(args.corridor)
     methods = {}
     for m, runs in list_runs(args.corridor).items():
         control = outcomes.get(m, [])
         passes = len(control) == CONTROL_RUNS and all(o == "pass" for o in control)
         methods[m] = {"control_outcomes": control, "control_pass": passes, "runs": {}}
         for r in runs:
-            res = bench_run(os.path.join(args.corridor, m, r), truth)
+            res = checked_run(os.path.join(args.corridor, m, r), truth, own.get((m, r)))
             res["rule"]["attributed"] = passes if res["rule"].get("verdict") == "drifts" else None
             methods[m]["runs"][r] = res
     return {"mode": "bench", "methods": methods}
@@ -250,6 +280,8 @@ def render(report):
     runs = ([("corridor", report["corridor"]), ("control", report["control"])] if report["mode"] == "replay" else
             [(f"{m}/{r}", x) for m, v in report["methods"].items() for r, x in v["runs"].items()])
     for name, res in runs:
+        if "error" in res:
+            lines.append(f"| {name} | error: {res['error']} | | | | | | | |")
         for ph, d in res["phases"].items():
             if not d["n"]:
                 lines.append(f"| {name} | {ph} | 0 | - | - | - | - | - | - |")

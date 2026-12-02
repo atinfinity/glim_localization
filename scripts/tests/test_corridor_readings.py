@@ -64,6 +64,7 @@ def write_replay(out, est, state=lambda t: "TRACKING"):
 
 def write_bench_run(run_dir, est, clouds=None):
     os.makedirs(run_dir)
+    open(os.path.join(run_dir, "resources.json"), "w").write("{}")
     write_tum(os.path.join(run_dir, "traj.txt"), est)
     with open(os.path.join(run_dir, "clouds.csv"), "w") as handle:
         handle.write("stamp_ns,recv_ns\n")
@@ -209,3 +210,56 @@ def test_the_cli_writes_json_and_tables_and_exits_2_on_a_missing_run(tmp_path, c
     text = capsys.readouterr().out
     assert "| corridor | B | " in text and "| corridor | drifts | True (1.000) | False |" in text
     assert cr.main(["replay", str(tmp_path / "corr"), str(tmp_path / "none")]) == 2
+
+
+def row(t, ex=0.0, ey=0.0, ez=0.0, eyaw=0.0, x=None):
+    x = truth_x(t) if x is None else x
+    return {"t": t, "x": x, "phase": cr.phase(x), "ex": ex, "ey": ey, "ez": ez, "eyaw": eyaw}
+
+
+def rule_of(rows):
+    return cr.rule(rows, cr.phase_table(rows), END_S, 1.0)
+
+
+def test_recovery_needs_below_0p1_m_and_the_window_starts_at_exactly_5_s_before_the_end():
+    base = [row(t, ex=2.0) for t in (40.0, 60.0)]
+    assert rule_of(base + [row(END_S - 5, ex=0.0), row(END_S, ex=0.0999)])["recovers_C"] is True
+    assert rule_of(base + [row(END_S - 5, ex=0.0), row(END_S, ex=0.1)])["recovers_C"] is False
+    r = rule_of(base + [row(END_S - 5, ex=0.1), row(END_S, ex=0.0)])  # the pose at the start of the window counts
+    assert r["recovers_C"] is False and r["max_abs_ex_last5"] == 0.1
+    assert rule_of(base + [row(END_S - 5.001, ex=0.1), row(END_S, ex=0.0)])["recovers_C"] is True
+
+
+def test_the_control_needs_below_0p1_m_and_1_deg_from_exactly_3_s():
+    assert cr.within_from([row(2.99, ex=5.0), row(3.0, ex=0.0999, eyaw=0.999)], 0.0, 0.1, 1.0) is True
+    assert cr.within_from([row(3.0, ex=0.1)], 0.0, 0.1, 1.0) is False
+    assert cr.within_from([row(3.0, ey=0.06, ez=0.08)], 0.0, 0.1, 1.0) is False  # 3D: 0.1 m
+    assert cr.within_from([row(3.0, eyaw=1.0)], 0.0, 0.1, 1.0) is False
+    assert cr.within_from([row(2.0)], 0.0, 0.1, 1.0) is False  # no pose from 3 s on
+
+
+def test_e_z_does_not_enter_drifts():
+    r = rule_of([row(t, ex=1.0, ez=5.0) for t in (40.0, 60.0, 80.0)])
+    assert r["verdict"] == "drifts" and r["max_abs_ez_B"] == 5.0
+
+
+def test_bench_lists_unfinished_and_compare_error_runs_as_error(tmp_path):
+    args = bench_tree(tmp_path, ["pass"] * 3, est_rows(ex=lambda t: 1.0))
+    os.remove(os.path.join(args.corridor, "glim", "run1", "resources.json"))
+    with open(os.path.join(args.corridor, "benchmark.json"), "w") as handle:
+        json.dump({"methods": {"glim": {"runs": {"run2": {"outcome": "error"}, "run3": {"outcome": "diverged"}}}}}, handle)
+    runs = cr.bench(args)["methods"]["glim"]["runs"]
+    assert runs["run1"]["rule"]["verdict"] == "error" and "resources.json" in runs["run1"]["error"]
+    assert runs["run2"]["rule"]["verdict"] == "error" and runs["run2"]["rule"]["attributed"] is None
+    assert runs["run3"]["rule"]["verdict"] == "drifts"
+
+
+@pytest.mark.parametrize("missing", ["clouds.csv", "traj.txt"])
+def test_bench_a_missing_file_marks_that_run_and_the_others_are_read(tmp_path, capsys, missing):
+    args = bench_tree(tmp_path, ["pass"] * 3, est_rows(ex=lambda t: 1.0))
+    os.remove(os.path.join(args.corridor, "glim", "run2", missing))
+    runs = cr.bench(args)["methods"]["glim"]["runs"]
+    assert runs["run2"]["rule"]["verdict"] == "error" and missing in runs["run2"]["error"]
+    assert runs["run1"]["rule"]["verdict"] == runs["run3"]["rule"]["verdict"] == "drifts"
+    assert cr.main(["bench", args.corridor, args.control, "--gt", args.gt]) == 0
+    assert "| glim/run2 | error:" in capsys.readouterr().out
