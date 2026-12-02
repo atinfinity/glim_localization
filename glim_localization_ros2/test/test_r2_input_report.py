@@ -170,7 +170,8 @@ class TestR2InputReport(unittest.TestCase):
 class TestShutdown(unittest.TestCase):
     def test_lost_clouds_warned_once(self, proc_output, proc):
         # Throttled, and the counts start again at the new activation
-        stderr = ''.join(o.text.decode() for o in proc_output[proc] if o.fd == 2)
+        stderr = b''.join(
+            o.text for o in proc_output[proc] if o.from_stderr).decode(errors='replace')
         self.assertEqual(len(WARNING.findall(stderr)), 1, stderr[-2000:])
 
     def test_exit_code(self, proc_info):

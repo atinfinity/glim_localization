@@ -22,12 +22,14 @@ namespace glim_localization_ros2
 ///
 /// Defaults: 30 s, 2 %, 5 scans, 60 s. In arm A of the simulated benchmark of #129 the shipped
 /// best effort points_qos lost 20, 47 and 34 of 601 clouds at 10 Hz (3.3 to 7.8 %), about 10 to
-/// 23 in 30 s if spread evenly; the reliable setting and the Fast DDS profile lost none. A window
-/// holds up to about 310 scans (its span reaches up to window + 1 s), so the strict share needs 7
-/// missing; 2 % is 1.6 times under the lowest loss of arm A. Lighter default losses, about 2 % or
-/// less (other sessions in docs/benchmark.md lost 0.5 to 1.7 %), stay silent by design: the
-/// warning is for a loss that is large. Under 5 nothing is said, also early in a run when the
-/// share of a few clouds would be large. Plain C++, tested without ROS. Not thread-safe.
+/// 23 in 30 s if spread evenly; the reliable setting and the Fast DDS profile lost none; 2 % is
+/// 1.6 times under the lowest loss of arm A. A full window spans about window + 1 s, about 310
+/// scans, so 7 missing are needed for a full window (fewer early in a run, at least 5). Lighter
+/// default losses, about 2 % or less (other sessions in docs/benchmark.md lost 0.5 to 1.7 %), stay
+/// silent by design: the warning is for a loss that is large. Losses between 2 and 3.3 % (14 and
+/// 18 of 601 in one cell there) sit near the threshold and may or may not warn. Under 5 nothing is
+/// said, also early in a run when the share of a few clouds would be large. Plain C++, tested
+/// without ROS. Not thread-safe.
 class MissingCloudWatch
 {
 public:
@@ -36,7 +38,7 @@ public:
     bool warn = false;
     uint64_t missing = 0;   ///< In the window
     uint64_t received = 0;  ///< In the window
-    double span = 0.0;      ///< Seconds the window covers (up to `window` + 1)
+    double span = 0.0;      ///< Seconds the window covers (full: about `window` + 1, up to + 1.1)
     double ratio = 0.0;     ///< The settings, for the message
     double throttle = 0.0;
   };
