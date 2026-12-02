@@ -195,7 +195,7 @@ The node needs an initial pose of the base frame in the map frame; input frames 
 With the shipped config the pose is applied exactly; enable the [yaw search](ros2.md#initial-pose-yaw-search) to correct a large yaw error. Right after the node becomes active, the first messages can be missed, so prefer `~/initialize`, or resend `/initialpose`.
 
 > [!WARNING]
-> A wrong convergence is not shown by `~/status`. In the simulated room, an initial pose 1 m off in one direction converged 2.5 m off and stayed there, with the state TRACKING and the inlier ratio above the DEGRADED threshold ([Basin of the initial pose](sim_eval.md#basin-of-the-initial-pose-basin)); 0.75 m off converged correctly. The yaw search corrected the 1 m case but not 2 m. How close is close enough depends on the map, so check the first poses against the map (for example `~/aligned_points` in RViz) after setting the initial pose.
+> A wrong convergence is not flagged by `~/status`. In the simulated room, an initial pose 1 m off in one direction converged 2.5 m off and stayed there, with the state TRACKING and the inlier ratio above the DEGRADED threshold ([Basin of the initial pose](sim_eval.md#basin-of-the-initial-pose-basin)); 0.75 m off converged correctly. The yaw search corrected the 1 m case but not 2 m. How close is close enough depends on the map, so check the first poses against the map (for example `~/aligned_points` in RViz) after setting the initial pose.
 
 ### Play a recorded bag
 
