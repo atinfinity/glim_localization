@@ -9,7 +9,7 @@
   stop over 1 s, a spin in place (a bump of amplitude A over 4 pi / A s: one full turn), a hold of 4 s, 0 -> 1 m/s
   over 1 s, a shake while driving at 1 m/s (a sine of amplitude A, 2 cycles in 2 s: zero net yaw, the rate reverses
   every 0.5 s; to the left first in steps 1 and 3, to the right first in steps 2 and 4, so that the sideways shifts
-  of the shakes, 0.2 to 0.9 m, cancel in part) and 3 s at 1 m/s. The run ends with a stop over 1 s and a hold to 105 s. The heading is +x again after
+  of the shakes, 0.15 to 0.9 m, cancel in part) and 3 s at 1 m/s. The run ends with a stop over 1 s and a hold to 105 s. The heading is +x again after
   every spin and every shake.
 
   The LiDAR scans are instantaneous (gpu_lidar has no per-point time), so the run tests large rotations between scans
