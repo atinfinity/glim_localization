@@ -1,7 +1,7 @@
 # Control corridor: why the node leaves the one-thread replay ([#181](https://github.com/atinfinity/glim_localization/issues/181))
 
 - **Change**: documentation only. Offline bisection of the gap between the ROS 2 node runs of the [corridor benchmark session](2026-12-03-sim-corridor-results.md) ([#180](https://github.com/atinfinity/glim_localization/pull/180)) and the one-thread offline replay in the control world (`corr_feat`). No code, no rule, no threshold changed; the plan below was fixed in the issue before the first run and nothing was tuned after a result. One sentence in [status.md](../status.md#limitations).
-- **Result**: two differences are each sufficient on their own. Two preprocess threads (the shipped value) reproduce the node's failure with every cloud replayed (3 of 3; with odometry threads also at 2, 5 of 5), and with one thread, dropping exactly the clouds one node run had no pose for reproduces it for 4 of the 6 runs. Two odometry threads alone and the three config keys do not change the trajectory.
+- **Result**: two differences are each sufficient on their own. Two preprocess threads (the shipped value) reproduce the node's failure with every cloud replayed (3 of 3; with odometry threads also at 2, 5 of 5), and with one thread, dropping exactly the clouds one node run had no pose for reproduces it for 4 of the 6 runs. Two odometry threads alone, `global_shutter_lidar` and the initial pose source do not change the trajectory.
 
 ## Plan (copied from the issue before the first run)
 
@@ -63,7 +63,7 @@ Leaves: stamp and ground-truth x of the first pose more than 0.5 m (in e_x) from
 - E1 held, so the flips of E1 were not run. E2 reproduced, so E2b ran; E4 (needs E2 and E3 not to reproduce), E5 and E6 were not run.
 - **The five E2 runs are not byte-identical**: five different md5. All five leave within 0.2 s (x 75.4 to 75.8 m); max |e_x| over B ranges from 27 to 78 m.
 - The odometry-only runs differ from E0 and from each other in bytes, but by at most 1e-9 m in position (the last printed digit) at every stamp.
-- Wall time per replay: 18 to 19 s with one thread, 12 to 14 s for E2, 15 to 17 s for E2b.
+- Wall time per replay: 16 to 19 s with one thread, 12 to 14 s for E2, 15 to 17 s for E2b.
 
 ## Predictions
 
@@ -74,10 +74,10 @@ Leaves: stamp and ground-truth x of the first pose more than 0.5 m (in e_x) from
 
 ## Reading
 
-- The config keys `global_shutter_lidar`, the initial pose source and `init_yaw_search_num_threads` change nothing on this data (E1 is byte-identical to E0).
+- `global_shutter_lidar` and the initial pose source change nothing on this data (E1 is byte-identical to E0). E1 does not test `init_yaw_search_num_threads` (it sets the key to 1, as E0 has it). The key is inert here for other reasons: `init_yaw_search` is false in both configs, and the count is used only when the search runs (`odometry_estimation_localization.cpp`, lines 171 and 255); the odometry-only E2b runs have it at 0 and stay within 1e-9 m of E0.
 - Two preprocess threads are sufficient: with every cloud replayed, offline, on arm64 and with the CPU odometry, the trajectory leaves the one-thread replay at x 75 to 76 m and does not recover, in 8 of 8 runs with two preprocess threads (E2, E2b). Two odometry threads with one preprocess thread do not move the trajectory by more than 1e-9 m (3 of 3).
 - Dropped clouds are also sufficient, with one thread everywhere: 4 of the 6 node drop sets reproduce. The two that do not still leave the reference (at x 83 and 84 m).
-- Neither amd64 nor the GPU odometry is needed to reproduce. Which of the two causes acted in each node run is not separable from these data. The CPU node runs left at x 92 to 95 m and GPU runs 2 and 3 at x 74 m; the E2 runs left at x 75 to 76 m, and the E3 sets left at x 73 to 92 m.
+- The failure is reproduced on arm64 with the CPU odometry. Which of the two causes acted in each node run is not separable from these data. The CPU node runs and GPU run 1 left at x 92 to 95 m (GPU run 1 at x 92.4 m) and GPU runs 2 and 3 at x 74 m; the E2 runs left at x 75 to 76 m, and the E3 sets left at x 73 to 92 m.
 - Not shown: why a two-thread preprocess changes the result (only that it does, and that the runs differ from each other), and whether one preprocess thread in the node would avoid the failure when clouds are still dropped (E3 says drops alone can cause it). A fix is a separate issue.
 
 ## Open
