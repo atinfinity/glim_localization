@@ -141,6 +141,7 @@ TEST_F(ReplayToolTest, RunsAndWritesOutputs) {
   const auto args = nlohmann::json::parse(std::ifstream(out_ / "replay_args.json"));
   EXPECT_EQ(args.at("effective").at("init_pose_source"), "cli");
   EXPECT_EQ(args.at("effective").at("init_T_world_imu_xyz_qxyzw").size(), 7u);
+  EXPECT_EQ(args.at("effective").at("map_voxel_resolutions"), nlohmann::json({0.5, 1.0, 2.0}));
 }
 
 TEST_F(ReplayToolTest, InitStampDropsEarlierFrames) {
@@ -250,6 +251,37 @@ TEST_F(ReplayToolTest, ConfiguredVelocityNeedsAPose) {
   EXPECT_EQ(run("--max-frames 5", fs::path(), config), 2);
   // With the pose from the command line, the configured velocity goes with it
   EXPECT_EQ(run(init_pose_args() + " --max-frames 5", fs::path(), config), 0);
+}
+
+// The map is built with map_voxel_resolutions from the config, as the module and the R2 node build it (#189)
+TEST_F(ReplayToolTest, BuildsTheMapWithTheConfiguredVoxelResolutions) {
+  const auto config_with = [&](const std::string& name, const std::string& resolutions) {
+    const fs::path config = *root_ / name;
+    fs::remove_all(config);
+    fs::copy(GLIM_LOCALIZATION_CONFIG_DIR, config, fs::copy_options::recursive);
+    const auto path = config / "config_odometry_localization_cpu.json";
+    std::stringstream buffer;
+    buffer << std::ifstream(path).rdbuf();
+    std::string text = buffer.str();
+    const std::string key = "\"map_voxel_resolutions\": [0.5, 1.0, 2.0]";
+    const auto pos = text.find(key);
+    EXPECT_NE(pos, std::string::npos);
+    if (pos != std::string::npos) {
+      text.replace(pos, key.size(), "\"map_voxel_resolutions\": " + resolutions);
+    }
+    std::ofstream(path, std::ios::trunc) << text;
+    return config;
+  };
+
+  ASSERT_EQ(run(init_pose_args() + " --max-frames 5", fs::path(), config_with("config_voxel_1", "[1.0]")), 0);
+  const auto args = nlohmann::json::parse(std::ifstream(out_ / "replay_args.json"));
+  EXPECT_EQ(args.at("effective").at("map_voxel_resolutions"), nlohmann::json({1.0}));
+
+  // Resolutions that the map rejects fail the replay instead of falling back to the default ones
+  EXPECT_EQ(run(init_pose_args() + " --max-frames 5", fs::path(), config_with("config_voxel_descending", "[2.0, 1.0]")), 2);
+  std::stringstream log;
+  log << std::ifstream(out_.string() + ".log").rdbuf();
+  EXPECT_NE(log.str().find("strictly ascending"), std::string::npos) << log.str();
 }
 
 TEST_F(ReplayToolTest, RejectsInvalidDataWithExitCode3) {

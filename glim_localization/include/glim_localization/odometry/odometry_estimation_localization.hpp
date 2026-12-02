@@ -192,7 +192,12 @@ CandidateSearchParams init_search_params(const OdometryEstimationLocalizationPar
 /// map_factors.max_submaps are within map_factors.search_radius of a tile centre. For whoever loads a map, once per load.
 void warn_if_tiles_exceed_max_submaps(const MapManager& map, const OdometryEstimationLocalizationParams& params);
 
-/// Load the map at params.map_path with params.map_voxel_resolutions (and warn_if_tiles_exceed_max_submaps).
+/// The map parameters for params: every MapManagerParams field from its odometry key (voxel_resolutions from
+/// map_voxel_resolutions). Whoever loads the map for the odometry (the module, the R2 node, the replay tool) builds the
+/// MapManager with it, so that they agree.
+MapManagerParams localization_map_params(const OdometryEstimationLocalizationParams& params);
+
+/// Load the map at params.map_path with localization_map_params (and warn_if_tiles_exceed_max_submaps).
 /// @throw std::runtime_error if the map cannot be loaded
 std::shared_ptr<const MapManager> load_localization_map(const OdometryEstimationLocalizationParams& params);
 
