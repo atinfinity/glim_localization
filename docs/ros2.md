@@ -10,6 +10,7 @@ The commands run inside the container after the build (see [Build and test](buil
 # R2 (deployment): the lifecycle node, configured and activated on start (autostart)
 ros2 launch glim_localization_ros2 localization.launch.py map_path:=/ws/out/map
 ros2 launch glim_localization_ros2 localization.launch.py map_path:=/ws/out/map use_composition:=true   # as a component
+ros2 launch glim_localization_ros2 localization.launch.py map_path:=/ws/out/map use_composition:=true container_executable:=component_container_mt   # multithreaded executor
 # R1 (evaluation): glim_rosnode, or glim_rosbag with bag:=
 ros2 launch glim_localization_ros2 localization_r1.launch.py map_path:=/ws/out/map bag:=/ws/out/my_bag
 ```
@@ -21,7 +22,9 @@ ros2 launch glim_localization_ros2 localization_r1.launch.py map_path:=/ws/out/m
 | `map_path` | empty: the value in `params_file`, then the JSON config | empty: the JSON config; otherwise a temporary copy of the config with this map in the odometry config that `config.json` names (removed when the launch ends normally) |
 | `use_sim_time` | `false` | `false` |
 | `rviz` | `false` | `false` (the RViz topics are remapped to `/glim_ros/...`) |
-| others | `autostart` (`true`), `use_composition` (`false`), `container_name` | `bag` (empty: `glim_rosnode`) |
+| others | `autostart` (`true`), `use_composition` (`false`), `container_name`, `container_executable` (`component_container`) | `bag` (empty: `glim_rosnode`) |
+
+With `container_executable:=component_container_mt` the container runs a MultiThreadedExecutor. The node creates no callback group of its own, so its subscriptions, timers and services stay in the node's default mutually exclusive group and run one at a time, as in the single-threaded container; only GLIM's odometry thread runs next to them, as it does there. Other components in the same container can run in parallel with the node. `test_launch_r2_component_mt` covers this on the synthetic bag ([entry](progress/2026-12-02-ros2-mt-container.md)).
 
 R1 passes the `params_file` entries (under `/**`, then `glim_ros`) to GLIM's node as typed `-p name:=value`, because `glim_rosbag` would read a `--params-file` path as a bag: strings stay strings, integers of the double parameters become doubles, nested mappings are rejected. In the R2 `params_file`, write doubles with a decimal point (`1.0`, not `1`).
 

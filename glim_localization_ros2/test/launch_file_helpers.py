@@ -77,11 +77,12 @@ def check_map(test, cloud):
     test.assertEqual(len(cloud.data), cloud.row_step * cloud.height)
 
 
-def r2_launch(use_composition):
+def r2_launch(use_composition, container_executable=None):
     """
     Include the installed R2 launch file.
 
     With the test config (reliable inputs), the fixture map, /clock and autostart.
+    `container_executable`, if given, is passed on (the launch file's default otherwise).
     """
     r2_helpers.require_env('GLIM_R1_BAG')
     r2_helpers.require_env('GLIM_R1_DATA')
@@ -92,10 +93,12 @@ def r2_launch(use_composition):
         'autostart': 'true',
         'use_composition': 'true' if use_composition else 'false',
     }
+    if container_executable:
+        arguments['container_executable'] = container_executable
     return include_launch('localization.launch.py', arguments)
 
 
-def check_r2_launch(test, client, proc_output):
+def check_r2_launch(test, client, proc_output, during=None):
     """
     Check that autostart reaches active and publishes ~/map, and the bag gives ~/pose and TF.
 
@@ -103,7 +106,7 @@ def check_r2_launch(test, client, proc_output):
 
     The bag is resumed only after the node has logged a matched publisher on each bag topic: the
     first pose comes from the bag's /initialpose at 0 s, and when it was lost the node localized
-    only from the next one at 5 s (issue #20).
+    only from the next one at 5 s (issue #20). `during`: see R2Client.play_and_wait.
     """
     client.wait_until(
         lambda: client.state() == r2_helpers.State.PRIMARY_STATE_ACTIVE,
@@ -113,7 +116,7 @@ def check_r2_launch(test, client, proc_output):
 
     client.wait_for_subscribers(['/imu', '/points', '/initialpose'])
     client.play_and_wait(
-        r2_helpers.require_env('GLIM_R1_BAG'), r2_helpers.BAG_TOPICS,
+        r2_helpers.require_env('GLIM_R1_BAG'), r2_helpers.BAG_TOPICS, during=during,
         node_matched=r2_helpers.wait_for_node_matched(proc_output))
     num_frames = len(client.gt)
     print(f'{len(client.poses)} poses for {num_frames} frames', flush=True)

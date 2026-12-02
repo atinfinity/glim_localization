@@ -165,7 +165,7 @@ if(BUILD_TESTING)
       test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_input_report
       test_r2_single_instance test_r2_points_qos_warning
       test_launch_r1 test_launch_r1_live test_launch_r2
-      test_launch_r2_component)
+      test_launch_r2_component test_launch_r2_component_mt)
     add_launch_test(test/${launch_test}.py TIMEOUT 300 RUNNER "${ros_isolated_runner}"
       ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   endforeach()
