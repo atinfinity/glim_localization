@@ -20,12 +20,12 @@
 
 ## Session validity (fixed before the session)
 
-The validity verdict of `compare_methods.py` covers only map sessions, so for the corridor and control sessions, which are plain sessions, it is fixed here, before any host data. A world's session is **valid** when:
+The validity verdict of `compare_methods.py` covers only map and offset sessions, so for the corridor and control sessions, which are plain sessions, it is fixed here, before any host data. A world's session is **valid** when:
 - the driver saw no foreign container before any run;
 - every run started under the driver's load limit;
 - every method has 3 runs.
 
-Otherwise the session is invalid and gets one rerun, never a third. Error runs (above) do not make a session invalid; they are reported as errors.
+Otherwise the session is invalid and gets one rerun, never a third. A run that finished and is marked `error` (above) counts as one of the 3 runs, does not make the session invalid, and is reported as an error. A run that fails inside `bench_run.sh` stops a plain session (`sim_benchmark.sh`), so the remaining runs are missing and the session is invalid.
 
 ## Open
 
