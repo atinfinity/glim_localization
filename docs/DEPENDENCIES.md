@@ -131,6 +131,25 @@ a mismatch or on an architecture without a value, and only then installs the che
   `docker/Dockerfile` is what keeps a future PPA GTSAM build (for example 4.3.1, which the ppa
   submodule already points to) out of the image.
 
+## Derived code
+
+`glim_localization/src/glim_localization/map/voxel_grid.cpp` (with its header) is a copy of
+`gtsam_points::voxelgrid_sampling` from `src/gtsam_points/types/point_cloud_cpu_funcs.cpp` at
+`9d32e7d`, points only, that places each block of sorted points in the output by its position in
+the sorted order instead of by the order in which the threads reach it
+([#148](https://github.com/atinfinity/glim_localization/issues/148)). Its output is byte for byte
+the one-thread output of the installed library at any thread count. It calls
+`gtsam_points::quick_sort_omp` and `gtsam_points::fast_floor` from the installed headers
+`gtsam_points/util/sort_omp.hpp` and `gtsam_points/util/fast_floor.hpp` instead of copying them, so
+the order inside a voxel, and with it the last bits of each average, stays that of upstream.
+`glim_localization/test/test_voxel_grid.cpp` compares the two with `memcmp` at 1, 2 and 8 threads.
+
+On a gtsam_points version bump: run `test_voxel_grid` against the new package, and diff
+`voxelgrid_sampling` in `point_cloud_cpu_funcs.cpp` and `include/gtsam_points/util/sort_omp.hpp`
+(and `fast_floor.hpp`) between the old and the new commit. If upstream changed, decide which bytes to
+keep (existing maps argue for the current ones), and update the commit in the derived-file header
+(`CLAUDE.md`, `CONTRIBUTING.md` and the two files).
+
 ## Result
 
 Both packages match the expected upstream revisions at the header level: GTSAM `2f3e56c` (4.3a1) and

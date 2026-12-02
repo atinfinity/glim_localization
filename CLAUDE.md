@@ -8,6 +8,8 @@ Design is in `docs/DESIGN.md`, the implementation plan in `docs/IMPLEMENTATION_P
 - Do not modify GLIM itself (glim / gtsam_points / glim_ros2). If a fix is needed, put it in `third_party/patches/` and write the reason in a progress entry (`docs/progress/`).
 - Put this line at the top of every file derived from GLIM (if the base commit changes, update it here and in DESIGN too):
   `// Derived from koide3/glim <path> at commit 1a197c999e4865f5cab7c9cd25474128413ebbca (MIT License, Copyright (c) 2024 koide3)`
+  A file derived from gtsam_points uses this line instead (the source file's copyright and the repository's; if the pinned commit changes, see "Derived code" in `docs/DEPENDENCIES.md`):
+  `// Derived from koide3/gtsam_points <path> at commit 9d32e7dbecf6015560d84b4901d6b0a6f483ec46 (MIT License, Copyright (c) 2021 Kenji Koide; repository LICENSE: Copyright (c) 2024 koide3)`
 - The core (`glim_localization/`) is ROS-independent. Keep ROS dependencies inside `glim_localization_ros2/`.
 - The GPU build is off by default (`BUILD_WITH_CUDA=OFF`).
 - Do not commit bags or maps. Tests use synthetic data.

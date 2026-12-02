@@ -74,6 +74,13 @@ Exceptions, all in `glim_localization_ros2/CMakeLists.txt` and `scripts/test_col
   ```
 
   Files derived from glim_ros2 use the same form with `koide3/glim_ros2` and its pinned commit (`4d4ec524ccf1b02aa09b0af2af767ecc54343798`).
+  Files derived from gtsam_points name the commit of the pinned deb (v1.2.2) and the copyright line of the source file next to the one of the repository `LICENSE`; the path may name the function:
+
+  ```cpp
+  // Derived from koide3/gtsam_points <path> at commit 9d32e7dbecf6015560d84b4901d6b0a6f483ec46 (MIT License, Copyright (c) 2021 Kenji Koide; repository LICENSE: Copyright (c) 2024 koide3)
+  ```
+
+  See "Derived code" in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for what to check when that version changes.
 - **CUDA off by default.** The `BUILD_WITH_CUDA` CMake option defaults to `OFF`, and the Docker image and CI are CPU only. GPU code must not be required for the default build.
 - **No bags or maps in commits.** Tests use synthetic data.
 - **Small commits** with English messages in the [Conventional Commits](https://www.conventionalcommits.org/) form, with the area as the scope: `feat(odometry): ...`, `fix(map): ...`, `docs: ...`, `ci: ...`, `test(ros2): ...`. Pull request titles use the same form. Do not force push shared branches.

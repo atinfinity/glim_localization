@@ -22,6 +22,8 @@ set(GLIM_LOCALIZATION_WITH_CUDA ${BUILD_WITH_CUDA})
 find_package(gtsam_points REQUIRED)
 find_package(glim REQUIRED)
 find_package(nlohmann_json REQUIRED)
+# voxel_grid.cpp uses OpenMP directly (gtsam_points also links it).
+find_package(OpenMP REQUIRED)
 
 if(GLIM_LOCALIZATION_WITH_CUDA AND NOT GTSAM_POINTS_USE_CUDA)
   message(FATAL_ERROR "BUILD_WITH_CUDA=ON requires gtsam_points built with CUDA")
@@ -36,6 +38,7 @@ add_library(glim_localization SHARED
   src/glim_localization/map/ply_reader.cpp
   src/glim_localization/map/tile_prefetch.cpp
   src/glim_localization/map/tile_residency.cpp
+  src/glim_localization/map/voxel_grid.cpp
   src/glim_localization/odometry/cached_factor.cpp
   src/glim_localization/odometry/map_factor_builder.cpp
   src/glim_localization/odometry/localization_backend.cpp
@@ -74,7 +77,7 @@ target_link_libraries(glim_localization PUBLIC
   glim::glim
   gtsam_points::gtsam_points
 )
-target_link_libraries(glim_localization PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(glim_localization PRIVATE nlohmann_json::nlohmann_json OpenMP::OpenMP_CXX)
 add_library(glim_localization::glim_localization ALIAS glim_localization)
 
 # GLIM loads this by so_name with dlopen, so the file name is fixed on every platform.

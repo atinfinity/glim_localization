@@ -22,9 +22,10 @@ SOFTWARE.
 
 ---
 
-Portions of this software are derived from GLIM (https://github.com/koide3/glim)
-and glim_ros2 (https://github.com/koide3/glim_ros2), which are distributed under
-the following license:
+Portions of this software are derived from GLIM (https://github.com/koide3/glim),
+glim_ros2 (https://github.com/koide3/glim_ros2) and gtsam_points
+(https://github.com/koide3/gtsam_points), which are distributed under the
+following license:
 
 MIT License
 
