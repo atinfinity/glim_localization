@@ -1,0 +1,205 @@
+<?xml version="1.0"?>
+<!--
+  The yard of sim_eval_yard.sdf (the same pieces, ground and perimeter walls, so the same map), with a different
+  scripted run: a ladder of fast yaw rates (docs/sim_eval.md, "Fast rotation"; issue 145). Select it with
+  SIM_WORLD=sim_eval_yard_spin and SIM_DURATION=105.
+
+  Profile, east along y = 4 in the structured west and middle part of the yard (x < 33 m): hold 2 s, 0 -> 1 m/s over
+  2 s, 3 s at 1 m/s; then four steps with the peak yaw rate A = 0.5, 1, 2 and 3 rad/s, in this order. Each step is a
+  stop over 1 s, a spin in place (a bump of amplitude A over 4 pi / A s: one full turn), a hold of 4 s, 0 -> 1 m/s
+  over 1 s, a shake while driving at 1 m/s (a sine of amplitude A, 2 cycles in 2 s: zero net yaw, the rate reverses
+  every 0.5 s; to the left first in steps 1 and 3, to the right first in steps 2 and 4, so that the sideways shifts
+  of the shakes, 0.2 to 0.9 m, cancel in part) and 3 s at 1 m/s. The run ends with a stop over 1 s and a hold to 105 s. The heading is +x again after
+  every spin and every shake.
+
+  The LiDAR scans are instantaneous (gpu_lidar has no per-point time), so the run tests large rotations between scans
+  and the initial guess of each method, not motion distortion. scripts/tests/test_sim_world.py integrates the path,
+  requires 2 m to every piece and checks the run against the gates of sim/scripts/check_data.py.
+  The rig has no collision. The world frame is the map frame.
+-->
+<sdf version="1.9">
+  <world name="sim_eval_yard_spin">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <!-- 0: run as fast as possible. Simulation time does not depend on wall time. -->
+      <real_time_factor>0</real_time_factor>
+    </physics>
+    <gravity>0 0 -9.80665</gravity>
+    <scene>
+      <shadows>false</shadows>
+    </scene>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <model name="ground">
+      <static>true</static>
+      <pose>30 20 0 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>70 50</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>70 50</size></plane></geometry>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Perimeter walls, 3 m high, 2.5 m thick. -->
+    <model name="wall_south">
+      <static>true</static>
+      <pose>30 -1.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>65 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>65 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_north">
+      <static>true</static>
+      <pose>30 41.25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>65 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>65 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-1.25 20 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 40 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 40 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_east">
+      <static>true</static>
+      <pose>61.25 20 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 40 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 40 3</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Blocks and wall pieces (every thickness at least 2.5 m). -->
+    <model name="block_a">
+      <static>true</static>
+      <pose>18 15 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>14 8 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>14 8 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="block_b">
+      <static>true</static>
+      <pose>31 18 1.5 0 0 0.3</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>6 10 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>6 10 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="block_c">
+      <static>true</static>
+      <pose>20 36.5 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>6 4 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>6 4 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_piece_a">
+      <static>true</static>
+      <pose>8 30.5 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>10 2.5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>10 2.5 3</size></box></geometry></visual>
+      </link>
+    </model>
+    <model name="wall_piece_b">
+      <static>true</static>
+      <pose>12 36 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>2.5 5 3</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>2.5 5 3</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Pillars and a low box. -->
+    <model name="pillar_a">
+      <static>true</static>
+      <pose>30 8 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.5</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.5</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_b">
+      <static>true</static>
+      <pose>36 27 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.5</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.5</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="pillar_c">
+      <static>true</static>
+      <pose>6 12 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.4</radius><length>3</length></cylinder></geometry></visual>
+      </link>
+    </model>
+    <model name="low_box">
+      <static>true</static>
+      <pose>20 28 0.3 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>1 1 0.6</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>1 1 0.6</size></box></geometry></visual>
+      </link>
+    </model>
+
+    <!-- Sensor rig and the scripted trajectory (105 s). A bump of amplitude A over 4 pi / A s turns 360 deg. -->
+    <include>
+      <uri>model://sim_eval_rig</uri>
+      <name>rig</name>
+      <pose>4 4 1 0 0 0</pose>
+      <plugin filename="ScriptedMotion" name="sim_eval::ScriptedMotion">
+        <joint_x>joint_x</joint_x>
+        <joint_y>joint_y</joint_y>
+        <joint_yaw>joint_yaw</joint_yaw>
+        <pose_link>imu_link</pose_link>
+        <pose_topic>/sim_eval/imu_pose</pose_topic>
+        <pose_rate>100</pose_rate>
+        <segment duration="2" v0="0" v1="0"/>
+        <segment duration="2" v0="0" v1="1"/>
+        <segment duration="3" v0="1" v1="1"/>
+        <segment duration="1" v0="1" v1="0"/>
+        <segment duration="25.1327412" v0="0" v1="0" w="bump" w_amp="0.5"/>
+        <segment duration="4" v0="0" v1="0"/>
+        <segment duration="1" v0="0" v1="1"/>
+        <segment duration="2" v0="1" v1="1" w="sine" w_amp="0.5" w_cycles="2"/>
+        <segment duration="3" v0="1" v1="1"/>
+        <segment duration="1" v0="1" v1="0"/>
+        <segment duration="12.5663706" v0="0" v1="0" w="bump" w_amp="1"/>
+        <segment duration="4" v0="0" v1="0"/>
+        <segment duration="1" v0="0" v1="1"/>
+        <segment duration="2" v0="1" v1="1" w="sine" w_amp="-1" w_cycles="2"/>
+        <segment duration="3" v0="1" v1="1"/>
+        <segment duration="1" v0="1" v1="0"/>
+        <segment duration="6.2831853" v0="0" v1="0" w="bump" w_amp="2"/>
+        <segment duration="4" v0="0" v1="0"/>
+        <segment duration="1" v0="0" v1="1"/>
+        <segment duration="2" v0="1" v1="1" w="sine" w_amp="2" w_cycles="2"/>
+        <segment duration="3" v0="1" v1="1"/>
+        <segment duration="1" v0="1" v1="0"/>
+        <segment duration="4.1887902" v0="0" v1="0" w="bump" w_amp="3"/>
+        <segment duration="4" v0="0" v1="0"/>
+        <segment duration="1" v0="0" v1="1"/>
+        <segment duration="2" v0="1" v1="1" w="sine" w_amp="-3" w_cycles="2"/>
+        <segment duration="3" v0="1" v1="1"/>
+        <segment duration="1" v0="1" v1="0"/>
+        <segment duration="4.8289127" v0="0" v1="0"/>
+      </plugin>
+    </include>
+  </world>
+</sdf>

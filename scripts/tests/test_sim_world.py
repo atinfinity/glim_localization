@@ -731,3 +731,158 @@ def test_the_control_is_the_corridor_plus_21_pillars_every_10_m_alternating_on_t
         x0, x1, y0, y1 = boxes[model.get("name")]
         assert (x0 + x1) / 2 == 25 + 10 * k
         assert (y0, y1) == ((1.5, 2.0) if k % 2 == 0 else (-2.0, -1.5))  # on the inner face, 0.5 m into the corridor
+
+
+# --- fast rotation (issue 145) -----------------------------------------------------------------------------------
+
+SPIN = os.path.join(WORLDS, "sim_eval_yard_spin.sdf")
+SPIN_RATES = (0.5, 1.0, 2.0, 3.0)  # the peak yaw rate of each step [rad/s], in the order of the run
+SPIN_STEP = ("stop", "spin", "hold", "start", "shake", "cruise")  # the six segments of a step
+
+
+def spin_phases(segments):
+    """name -> (start, end) [s] of every segment of the run by simulation time: P0 (the first three), then
+    <kind><k> for step k = 1..4 and kind in SPIN_STEP, then stop5 and end."""
+    names = ["p0_hold", "p0_start", "p0_cruise"] + [f"{kind}{k}" for k in range(1, 5) for kind in SPIN_STEP] + ["stop5", "end"]
+    assert len(names) == len(segments)
+    out, t = {}, 0.0
+    for name, s in zip(names, segments):
+        out[name] = (t, t + s[0])
+        t += s[0]
+    return out
+
+
+def test_the_spin_world_is_the_yard_with_another_run_selected_with_one_thread():
+    assert select(SIM_WORLD="sim_eval_yard_spin")[:2] == (0, ["sim_eval_yard_spin", "1"])
+    yard, spin = world(YARD), world(SPIN)
+    assert spin.get("name") == "sim_eval_yard_spin"
+    assert [ET.tostring(m) for m in yard.findall("model")] == [ET.tostring(m) for m in spin.findall("model")]  # the same map
+    assert ET.tostring(yard.find("physics")) == ET.tostring(spin.find("physics"))
+    assert [p.get("filename") for p in yard.findall("plugin")] == [p.get("filename") for p in spin.findall("plugin")]
+    for key in ("uri", "name", "pose"):
+        assert yard.find("include/" + key).text == spin.find("include/" + key).text
+    yard_plugin, _ = motion(YARD)
+    spin_plugin, _ = motion(SPIN)
+    for key in ("joint_x", "joint_y", "joint_yaw", "pose_link", "pose_topic", "pose_rate"):
+        assert yard_plugin.find(key).text == spin_plugin.find(key).text
+
+
+def test_the_spin_run_is_a_ladder_of_four_rates_with_a_full_turn_and_a_shake_each_in_105_s():
+    _, segments = motion(SPIN)
+    assert sum(s[0] for s in segments) == pytest.approx(105.0, abs=1e-6)  # SIM_DURATION=105 runs all of it
+    assert segments[:3] == [(2, 0, 0, None, 0, 1), (2, 0, 1, None, 0, 1), (3, 1, 1, None, 0, 1)]
+    for k, rate in enumerate(SPIN_RATES):
+        stop, spin, hold, start, shake, cruise = segments[3 + 6 * k: 9 + 6 * k]
+        assert [s[1:4] for s in (stop, hold, start, cruise)] == [(1, 0, None), (0, 0, None), (0, 1, None), (1, 1, None)]
+        assert (stop[0], hold[0], start[0], cruise[0]) == (1, 4, 1, 3)
+        # a spin in place: peak rate A, one full turn (w_amp * duration / 2)
+        assert spin[1:5] == (0, 0, "bump", rate) and spin[4] * spin[0] / 2 == pytest.approx(2 * math.pi, abs=1e-6)
+        # a shake at 1 m/s: a sine of amplitude A, two whole cycles in 2 s (zero net yaw), left first in steps 1 and 3
+        assert shake == (2, 1, 1, "sine", rate if k % 2 == 0 else -rate, 2)
+    assert segments[27][:4] == (1, 1, 0, None) and segments[28][1:4] == (0, 0, None) and len(segments) == 29
+
+
+def test_the_spin_phases_by_time():
+    """The phase table that the rule of the progress entry (2026-12-02-sim-rotation) uses, written down here."""
+    ph = spin_phases(motion(SPIN)[1])
+    expect = {"spin1": (8.0, 33.1327), "shake1": (38.1327, 40.1327), "cruise1": (40.1327, 43.1327),
+              "spin2": (44.1327, 56.6991), "shake2": (61.6991, 63.6991), "cruise2": (63.6991, 66.6991),
+              "spin3": (67.6991, 73.9823), "shake3": (78.9823, 80.9823), "cruise3": (80.9823, 83.9823),
+              "spin4": (84.9823, 89.1711), "shake4": (94.1711, 96.1711), "cruise4": (96.1711, 99.1711), "end": (100.1711, 105.0)}
+    for name, (t0, t1) in expect.items():
+        assert ph[name] == (pytest.approx(t0, abs=1e-4), pytest.approx(t1, abs=1e-4)), name
+    for k in range(1, 5):
+        assert ph[f"hold{k}"][1] - ph[f"hold{k}"][0] == 4 and ph[f"hold{k}"][0] == ph[f"spin{k}"][1]
+
+
+def test_the_spin_path_stays_in_the_structured_part_and_keeps_2_m_from_every_piece():
+    _, segments = motion(SPIN)
+    start = [float(v) for v in world(SPIN).find("include/pose").text.split()]
+    points = integrate(segments, start[0], start[1])
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    # east along y = 4, shifted sideways by the shakes, west of the open area (x > 44 m)
+    assert 4 <= min(xs) and max(xs) < 34 and 3 < min(ys) and max(ys) < 5
+    for name, x0, x1, y0, y1, _ in footprints(SPIN):
+        g = min(math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)) for x, y in points[::10])
+        assert g > 2.0, (name, g)
+    # every spin is in place
+    ph = spin_phases(segments)
+    for k in range(1, 5):
+        t0, t1 = ph[f"spin{k}"]
+        a, b = points[int(round(t0 / 0.01))], points[int(round(t1 / 0.01)) - 1]
+        assert math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-3
+
+
+# The run against the IMU gates of sim/scripts/check_data.py, before any recording (the corridor's first recording
+# failed its gyro gate by design). The rig model of a 1 ms physics step: the joint velocities of the profile at t,
+# the yaw read before the step; the IMU at the yaw axis (so a spin adds no centripetal force) with the rig's noise.
+# `lag_ms` shifts the IMU samples against their stamps, the one unknown of a recording.
+
+def rig_model(segments, x0, y0, lag_ms=0, seed=1, duration=None):
+    """(imu rows [t, acc xyz, gyro xyz] at 200 Hz, ground truth rows [t, x y z, qx qy qz qw] at 100 Hz), like the dataset."""
+    import random
+    dt = 0.001
+    total = duration if duration is not None else sum(s[0] for s in segments)
+    starts = [sum(s[0] for s in segments[:i]) for i in range(len(segments))]
+
+    def profile(t):  # (v, dv/dt, w) as in ScriptedMotion::Profile
+        for (d, v0, v1, shape, amp, cycles), t0 in zip(segments, starts):
+            if t0 <= t < t0 + d:
+                s = (t - t0) / d
+                v = v0 + (v1 - v0) * 0.5 * (1 - math.cos(math.pi * s))
+                dv = (v1 - v0) * 0.5 * math.pi * math.sin(math.pi * s) / d
+                w = {None: 0.0, "bump": amp * 0.5 * (1 - math.cos(2 * math.pi * s)), "sine": amp * math.sin(2 * math.pi * cycles * s)}[shape]
+                return v, dv, w
+        return 0.0, 0.0, 0.0
+
+    n = int(round(total / dt))
+    x, y, yaw = x0, y0, 0.0
+    poses, rates = [], []
+    for i in range(n + 1 + max(lag_ms, 0)):
+        poses.append((x, y, yaw))
+        v, dv, w = profile(i * dt)
+        rates.append((v, dv, w))
+        x += v * math.cos(yaw) * dt
+        y += v * math.sin(yaw) * dt
+        yaw += w * dt
+    rng = random.Random(seed)
+    imu = []
+    for ms in [1] + list(range(5, n + 1, 5)):
+        v, dv, w = rates[max(ms + lag_ms, 0)]
+        imu.append([ms * dt, dv + rng.gauss(0, 0.02), v * w + rng.gauss(0, 0.02), 9.80665 + rng.gauss(0, 0.02),
+                    rng.gauss(0, 0.002), rng.gauss(0, 0.002), w + rng.gauss(0, 0.002)])
+    gt = [[ms * dt, poses[ms][0], poses[ms][1], 1.0, 0.0, 0.0, math.sin(poses[ms][2] / 2), math.cos(poses[ms][2] / 2)]
+          for ms in range(0, n + 1, 10)]
+    return imu, gt
+
+
+def check_imu_of(path, lag_ms=0):
+    pytest.importorskip("scipy")
+    import numpy as np
+    import check_data
+    _, segments = motion(path)
+    start = [float(v) for v in world(path).find("include/pose").text.split()]
+    imu, gt = rig_model(segments, start[0], start[1], lag_ms)
+    return check_data.check_imu(np.array(imu), np.array(gt), 2.0, 200.0, 100.0)
+
+
+def test_the_rig_model_reproduces_the_imu_checks_of_the_room_recordings():
+    """The recordings so far have a gyro z rmse of 0.0005 to 0.0007 rad/s (room 0.0007, yard and corridor 0.0005) and a
+    horizontal acc rmse of 0.0062 to 0.0064 m/s^2. On the room's run the model gives that for a lag of -2 to -1 ms or of -5.5 to -4 ms (the check's even-length moving averages
+    shift the IMU and the ground truth by different half windows, so the model's best lag is not 0)."""
+    for lag_ms in (-5, -2, -1):
+        result = check_imu_of(ROOM, lag_ms)
+        assert result["ok"]
+        assert 0.0003 < result["gyro_z"]["rmse_rad_s"] < 0.0009 and 0.0058 < result["horizontal_acc"]["rmse_m_s2"] < 0.0068
+    assert check_imu_of(ROOM, 4)["gyro_z"]["rmse_rad_s"] > 0.0015  # outside those lags the room would not match
+
+
+@pytest.mark.parametrize("lag_ms", [-8, -5, -2, -1, 0, 2, 4])
+def test_the_spin_run_passes_the_imu_checks_from_8_ms_before_to_4_ms_after_the_lags_of_the_room(lag_ms):
+    result = check_imu_of(SPIN, lag_ms)
+    assert result["ok"] and result["gyro_z"]["gt_max_abs_rad_s"] > 2.9 and result["horizontal_acc"]["gt_max_m_s2"] > 2.5
+
+
+def test_the_spin_run_would_fail_the_gyro_check_with_a_lag_6_ms_beyond_the_room():
+    """The margin is finite: the test above would catch a run whose rates or reversals were too fast for check_data."""
+    assert not check_imu_of(SPIN, 6)["gyro_z"]["ok"]
