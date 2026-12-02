@@ -3,6 +3,11 @@
 - **Change**: documentation only. Offline bisection of the gap between the ROS 2 node runs of the [corridor benchmark session](2026-12-03-sim-corridor-results.md) ([#180](https://github.com/atinfinity/glim_localization/pull/180)) and the one-thread offline replay in the control world (`corr_feat`). No code, no rule, no threshold changed; the plan below was fixed in the issue before the first run and nothing was tuned after a result. One sentence in [status.md](../status.md#limitations).
 - **Result**: two differences are each sufficient on their own. Two preprocess threads (the shipped value) reproduce the node's failure with every cloud replayed (3 of 3; with odometry threads also at 2, 5 of 5), and with one thread, dropping exactly the clouds one node run had no pose for reproduces it for 4 of the 6 runs. Two odometry threads alone, `global_shutter_lidar` and the initial pose source do not change the trajectory.
 
+> [!NOTE]
+> **Note of 2026-12-03 ([#183](https://github.com/atinfinity/glim_localization/issues/183), [entry](2026-12-03-sampler-redraw.md)).** The reference replay's recovery is one favourable draw of the random grid sampler: with one thread, 2 of 10 new draws recover in C, and with two preprocess threads 0 of 10. Two readings below are corrected there. The text is left as written.
+> - The eight 2-thread runs (E2, E2b preprocess 2) are about **one correlated draw** with small race jitter (all +198 to +241 mm in e_x at the end of A, all leaving at x 75 to 76 m), not 8 independent redraws.
+> - E3 **mixes a redraw with missing data**: a cloud that is never preprocessed does not advance the sampler's RNG, so every later cloud is sampled differently. E3 does not show that dropped clouds alone are sufficient.
+
 ## Plan (copied from the issue before the first run)
 
 All CPU offline replays on an arm64 machine, control world only, one change per step against a byte-reproducible reference; stop at the first step that reproduces (E3 runs regardless).
