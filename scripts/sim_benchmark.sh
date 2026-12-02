@@ -45,6 +45,9 @@
 # SIM_BENCH_INIT_OFFSETS=<case,case|all> runs every method from wrong initial poses (cases of sim/scripts/bench_init.py;
 # `exact`, the control, is added), for run k, for each case, for each method: bench/offsets/<case>/<method>/run<k>,
 # benchmark_offsets.json and .md. Not with maps. Unset or empty, nothing changes.
+# SIM_BENCH_METHODS=<method,method> replaces the methods glim,lidarloc,lidarloc_noimu (in this order) by a comma list of
+# glim, glim_m2, glim_r, glim_k (the scan loss arms of bench_run.sh), lidarloc and lidarloc_noimu, in the order of every
+# round; glim must be in it, each name once. glim_gpu is not in the list (SIM_BENCH_GPU). Unset or empty, nothing changes.
 # COMPOSE_PROJECT_NAME selects the compose project (its volumes); the default is glim_localization_sim.
 set -euo pipefail
 
@@ -75,6 +78,19 @@ offsets="${SIM_BENCH_INIT_OFFSETS:-}"
 if [[ -n "${offsets}" ]]; then
   [[ -z "${maps}" ]] || { echo "sim_benchmark: SIM_BENCH_INIT_OFFSETS is not for changed or prepared maps" >&2; exit 2; }
   offsets="$(python3 "${repo_root}/sim/scripts/bench_init.py" check "${offsets}")" || exit "$?"
+fi
+methods=(glim lidarloc lidarloc_noimu)
+if [[ -n "${SIM_BENCH_METHODS:-}" ]]; then
+  [[ "${SIM_BENCH_METHODS}" =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] \
+    || { echo "sim_benchmark: SIM_BENCH_METHODS must be a comma list of methods" >&2; exit 2; }
+  IFS=, read -r -a methods <<< "${SIM_BENCH_METHODS}"
+  seen=,
+  for method in "${methods[@]}"; do
+    [[ ",glim,glim_m2,glim_r,glim_k,lidarloc,lidarloc_noimu," == *",${method},"* && "${seen}" != *",${method},"* ]] \
+      || { echo "sim_benchmark: SIM_BENCH_METHODS: ${method} is not a method of the list or is there twice" >&2; exit 2; }
+    seen+="${method},"
+  done
+  [[ "${seen}" == *,glim,* ]] || { echo "sim_benchmark: SIM_BENCH_METHODS must have glim (the shipped config)" >&2; exit 2; }
 fi
 # shellcheck source=scripts/bench_session.sh
 source "${repo_root}/scripts/bench_session.sh"
@@ -160,7 +176,6 @@ packages() {  # <image>: "package version" lines
 }
 dev_image="${GLIM_LOC_IMAGE:-glim_localization:dev}"
 baseline_image="${GLIM_LOC_BASELINE_IMAGE:-glim_localization:baseline-lidarloc}"
-methods=(glim lidarloc lidarloc_noimu)
 [[ "${gpu}" != 1 ]] || methods+=(glim_gpu)  # last: the CPU methods keep their predecessors in every round
 dirty=false
 [[ -n "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]] && dirty=true
@@ -240,8 +255,8 @@ run_method() {  # <method> <run> [variant, or the initial offset]
     failure="nothing was run"
     gpu_idle || return 1
     run "${local_ros[@]}" loc-cuda sim/scripts/bench_run.sh "${out}" glim_gpu "${k}" "$@" || rc=$?
-  elif [[ "${method}" == glim ]]; then
-    run "${local_ros[@]}" loc sim/scripts/bench_run.sh "${out}" glim "${k}" "$@" || rc=$?
+  elif [[ "${method}" == glim* ]]; then  # glim and the arms of SIM_BENCH_METHODS
+    run "${local_ros[@]}" loc sim/scripts/bench_run.sh "${out}" "${method}" "${k}" "$@" || rc=$?
   else
     run baseline sim/scripts/bench_run.sh "${out}" "${method}" "${k}" "$@" || rc=$?
   fi

@@ -191,7 +191,7 @@ Before **every** run (with or without maps, [`scripts/bench_session.sh`](https:/
 
 `host.json` gets the 1, 5 and 15 minute load before and after **every** run (`loads`: method, run, variant or null, before, after); a run that failed has no entry, a run that was not started has `before` (the last reading) and `status`. The load is that of the whole host, read on the host; it says nothing about which process caused it, and a job that starts and ends inside one run is seen only through the `after` reading.
 
-Nothing here changes the QoS of any method: the benchmark keeps the shipped settings (glim_localization reads `points_qos` of its `config_ros.json`, `sensor_data` in the shipped files, and the benchmark does not override it), against a reliable player. Why a cloud can be lost with that, and a reliable row, are for [#129](https://github.com/atinfinity/glim_localization/issues/129).
+Nothing here changes the QoS of any method: the benchmark keeps the shipped settings (glim_localization reads `points_qos` of its `config_ros.json`, `sensor_data` in the shipped files, and the benchmark does not override it), against a reliable player. Only the methods `glim_r` and `glim_k` of the [scan loss arms](#scan-loss-arms) change it, each in its own row. Why a cloud can be lost with that, and a reliable row, are for [#129](https://github.com/atinfinity/glim_localization/issues/129).
 
 ### Changed maps
 
@@ -232,6 +232,22 @@ scripts/sim_benchmark.sh <name> 3 sdf,dump,dump_pcd
 - **Runs** go to `bench/offsets/<case>/<method>/run<k>`. `bench_run.sh` refuses (exit 2) a run with an offset beside runs without one, the other way round, and a case that `host.json` does not list; `compare_methods.py` refuses such a directory too.
 - **Recovery** of a run, first match, from the first scan to the end of the bag: `error`; `no_pose` (fewer than 2 poses); `stopped` (the node is gone or its last pose is more than 1.0 s before the last scan); `wrong` (no pose from which every later pose is within 0.1 m and 1 deg, or the first such pose, "settled at", is later than 25 s); `incomplete` (from there on fewer than 90 % of the scans have a pose); `recovered`. A run that recovers and is lost again is `wrong`. The table (`benchmark_offsets.md`) has the counts over the runs and the settle time of the recovered ones, never a majority. A first pose up to 25 s late shows only in the settle time, because the 90 % is counted from there; a later one makes the run `wrong`. For every `wrong` run it also has the time of the last bad pose (or `none`) and the number of bad poses after 25 s (`last_bad_s`, `bad_after_25s` in the JSON): report only, to tell a late single bad pose from a wrong convergence.
 - **Session:** the rules below with `exact` as the control instead of `same`. The shifted control must also be `wrong` against a ground truth 0.5 m off; if it FAILED the session is not accepted, although the `Session:` line can say valid. 4 methods, 6 cases and 3 runs are 72 runs: 7430 s in the [session above](#results-wrong-initial-pose), with the build steps (54 runs without the GPU: about 1.5 hours, estimated, not measured).
+
+### Scan loss arms
+
+`SIM_BENCH_METHODS=glim,glim_m2,glim_r,glim_k scripts/sim_benchmark.sh <name> 3 sdf,dump,dump_pcd` runs glim_localization with the CPU odometry in four settings ([#159](https://github.com/atinfinity/glim_localization/issues/159)), each a method with its own row:
+
+| Method | Arm | Change against the shipped config |
+| --- | --- | --- |
+| `glim` | S | none |
+| `glim_m2` | M2 | `map_max_submaps` 2 (5 shipped): less work per scan, the transport as shipped |
+| `glim_r` | R | `"points_qos": { "profile": "sensor_data", "reliability": "reliable", "depth": 5 }`: the transport, the work as shipped |
+| `glim_k` | K | `"points_qos": { "profile": "sensor_data", "history": "keep_last", "depth": 20 }`: a longer queue only |
+
+- **`SIM_BENCH_METHODS`** is a comma list of `glim`, `glim_m2`, `glim_r`, `glim_k`, `lidarloc` and `lidarloc_noimu`, in the order of every round; `glim` must be in it, each name once, anything else exits 2 before anything is built. It replaces the default `glim,lidarloc,lidarloc_noimu`, so a list without `lidarloc` has no NDT row; `host.json` lists the methods. `glim_gpu` is not in the list (`SIM_BENCH_GPU=1` adds it last). Unset or empty, nothing changes.
+- **The settings** are one table (`ARMS` of [`sim/scripts/ros_config.py`](https://github.com/atinfinity/glim_localization/blob/main/sim/scripts/ros_config.py), `--arm S|M2|R|K`, CPU odometry only). `config/arm_ref.json` of each arm run holds the arm and the two values read back from the files the node was given; `compare_methods.py` makes a run of an arm without the values of its arm, or a run of another method with that file, an `error`. The player stays reliable, so `glim_r` gets a matching publisher.
+- **What is reported** per run is that of every glim_localization row: not received (the node's own count), scans with a pose, latency median and p95, tiles used (with `--gt`, so on prepared maps), ATE, CPU per scan and as a percentage of one core, peak RSS. There is no busy share (callback time over run time) of the node; CPU per scan and the percentage of a core stand for it.
+- **Session:** the rules [below](#session-validity), with every method on the control. Four arms on three maps with 3 runs are 36 runs. Without NDT, `dump_pcd` is a second map of the same points, not a control of NDT.
 
 ### Session validity
 

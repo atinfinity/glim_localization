@@ -25,7 +25,7 @@ CASES = {  # name: (dx [m], dy [m], yaw [deg])
     "yaw_30": (0.0, 0.0, 30.0),
     "cross_x0p5_yaw10": (0.5, 0.0, 10.0),
 }
-METHODS = ("glim", "glim_gpu", "lidarloc", "lidarloc_noimu")
+METHODS = ("glim", "glim_gpu", "glim_m2", "glim_r", "glim_k", "lidarloc", "lidarloc_noimu")
 FIELDS = ("x", "y", "z", "qx", "qy", "qz", "qw")
 
 
