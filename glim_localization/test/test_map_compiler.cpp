@@ -767,15 +767,20 @@ std::map<std::string, std::string> read_tree(const fs::path& root) {
 TEST_F(MapCompilerTest, NumThreadsIsUsedForPcdAndRecomputedCovariances) {
   const fs::path pcd = dir_ / "cloud.pcd";
   write_synthetic_pcd(pcd.string(), make_synthetic_world_points(params_), PcdEncoding::Binary);
-  // The number reaches the compile: the log names the value that the covariance estimation gets.
-  ASSERT_EQ(compile(pcd, dir_ / "three", "--grid-size 1000 --num-threads 3"), 0) << last_log();
-  EXPECT_NE(last_log().find("voxel grid: 1 thread, covariances: 3 thread(s)"), std::string::npos) << last_log();
-  ASSERT_EQ(compile(pcd, dir_ / "one", "--grid-size 1000 --num-threads 1"), 0) << last_log();
-  EXPECT_NE(last_log().find("voxel grid: 1 thread, covariances: 1 thread(s)"), std::string::npos) << last_log();
+  // The number reaches the compile: the log names the values that the voxel grid and the covariance estimation get.
+  // The voxel grid logs the count it got itself ("... with N thread(s)"), so a call site that passes another value fails.
+  ASSERT_EQ(compile(pcd, dir_ / "three", "--grid-size 1000 --voxel-size 0.1 --num-threads 3"), 0) << last_log();
+  EXPECT_NE(last_log().find("voxel grid: 3 thread(s), covariances: 3 thread(s)"), std::string::npos) << last_log();
+  EXPECT_NE(last_log().find(" with 3 thread(s)"), std::string::npos) << last_log();
+  ASSERT_EQ(compile(pcd, dir_ / "one", "--grid-size 1000 --voxel-size 0.1 --num-threads 1"), 0) << last_log();
+  EXPECT_NE(last_log().find("voxel grid: 1 thread(s), covariances: 1 thread(s)"), std::string::npos) << last_log();
+  EXPECT_NE(last_log().find(" with 1 thread(s)"), std::string::npos) << last_log();
   // Without the option the default stays the number of hardware threads.
-  ASSERT_EQ(compile(pcd, dir_ / "default", "--grid-size 1000"), 0) << last_log();
-  const std::string expected = "voxel grid: 1 thread, covariances: " + std::to_string(std::max(1u, std::thread::hardware_concurrency())) + " thread(s)";
+  ASSERT_EQ(compile(pcd, dir_ / "default", "--grid-size 1000 --voxel-size 0.1"), 0) << last_log();
+  const std::string hardware = std::to_string(std::max(1u, std::thread::hardware_concurrency()));
+  const std::string expected = "voxel grid: " + hardware + " thread(s), covariances: " + hardware + " thread(s)";
   EXPECT_NE(last_log().find(expected), std::string::npos) << last_log();
+  EXPECT_NE(last_log().find(" with " + hardware + " thread(s)"), std::string::npos) << last_log();
 
   ASSERT_EQ(compile(input_, dir_ / "recomputed", "--recompute-covariances --num-threads 2"), 0) << last_log();
   EXPECT_NE(last_log().find("recomputing the covariances with 2 thread(s)"), std::string::npos) << last_log();
@@ -825,8 +830,8 @@ TEST_F(MapCompilerTest, OneThreadCompilesTheSameInputToTheSameFiles) {
 }
 
 // The files do not depend on the thread count. 200000 points, about 16 per voxel, so the voxel grid averages 196 blocks
-// of 1024 sorted points; with several threads their order in the output changes. With the grid on several threads this
-// failed every time on 2, 4 and 8 CPUs, but not on one CPU, where the threads run one after the other.
+// of 1024 sorted points; gtsam_points::voxelgrid_sampling with several threads changes their order in the output. With
+// that grid this failed every time on 2, 4 and 8 CPUs, but not on one CPU, where the threads run one after the other.
 TEST_F(MapCompilerTest, TheFilesDoNotDependOnTheThreadCount) {
   std::mt19937 mt(106);  // Its raw output is the same everywhere, unlike that of the distributions
   const auto uniform = [&mt] { return mt() / 4294967296.0; };
