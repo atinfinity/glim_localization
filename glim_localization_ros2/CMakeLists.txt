@@ -142,6 +142,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_points_qos_watch test/test_points_qos_watch.cpp)
   target_include_directories(test_points_qos_watch PRIVATE include)
 
+  # No ROS: when the R2 node warns that it loses point clouds (#184)
+  ament_add_gtest(test_missing_cloud_watch test/test_missing_cloud_watch.cpp)
+  target_include_directories(test_missing_cloud_watch PRIVATE include)
+
   # No ROS: the state of the /diagnostics entry of ~/relocalize (R2)
   ament_add_gtest(test_relocalize_report test/test_relocalize_report.cpp)
   target_include_directories(test_relocalize_report PRIVATE include)

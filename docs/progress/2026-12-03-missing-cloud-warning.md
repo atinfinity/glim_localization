@@ -1,0 +1,8 @@
+# Warning on point clouds missing by stamp ([#184](https://github.com/atinfinity/glim_localization/issues/184))
+
+- **Change**: the R2 node logs a throttled WARN when it loses point clouds after the first one. `MissingCloudWatch` (`glim_localization_ros2/include/glim_localization_ros2/missing_cloud_watch.hpp`, plain C++) takes the `received` and `missing_by_stamp` counts of the `glim_localization: input` entry every 0.1 s (drain timer) and warns when, over the last 30 s, the missing scans are more than 2 % of the received and missing ones and at least 5; then not again for 60 s. A new activation resets it. The warning names the topic, the counts, the subscription QoS and the two remedies of [ros2.md](../ros2.md#r2-lifecycle-node-deployment).
+- **Decisions**:
+  - Threshold: the default `points_qos` lost 20, 47 and 34 of 601 clouds (3.3 to 7.8 %) in the [#129 benchmark](2026-12-01-points-qos-experiment.md), the remedies none. 2 % is 1.6 times under the lowest loss; the minimum of 5 keeps one or a few dropped scans silent, also early in a run. The 30 s window holds 300 scans at 10 Hz, enough to see a 2 % share; 60 s between warnings keeps the log readable.
+  - The default `points_qos` stays best effort: a reliable subscription receives nothing from a best effort publisher.
+  - R2 only: R1 subscribes in GLIM, and counting there would need a change to glim_ros2.
+- **Verification**: `test_missing_cloud_watch` (no ROS): no loss and loss under 2 % or under 5 scans stay silent, the lowest default loss warns once in the first 30 s and then once a minute, old loss leaves the window, a new activation and counts that go back start afresh.

@@ -71,6 +71,7 @@
 #include "glim_localization_ros2/input_report.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
 #include "glim_localization_ros2/map_publisher.hpp"
+#include "glim_localization_ros2/missing_cloud_watch.hpp"
 #include "glim_localization_ros2/points_qos_watch.hpp"
 #include "glim_localization_ros2/relocalize_report.hpp"
 #include "glim_localization_ros2/wheel_odom_input.hpp"
@@ -473,6 +474,7 @@ private:
       std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
       relocalize_report_.on_activate(steady_now_ns());
       input_report_.on_activate();
+      missing_cloud_watch_.on_activate();
       // Logs each change of its matched subscribers, as subscribe() does: a reliable publisher
       // sends nothing to a reader it has not matched, so the launch tests wait for this line
       rclcpp::PublisherOptions options;
@@ -530,6 +532,7 @@ private:
           }
           report_relocalize_state(false);
           report_input(false);
+          check_missing_clouds();
     });
   }
 
@@ -599,6 +602,38 @@ private:
           "compatible with it", topic.c_str(), points_qos_watch_.no_cloud_after(), sub_str.c_str(),
           publisher_qos.c_str());
     }
+  }
+
+  /// Called by the drain timer: a throttled warning while the clouds missing by stamp exceed the
+  /// share of MissingCloudWatch (#184). The /diagnostics entry has the counts; the default
+  /// points_qos (best effort) lost 3 to 8 % of large clouds in the benchmark (docs/ros2.md)
+  void check_missing_clouds()
+  {
+    if (!points_sub_) {
+      return;
+    }
+    MissingCloudWatch::Result result;
+    {
+      std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
+      const auto snapshot = input_report_.snapshot();
+      result = missing_cloud_watch_.update(
+        steady_now_ns() * 1e-9, snapshot.received, snapshot.missing_by_stamp);
+    }
+    if (!result.warn) {
+      return;
+    }
+    const auto sub_qos = points_sub_->get_actual_qos().get_rmw_qos_profile();
+    RCLCPP_WARN(get_logger(),
+        "%s point clouds on %s missing by stamp in the last %.0f s (%s received; warns above "
+        "%.0f %%, at most every %.0f s; counts in the /diagnostics entry 'glim_localization: "
+        "input'). The subscription is %s, depth %zu. If the transport drops them (not the driver): "
+        "set glim_ros.points_qos.reliability to reliable in config_ros.json, which needs a "
+        "reliable publisher (a best effort one then delivers nothing), or use a Fast DDS profile "
+        "with a larger shared memory segment (not under ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST, "
+        "needs room in /dev/shm). See docs/ros2.md",
+        std::to_string(result.missing).c_str(), points_sub_->get_topic_name(), result.span,
+        std::to_string(result.received).c_str(), missing_cloud_watch_.ratio() * 100.0,
+        missing_cloud_watch_.throttle(), qos_str(sub_qos).c_str(), points_qos_->depth());
   }
 
   static std::string qos_str(const rmw_qos_profile_t & qos)
@@ -1044,10 +1079,11 @@ private:
   rclcpp::TimerBase::SharedPtr drain_timer_;
   rclcpp::TimerBase::SharedPtr points_qos_timer_;
   PointsQosWatch points_qos_watch_;
-  std::mutex relocalize_diag_mutex_;  ///< Guards the next three
+  std::mutex relocalize_diag_mutex_;  ///< Guards the next four
   rclcpp::Publisher<DiagnosticArray>::SharedPtr relocalize_diag_pub_;  ///< Both entries
   RelocalizeReport relocalize_report_;
   InputReport input_report_;
+  MissingCloudWatch missing_cloud_watch_;
   rclcpp::TimerBase::SharedPtr autostart_timer_;
 };
 
