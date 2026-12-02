@@ -532,7 +532,7 @@ def session(tmp_path, rec):
                GLIM_LOC_IMAGE="dev", GLIM_LOC_BASELINE_IMAGE="base", GLIM_LOC_CUDA_IMAGE="cuda",
                BENCH_LOADAVG=str(stubs / "loadavg"), BENCH_LOAD_POLL="1")
     for name in ("SIM_BENCH_GPU", "SIM_BENCH_GPU_ALLOW", "SIM_BENCH_LOAD_LIMIT", "SIM_BENCH_LOAD_WAIT",
-                 "SIM_BENCH_EXPECTED_CONTAINERS", "SIM_BENCH_INIT_OFFSETS"):
+                 "SIM_BENCH_EXPECTED_CONTAINERS", "SIM_BENCH_INIT_OFFSETS", "SIM_BENCH_METHODS"):
         env.pop(name, None)
 
     def go(*args, **extra):

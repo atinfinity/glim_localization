@@ -1,13 +1,15 @@
 #!/bin/bash
 # One benchmark run of one method on the Gazebo bag (scripts/sim_benchmark.sh, docs/benchmark.md):
-#   sim/scripts/bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>]
+#   sim/scripts/bench_run.sh <out dir> <glim|glim_gpu|glim_m2|glim_r|glim_k|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>]
 #   sim/scripts/bench_run.sh <out dir> <method> <run> --init-offset <case>
 # glim runs in the development image (glim_localization:dev, after scripts/build_core.sh and
 # scripts/build_colcon.sh), lidarloc and lidarloc_noimu in the baseline image
 # (glim_localization:baseline-lidarloc). glim_gpu (scripts/sim_benchmark.sh with SIM_BENCH_GPU=1) is glim with the GPU
-# odometry, in the CUDA image: it must prove that the GPU module ran (sim/scripts/bench_gpu.py), or there is no run. Needs the sim_eval.sh output in <out> (config, map, map_export.pcd,
-# traj_gt.txt) and the restamped bag in <out>/bench/bag. Writes <out>/bench/<method>/run<run>: the config or
-# the parameters, the logs, and the files of sim/scripts/bench_recorder.py.
+# odometry, in the CUDA image: it must prove that the GPU module ran (sim/scripts/bench_gpu.py), or there is no run.
+# glim_m2, glim_r and glim_k (SIM_BENCH_METHODS) are glim with the settings of a scan loss arm (ros_config.py --arm M2, R, K:
+# map_max_submaps 2, points_qos reliable, keep_last 20); the config has arm_ref.json.
+# Needs the sim_eval.sh output in <out> (config, map, map_export.pcd, traj_gt.txt) and the restamped bag in
+# <out>/bench/bag. Writes <out>/bench/<method>/run<run>: the config or the parameters, the logs, and the files of sim/scripts/bench_recorder.py.
 # With a variant (scripts/sim_benchmark.sh <name> <runs> <maps>) the map and its PCD are those of
 # <out>/bench/maps/<variant> (sim/scripts/bench_maps.py prepare), the run goes to
 # <out>/bench/maps/<variant>/<method>/run<run>, and map_ref.json records the hashes of the files it used.
@@ -21,7 +23,7 @@
 set -eo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-usage="usage: bench_run.sh <out dir> <glim|glim_gpu|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>] | --init-offset <case>"
+usage="usage: bench_run.sh <out dir> <glim|glim_gpu|glim_m2|glim_r|glim_k|lidarloc|lidarloc_noimu> <run> [variant] [--gt <tum>] | --init-offset <case>"
 out="${1:?${usage}}"
 method="${2:?${usage}}"
 run="${3:?${usage}}"
@@ -64,7 +66,7 @@ rm -rf "${dir}"
 mkdir -p "${dir}"
 
 case "${method}" in
-  glim | glim_gpu)
+  glim | glim_gpu | glim_m2 | glim_r | glim_k)
     : "${GLIM_LOC_PYTHON:?GLIM_LOC_PYTHON is not set (glim runs in the dev container)}"
     colcon_setup="${BENCH_COLCON_SETUP:-/ws/build/colcon/install/setup.bash}"  # the variable is for tests
     test -f "${colcon_setup}" || { echo "FAIL: the ROS packages are not built" >&2; exit 1; }
@@ -77,6 +79,8 @@ case "${method}" in
       [[ "$(nvidia-smi -L 2> /dev/null || true)" == "GPU "* ]] || { echo "FAIL: nvidia-smi shows no GPU" >&2; exit 1; }
       config="${dir}/config/gpu"
       gpu_args=(--gpu)
+    elif [[ "${method}" != glim ]]; then  # the arms (ARM_METHODS of ros_config.py)
+      case "${method}" in glim_m2) gpu_args=(--arm M2) ;; glim_r) gpu_args=(--arm R) ;; glim_k) gpu_args=(--arm K) ;; esac
     fi
     env -u PYTHONPATH "${GLIM_LOC_PYTHON}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${dir}/config" \
       ${gpu_args[@]+"${gpu_args[@]}"} ${gt_args[@]+"${gt_args[@]}"} ${init_args[@]+"${init_args[@]}"}

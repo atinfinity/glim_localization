@@ -34,6 +34,8 @@ error, never --gt instead. With `sdf` and without `same` in the session, `sdf` i
 lidarloc cells of that map are not run, the table names the map that has them.
 A run that host.json records twice as "not run: load" was never started: it is left out and the cell shows its n.
 For glim_localization rows "not received" and "received, no pose" come from "input" of resources.json (input_counts).
+A run of glim_m2, glim_r or glim_k (the scan loss arms, ros_config.py ARMS) without config/arm_ref.json holding the settings
+of its arm is an error, and so is that file in a run of another method.
 
   compare_methods.py --offsets --bench <dir> --gt <traj_gt.txt>
 
@@ -64,14 +66,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sim", "scripts"))
 import bench_init  # noqa: E402
 import evaluate  # noqa: E402
+import ros_config  # noqa: E402
 
 LABELS = {
     "glim": "glim_localization",
     "glim_gpu": "glim_localization (GPU)",
+    "glim_m2": "glim_localization, map_max_submaps 2",
+    "glim_r": "glim_localization, points_qos reliable",
+    "glim_k": "glim_localization, points_qos keep_last 20",
     "lidarloc": "lidar_localization_ros2 NDT (IMU, default)",
     "lidarloc_noimu": "lidar_localization_ros2 NDT, no IMU",
 }
-ORDER = ["glim", "glim_gpu", "lidarloc", "lidarloc_noimu"]
+ORDER = ["glim", "glim_m2", "glim_r", "glim_k", "glim_gpu", "lidarloc", "lidarloc_noimu"]
 
 # Limits of the outcome, fixed before any run (docs/benchmark.md); not tuned after results.
 DIVERGED_M, DIVERGED_DEG = 1.0, 10.0
@@ -84,7 +90,7 @@ MAX_NOT_STARTED = 6  # runs not started for load at their first attempt
 MAX_NOT_STARTED_SDF = 4  # the same in a session with the control "sdf" (30 runs, #147)
 TRANSPORT_LOSS_MAX = 1  # scans received without a pose, for "incomplete: transport loss"
 NOT_RUN = "not run: load"  # status in "loads" of host.json
-NODE_INPUT = ("glim", "glim_gpu")  # the methods whose node reports a received count
+NODE_INPUT = ("glim", "glim_gpu", "glim_m2", "glim_r", "glim_k")  # the methods whose node reports a received count
 GT_TOL_S = 0.01
 TRACKED = ("pass", "inaccurate")
 RECOVERIES = ("recovered", "incomplete", "wrong", "stopped", "no_pose", "error")
@@ -322,13 +328,30 @@ def input_counts(record, clouds, num_poses, unmatched_poses):
             no_pose if not_received >= 0 and no_pose >= 0 and not unmatched_poses else None)
 
 
+def arm_problem(run_dir, method):
+    """A run of an arm (glim_m2, glim_r, glim_k) must have the settings of that arm in config/arm_ref.json (ros_config.py
+    --arm, read back from the files the node got); a run of any other method must have no such file."""
+    path = os.path.join(run_dir, "config", "arm_ref.json")
+    arm = ros_config.ARM_METHODS.get(method)
+    if arm is None:
+        return f"config/arm_ref.json in a run of {method}" if os.path.exists(path) else None
+    try:
+        with open(path) as handle:
+            ref = json.load(handle)
+    except (OSError, ValueError):
+        return f"no readable config/arm_ref.json for {method}"
+    if ref != dict(arm=arm, **ros_config.ARMS[arm]):
+        return f"config/arm_ref.json does not hold the settings of arm {arm}: {ref}"
+    return None
+
+
 def run_metrics(run_dir, gt, settle_s, stamp_tol_ns, method=None):
     clouds = [(int(r["stamp_ns"]), int(r["recv_ns"])) for r in read_csv(os.path.join(run_dir, "clouds.csv"))]
     pose_rows = read_csv(os.path.join(run_dir, "poses.csv"))
     poses = [(int(r["stamp_ns"]), int(r["recv_ns"])) for r in pose_rows]
     with open(os.path.join(run_dir, "resources.json")) as handle:
         resources = json.load(handle)
-    problem = check_traj(run_dir, pose_rows)
+    problem = check_traj(run_dir, pose_rows) or arm_problem(run_dir, method)
     if problem:
         return {"outcome": "error", "error": problem}
     gpu = resources.get("gpu")
@@ -477,7 +500,8 @@ def nice_step(top, ticks=4):
 
 def plot_svg(summaries, path):
     """Plain SVG bars, in the style of docs/media/gpu_profile_*.svg: latency (median, p95 whisker) and ATE."""
-    colors = {"glim": "#2a78d6", "glim_gpu": "#8ab4ea", "lidarloc": "#eb6834", "lidarloc_noimu": "#f2a57f"}
+    colors = {"glim": "#2a78d6", "glim_gpu": "#8ab4ea", "glim_m2": "#6a4fc1", "glim_r": "#1f9e89", "glim_k": "#7a8fa6",
+              "lidarloc": "#eb6834", "lidarloc_noimu": "#f2a57f"}
     methods = list(summaries)
     width, left, right, row_h = 760, 300, 680, 22
     panels = [("latency_median_ms", "latency_p95_ms", "Latency, scan in to pose out [ms]: median, whisker to p95"),

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the config of glim_localization_node (R2) for the Gazebo bag.
 
-  ros_config.py <out dir> <dest dir> [--map-cloud-voxel V] [--gpu] [--gt <tum>] [--init-offset <case>]
+  ros_config.py <out dir> <dest dir> [--map-cloud-voxel V] [--gpu] [--gt <tum>] [--init-offset <case>] [--arm <arm>]
 
 The config of sim/scripts/localize.sh (<out>/config: the shipped CPU config with the rig extrinsic) with
 the R2 config_ros.json, the sim topics and the initial pose, which is the ground truth at the first frame
@@ -10,6 +10,8 @@ the R2 config_ros.json, the sim topics and the initial pose, which is the ground
 selects the GPU odometry (config_path = <dest>/gpu), and sets the initial pose in that odometry config. --gt takes the
 initial pose from another reference (one in the frame of the map) and writes its path and sha256 to <dest>/gt_ref.json.
 --init-offset moves the initial pose (a case of bench_init.py, the wrong initial poses of the benchmark).
+--arm sets map_max_submaps and points_qos to one row of ARMS (the scan loss arms of #159, CPU odometry only) and writes
+<dest>/arm_ref.json: the arm and the two values read back from the written files.
 Every key ending in num_threads gets its shipped value: localize.sh sets them to 1 in <out>/config outside the room.
 Used by sim/scripts/ros_localize.sh
 (the RViz2 capture) and sim/scripts/bench_run.sh (the benchmark). Standard library only.
@@ -25,6 +27,18 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_init  # noqa: E402
 
+# The scan loss arms (docs/benchmark.md, "Scan loss arms"): the two settings of each, fixed before any run. S is the
+# shipped config; the others change one thing each.
+SENSOR_DATA = {"profile": "sensor_data"}
+ARMS = {
+    "S": {"map_max_submaps": 5, "points_qos": SENSOR_DATA},
+    "M2": {"map_max_submaps": 2, "points_qos": SENSOR_DATA},
+    "R": {"map_max_submaps": 5, "points_qos": {"profile": "sensor_data", "reliability": "reliable", "depth": 5}},
+    "K": {"map_max_submaps": 5, "points_qos": {"profile": "sensor_data", "history": "keep_last", "depth": 20}},
+}
+ARM_METHODS = {"glim_m2": "M2", "glim_r": "R", "glim_k": "K"}  # the bench methods (bench_run.sh) of the arms
+SUBMAPS_KEY = r'"map_max_submaps": (\d+)'
+QOS_KEY = r'"points_qos": (\{[^{}]*\})'
 THREAD_KEY = re.compile(r'"([^"\n]*num_threads)"(\s*:\s*)(-?\d+)')  # as in scenarios.py
 
 
@@ -51,6 +65,18 @@ def shipped_threads(dest, shipped):
             handle.write(text)
 
 
+def arm_ref(dest, odometry):
+    """The arm settings as written: map_max_submaps of the odometry file and points_qos of config_ros.json."""
+    found = {}
+    for key, name, pattern in (("map_max_submaps", odometry, SUBMAPS_KEY), ("points_qos", "config_ros.json", QOS_KEY)):
+        with open(os.path.join(dest, name)) as handle:
+            values = re.findall(pattern, handle.read())
+        if len(values) != 1:
+            sys.exit(f"ros_config: {name} has {len(values)} {key}, not one")
+        found[key] = json.loads(values[0])
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", help="the sim_eval.sh output directory (config, traj_gt.txt)")
@@ -59,7 +85,10 @@ def main():
     parser.add_argument("--gpu", action="store_true", help="the GPU odometry config, in <dest>/gpu")
     parser.add_argument("--gt", help="the reference (TUM, default <out>/traj_gt.txt)")
     parser.add_argument("--init-offset", choices=bench_init.CASES, default="exact", help="a wrong initial pose (default: none)")
+    parser.add_argument("--arm", choices=list(ARMS), help="the settings of a scan loss arm (CPU odometry)")
     args = parser.parse_args()
+    if args.arm and args.gpu:
+        parser.error("--arm is for the CPU odometry")
 
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     shutil.rmtree(args.dest, ignore_errors=True)
@@ -90,6 +119,10 @@ def main():
     }
     if args.map_cloud_voxel is not None:
         edits["config_ros.json"].append((r'"map_cloud_voxel": [0-9.]+', f'"map_cloud_voxel": {args.map_cloud_voxel}'))
+    if args.arm:
+        arm = ARMS[args.arm]
+        edits[odometry].append((SUBMAPS_KEY, f'"map_max_submaps": {arm["map_max_submaps"]}'))
+        edits["config_ros.json"].append((QOS_KEY, '"points_qos": ' + json.dumps(arm["points_qos"])))
     for name, subs in edits.items():
         path = os.path.join(args.dest, name)
         with open(path) as handle:
@@ -99,6 +132,9 @@ def main():
             assert n == 1, (name, pattern)
         with open(path, "w") as handle:
             handle.write(text)
+    if args.arm:  # what the node really gets, read back from the files (scripts/compare_methods.py checks it)
+        with open(os.path.join(args.dest, "arm_ref.json"), "w") as handle:
+            json.dump(dict(arm=args.arm, **arm_ref(args.dest, odometry)), handle)
 
 
 if __name__ == "__main__":

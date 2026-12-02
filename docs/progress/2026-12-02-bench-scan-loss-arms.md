@@ -1,0 +1,30 @@
+# Benchmark option: scan loss arms ([#159](https://github.com/atinfinity/glim_localization/issues/159))
+
+- **Change**: the methods `glim_m2`, `glim_r` and `glim_k` of `sim/scripts/bench_run.sh` (glim_localization with the CPU odometry and one changed setting each), `--arm S|M2|R|K` of `sim/scripts/ros_config.py` with `config/arm_ref.json`, `SIM_BENCH_METHODS` of `scripts/sim_benchmark.sh`, and the rows and the check of `scripts/compare_methods.py` ([Scan loss arms](../benchmark.md#scan-loss-arms)). Tooling only; no run was made. The rule, the readings and the predictions below are fixed before any run of these arms.
+- **Question**: the CPU odometry on `dump`, the map as GLIM wrote it, got no cloud for 74, 53 and 62 of the 601 scans ([#147](https://github.com/atinfinity/glim_localization/issues/147), [results](../benchmark.md#results-a-map-built-by-glim)), and that cell was also the slowest. Does the loss follow the processing time or the transport?
+- **Decisions**, all before any run:
+  - **Arms**, 3 runs each, CPU odometry, the recording and the GLIM dump of [#147](https://github.com/atinfinity/glim_localization/issues/147): S as shipped; M2 `map_max_submaps` 2 (less work per scan, the transport untouched); R `points_qos` reliable, depth 5 (the transport changed, the work untouched); K best effort, `keep_last`, depth 20 (the queue only). One method per arm, so the session driver, the session checks and the table are those of every benchmark; not a second driver.
+  - **Session**: `SIM_BENCH_METHODS=glim,glim_m2,glim_r,glim_k scripts/sim_benchmark.sh <name> 3 sdf,dump,dump_pcd`, 36 runs (about 45 min, estimated). `sdf` is the control of "Session validity", unchanged: every arm must be `pass` or `incomplete` on it, at most 4 runs not started for load at the first attempt. NDT is not run (`SIM_BENCH_METHODS` without it), so `dump_pcd` is only a second map of the same points, not a control of NDT. The arms are read on `dump`.
+  - **Per run**: clouds not received (the node's own count), scans with a pose, latency median and p95, tiles used, ATE, CPU per scan and as a percentage of one core, peak RSS. The busy share of the plan (callback time over run time) is not measured: the node reports no callback time and is not changed for it. CPU per scan and the percentage of one core stand for it.
+  - **Same settings everywhere else**: the player stays reliable at 1x, the images and every other parameter as shipped. The settings of each arm are one table (`ARMS` of `ros_config.py`), read back from the written files into `arm_ref.json` and checked by `compare_methods.py`.
+  - **Rejected**: a fifth arm, a GPU arm, a change of the node, a change of a default. A follow-up arm after the numbers needs a new rule.
+- **Readings**, on `dump`, the median of the 3 runs of "not received" per arm:
+  - "the loss follows the processing time": M2 loses at most a quarter of what S loses;
+  - "transport alone": M2 loses at least half of what S loses;
+  - in between: undecided, and said so.
+  - R and K are reported against S with the same counts; they are not part of the reading above.
+- **Recommendation rule**: a setting is "recommended for a CPU-only machine" only if 3 of 3 of its runs on `dump` are `pass` with at most 6 clouds not received (1 % of 601). `pass` is the accuracy gate ([Metrics](../benchmark.md#metrics): every pose in the window within 0.1 m and 1 deg, and at least 90 % of the scans with a pose). Its cost is printed beside it: ATE, latency, and for R the age of the pose. No default changes in this issue.
+- **Prediction** (written before any run of these arms):
+
+| Arm | Not received on `dump` (median of 3) | `pass` of 3 | Other |
+| --- | --- | --- | --- |
+| S | 50 to 80 | 0 or 1 | |
+| M2 | at most 10 | 3 | median latency near 40 ms, ATE within 5 mm of S |
+| R | 0 | 3 | p95 latency above 300 ms (clouds wait in the queue, as in #129) |
+| K | like S | like S | |
+
+  Known when the prediction was made: in [#129](https://github.com/atinfinity/glim_localization/issues/129) ([entry](2026-12-01-points-qos-experiment.md)) reliable with depth 5 received every cloud on the recording's own map, with a p95 latency of 364 to 374 ms, and best effort with depth 100 lost 13 to 23. The first draft predicted a p95 below 100 ms for R; it was changed to the line above before any run, because it contradicted these numbers.
+- **Stop rules**, fixed before: an S median below 10 not received on `dump` means the loss is not reproduced: the session is reported and no arm is read. A session that `bench_session.sh` or `compare_methods.py` calls invalid gets one rerun, no third. No further arms after the numbers are seen.
+- **Acceptance** (fixed before any run): the session is valid by "Session validity" with `sdf` as the control; every arm run has its checked `arm_ref.json`; 3 runs per cell unless not started for load (then n is shown); no limit is changed afterwards. Every result is published, also where a prediction fails.
+- **Verification**: macOS, Python 3.11, no simulator: `scripts/tests/test_bench_arms.py` (37 tests: the files of each arm against the plain config, the refusals, the calls of `bench_run.sh` and `sim_benchmark.sh`, the check and the rows of `compare_methods.py`), with the existing tests of the benchmark scripts: 398 passed (`test_bench_maps.py`, `test_compare_methods.py`, `test_bench_init.py`, `test_bench_gpu.py` and the new file). Without `--arm` the files written by `ros_config.py` (plain, `--gpu`, `--init-offset x_2`, `--map-cloud-voxel 0.5`) are byte-identical to those of 3bbb5c0, and without `SIM_BENCH_METHODS` the pinned calls of `sim_benchmark.sh` are unchanged. 10 mutants of the changed decisions (a value of the table, the QoS edit, the GPU refusal, the arm of `glim_r`, the `glim` and duplicate checks of the list, the image of an arm run, the check of a non-arm run, the full comparison of `arm_ref.json`, the input count of `glim_k`), all killed.
+- **Open**: the session on the benchmark host; the results, the readings and, if a setting passes the rule, the line in the configuration doc follow in a results entry. Not tested: the arms with the real node.
