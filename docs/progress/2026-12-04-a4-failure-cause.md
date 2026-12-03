@@ -132,7 +132,7 @@ The scratch patch changes only `map_inlier_ratio()` in `map_factor_builder.cpp`:
 
 The line reads "yaw search scores", and a runner-up score is a score, so the runner-ups are judged too (they hold for `pose_t3_yaw0_search`, 0.959 against 0.959).
 
-**R4: not supported.** Three lines broke: the `pose_t6_yaw10_search` score (0.567 against 0.596), the `pose_t2_yaw10_search` runner-up score (0.889 against 0.952), and the literal frames.csv identity.
+**R4: not supported.** Three table rows broke, under two sentences of the frozen rule (the search-score sentence and the frames.csv sentence): the `pose_t6_yaw10_search` score (0.567 against 0.596), the `pose_t2_yaw10_search` runner-up score (0.889 against 0.952), and the literal frames.csv identity.
 
 > [!NOTE]
 > **The frames.csv line could not be met by any patch.** Two identical unpatched D T1 runs on `map_drop90` (E0) already differ in the three wall-clock columns `t_load_ms`, `t_preprocess_ms` and `t_odometry_ms`, and in nothing else. This is a finding about the rule: the line asked for byte identity of a file that carries timings. The line is not moved; it is read as written and fails. The comparison without the timing columns is reported beside it, labelled.
@@ -174,6 +174,7 @@ None changes a result.
 - The plan asked for a load under 3 at the start of each batch; that is not a frozen line. The load at the lock was 1.33 for E0, 3.85 for E1 and 3.58 for E2, noted only (every repeat in E1 has a byte-identical trajectory).
 - The plan's extra "3 cells nearest to t3_yaw45 at T2 x5" after E2 is not a frozen reading and would repeat cells already read; it was not run.
 - The first E3 launch failed before any replay: the spec file was built under zsh, which does not word-split, so it had one malformed line and the driver raised a `TypeError`. No replay ran and no output existed; the spec was rebuilt with bash and launched again (a setup fix, allowed by the rule).
+- Runner-up scores were judged as "yaw search scores" only after the E3 results were read. It is the stricter reading of the frozen text, and it does not change the R4 verdict (the `pose_t6_yaw10_search` best score already breaks the line). The rule was not edited.
 - Before E3, E0 had already shown that two unpatched D T1 runs differ in the frames.csv timing columns. R4 is read literally (that line fails) and, separately and labelled, with those three columns dropped. The rule was not edited.
 - The search scores of rejected runs were parsed from the `init_search_rejected` log lines, since the raw records store only accepted scores.
 - gtsam_points `.cpp` sources are not in the image; they were read from the public v1.2.2 tag, which matches the image's version.
