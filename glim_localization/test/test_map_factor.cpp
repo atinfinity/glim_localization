@@ -156,10 +156,14 @@ TEST_F(MapFactorTest, InlierRatioReadsAFixedLevel) {
 
   const double at_05 = ratio({0.5});
   EXPECT_GT(at_05, 0.5);
+  // The default list reads its 0.5 m level, not a coarser one.
+  EXPECT_DOUBLE_EQ(ratio({0.5, 1.0, 2.0}), at_05);
   EXPECT_DOUBLE_EQ(ratio({0.25, 0.5}), at_05);
+  EXPECT_DOUBLE_EQ(ratio({0.3, 0.5}), at_05);
   EXPECT_DOUBLE_EQ(ratio({0.25, 0.5, 1.0, 2.0}), ratio({0.5, 1.0, 2.0}));
-  // The 0.25 m level alone gives another ratio, so the equalities above are not trivial.
+  // The 0.25 m and 1.0 m levels alone give other ratios, so the equalities above are not trivial.
   EXPECT_LT(ratio({0.25}), at_05 - 0.01);
+  EXPECT_NE(ratio({1.0}), at_05);
 
   // Every level finer than 0.5 m: the coarsest one is read.
   const double at_03 = ratio({0.3});
