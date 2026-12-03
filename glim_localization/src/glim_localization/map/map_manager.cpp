@@ -66,7 +66,8 @@ bool MapManager::load(const std::string& path) {
     spdlog::error("voxel_resolutions must be positive");
     return false;
   }
-  // Map factors take the first level as the finest and the last as the coarsest.
+  // Map factors take the first level as the finest and the last as the coarsest, and the inlier ratio picks its level
+  // by scanning them in this order.
   if (std::adjacent_find(resolutions.begin(), resolutions.end(), std::greater_equal<double>()) != resolutions.end()) {
     spdlog::error("voxel_resolutions must be strictly ascending");
     return false;

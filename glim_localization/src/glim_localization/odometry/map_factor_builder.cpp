@@ -11,6 +11,25 @@
 
 namespace glim_localization {
 
+namespace {
+
+// The inlier ratio is a voxel occupancy test, so its value depends on the voxel size. The thresholds that use it
+// (degraded_inlier_ratio, the yaw search score) were set with 0.5 m levels, so it is read at the finest level of
+// at least this size, or at the coarsest level if every level is finer (#200).
+constexpr double kInlierRatioMinResolution = 0.5;
+
+/// The level map_inlier_ratio reads. Levels ascend (MapManager::load enforces it).
+gtsam_points::GaussianVoxelMap::ConstPtr inlier_ratio_level(const MapTile& tile) {
+  for (const auto& voxelmap : tile.voxelmaps) {
+    if (voxelmap->voxel_resolution() >= kInlierRatioMinResolution - 1e-9) {
+      return voxelmap;
+    }
+  }
+  return tile.voxelmaps.back();
+}
+
+}  // namespace
+
 std::vector<MapTile::ConstPtr> select_map_tiles(
   const MapManager& map,
   const gtsam_points::PointCloud::ConstPtr& frame,
@@ -71,7 +90,7 @@ double map_inlier_ratio(
   std::vector<Eigen::Isometry3d> transforms;
   for (const auto& tile : tiles) {
     if (!tile->voxelmaps.empty()) {
-      voxelmaps.push_back(tile->voxelmaps.front());
+      voxelmaps.push_back(inlier_ratio_level(*tile));
       transforms.push_back(tile->T_world_origin.inverse() * T_world_imu);
     }
   }

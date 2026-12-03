@@ -77,7 +77,7 @@ struct LocalizationStatus {
   int reset_count = 0;
   int num_tiles = 0;
   int num_map_factors = 0;
-  double inlier_ratio = 0.0;  ///< Fraction of points in the finest voxels of the used tiles
+  double inlier_ratio = 0.0;  ///< Fraction of points in the voxels of the used tiles (map_inlier_ratio)
   double residual = 0.0;      ///< Finest-level error per inlier point. Reported only
   double processing_time = 0.0;  ///< Wall-clock seconds spent in insert_frame for this frame; 0 on a reset
   ResetReason last_reset_reason = ResetReason::NONE;  ///< NONE while reset_count is 0
@@ -312,7 +312,7 @@ protected:
   virtual void reset_backend() {}
 
   struct MapQuality {
-    double inlier_ratio = 0.0;  ///< Fraction of points in the finest voxels of current_map_factors_.tiles
+    double inlier_ratio = 0.0;  ///< Fraction of points in the voxels of current_map_factors_.tiles (map_inlier_ratio)
     double residual = 0.0;      ///< Finest-level error per inlier point
   };
   /// Map quality of an estimated frame, with fresh factors at the estimate: those in the smoother keep the

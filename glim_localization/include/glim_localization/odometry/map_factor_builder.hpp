@@ -49,7 +49,9 @@ MapFactors create_map_factors(
   const MapFactorParams& params,
   double weight = 1.0);
 
-/// Fraction of frame points that fall in the finest voxelmap of any tile.
+/// Fraction of frame points that fall in a voxel of any tile, read at one level per tile: the finest level of 0.5 m
+/// or coarser, or the coarsest level if every level is finer. The ratio depends on the voxel size, so a fixed level
+/// keeps its thresholds meaning the same for any map_voxel_resolutions that contains 0.5 m.
 /// @return Overlap in [0, 1], or 0 if there are no tiles
 double map_inlier_ratio(
   const std::vector<MapTile::ConstPtr>& tiles,
