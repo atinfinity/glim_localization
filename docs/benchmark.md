@@ -240,26 +240,29 @@ What it does not show:
 
 ## Results (fast rotation)
 
-The four methods on the [fast rotation world](sim_eval.md#fast-rotation) ([#145](https://github.com/atinfinity/glim_localization/issues/145)): the yard with a ladder of yaw rates, 0.5, 1, 2 and 3 rad/s, each step a spin in place (one full turn) and a shake while driving (2 cycles in 2 s, the rate reversing every 0.5 s). One session (2026-12-04, 00:25 to 01:05 JST, commit `2ccdc76`, the host of the first table), shipped defaults, 3 runs per method, valid by the [rule fixed before it](progress/2026-12-02-sim-rotation-readings.md#session-validity-fixed-before-the-session). The recording was made again on the host with the first-look settings, since the first-look one was gone (`check_data.py` passes; deviation D3), and one idle container of the owner was declared as expected; both are in the [progress entry](progress/2026-12-04-sim-rotation-results.md#deviations). The readings are the [rule fixed before the first recording](progress/2026-12-02-sim-rotation.md#rule-fixed-before-the-first-recording), from `rotation_readings.py`: a step holds when the burst (spin and shake) stays below 0.3 m and 3 deg with at least 95 % of its scans posed, and the last 2 s of the hold and of the cruise are within 0.1 m and 1 deg; the first break is the lowest rate that does not hold; a ladder is attributed to the rate only if step 1 holds in 3 of 3 runs.
+The four methods on the [fast rotation world](sim_eval.md#fast-rotation) ([#145](https://github.com/atinfinity/glim_localization/issues/145)): the yard with a ladder of yaw rates, 0.5, 1, 2 and 3 rad/s, each step a spin in place (one full turn) and a shake while driving (2 cycles in 2 s, the rate reversing every 0.5 s). One session (2026-12-04, 00:25 to 01:05 JST, commit `2ccdc76`, the host of the first table), shipped defaults, 3 runs per method, valid by the [rule fixed before it](progress/2026-12-02-sim-rotation-readings.md#session-validity-fixed-before-the-session). The recording was made again on the host with the first-look settings, since the first-look one was gone (`check_data.py` passes; deviation D3), and one idle container of the owner was declared as expected; both are in the [progress entry](progress/2026-12-04-sim-rotation-results.md#deviations). The readings are the [rule fixed before the first recording](progress/2026-12-02-sim-rotation.md#rule-fixed-before-the-first-recording), from `rotation_readings.py`: a step holds when the burst (spin and shake) stays below 0.3 m and 3 deg with at least 95 % of its scans posed, and the last 2 s of the hold and of the cruise are within 0.1 m and 1 deg, with a pose in each; the first break is the lowest rate that does not hold; a ladder is attributed to the rate only if step 1 holds in 3 of 3 runs.
 
 > [!NOTE]
 > **Not deskewing.** The scans are instantaneous, so there is no motion distortion: this case tests large rotations between scans (up to about 17 deg per scan at 3 rad/s), rate reversals and the initial guess of each method. The IMU has no bias, so the methods that use it get an almost perfect gyro.
 
+Median over the runs, range in brackets when they differ. The step 4 burst max is the maximum over the runs.
+
 | Method | Outcomes | First break per run [rad/s] | Step 1 holds | Attributed | Step 4 burst max [m / deg] | Steps that recover | Not received |
 |---|---|---|---|---|---|---|---|
-| glim_localization | 3 pass | none, 0.5, none | 2 of 3 | no | 0.0050 / 0.025 | 4 of 4, 3 of 3 runs | 28 (26 to 49) |
-| glim_localization (GPU) | 3 pass | none, none, none | 3 of 3 | yes | 0.0055 / 0.023 | 4 of 4, 3 of 3 runs | 13 (8 to 24) |
-| NDT (IMU, default) | 3 pass | none, none, none | 3 of 3 | yes | 0.0168 / 0.110 | 4 of 4, 3 of 3 runs | n/a |
-| NDT, no IMU | 3 diverged | 2, 2, 2 (in the shake) | 3 of 3 | yes | after a break | 1 and 2 only, 3 of 3 runs | n/a |
+| glim_localization | 3 pass | none, 0.5, none | 2 of 3 | no | 0.0050 / 0.025 | every step, 3 of 3 runs | 28 (26 to 49) |
+| glim_localization (GPU) | 3 pass | none, none, none | 3 of 3 | yes | 0.0055 / 0.023 | every step, 3 of 3 runs | 13 (8 to 24) |
+| NDT (IMU, default) | 3 pass | none, none, none | 3 of 3 | yes | 0.0168 / 0.110 | every step, 3 of 3 runs | n/a |
+| NDT, no IMU | 3 diverged | 2, 2, 2 (in the shake) | 3 of 3 | yes | after a break | steps 1 and 2 only, 3 of 3 runs | n/a |
 
 What it shows:
 - **glim_localization (CPU and GPU) and NDT with the IMU keep the pose at every rate**: no burst error above 0.021 m and 0.13 deg in any step of any run.
-- **NDT without the IMU loses the pose in the shake at 2 rad/s** in 3 of 3 runs (4.88 m / 13.7 deg and 1.27 m / 14.7 deg; the third, 0.23 m / 17.1 deg with 0.952 of the scans posed, is silent), publishes no pose in the cruise after it, and ends `diverged`.
-- **The CPU row is not attributed.** Its run 2 breaks at 0.5 rad/s by the posed share alone (0.941, 0.938 and 0.940 in steps 1 to 3, against 0.95), with errors below 0.01 m and 0.04 deg. That run lost 49 clouds before the callback under the shipped QoS ([#129](https://github.com/atinfinity/glim_localization/issues/129)), and no received cloud was left without a pose. By the rule the break stands and the ladder is reported, not attributed.
+- **NDT without the IMU loses the pose in the shake at 2 rad/s** in 3 of 3 runs (run 1 4.88 m / 13.7 deg, run 3 1.27 m / 14.7 deg; run 2, 0.23 m / 17.1 deg with 0.952 of the scans posed, 79 of 83, is silent by one scan), publishes no pose in the cruise after it, and ends `diverged`.
+- **The CPU row is not attributed.** Its run 2 breaks at 0.5 rad/s by the posed share alone (0.941, 0.938 and 0.940 in steps 1 to 3, against 0.95), with errors below 0.01 m and 0.04 deg. That run lost 49 clouds before the callback under the shipped QoS ([#129](https://github.com/atinfinity/glim_localization/issues/129)), and no received cloud was left without a pose. By the rule the break stands and the ladder is reported, not attributed. GPU run 1 held step 2 by one scan (0.952), so the difference in attribution is not a difference of the odometry.
+- **Missed predictions**: two of the six items for glim_localization (no first break, the same first break on CPU and GPU) and one of the two for NDT without the IMU (recovery in the cruise) ([table](progress/2026-12-04-sim-rotation-results.md#against-the-predictions-fixed-before-the-first-recording)).
 
 What it does not show:
 - **Deskewing, a gyro bias or real sensors**: none is in this recording.
-- Anything beyond one world, one recording, rates up to 3 rad/s and 3 runs per method. Of the predictions, two of the six items for glim_localization (no first break, the same first break on CPU and GPU) and one of the two for NDT without the IMU (recovery in the cruise) are missed ([table](progress/2026-12-04-sim-rotation-results.md#against-the-predictions-fixed-before-the-first-recording)).
+- Anything beyond one world, one recording, rates up to 3 rad/s and 3 runs per method.
 
 ## Run
 

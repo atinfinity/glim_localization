@@ -37,24 +37,24 @@ The driver wrote `valid` for the block (`blocks/P4/validity.txt`, exit 0). The G
 
 ## Readings
 
-`sim/scripts/rotation_readings.py bench out/spin/bench --gt out/spin/traj_gt.txt --json` from the `2ccdc76` checkout, host Python on the Mac, on copies of the run directories. Run again from main for this entry, it gives the same JSON. Outcomes from `compare_methods.py` (`benchmark.json`).
+`sim/scripts/rotation_readings.py bench out/spin/bench --gt out/spin/traj_gt.txt --json rotation.json` from the `2ccdc76` checkout, host Python on the Mac, on copies of the run directories. Run again from main for this entry, it gives the same JSON. Outcomes from `compare_methods.py` (`benchmark.json`).
 
 Each step cell is: the burst max (the larger of spin and shake) in m / deg, the share of the burst scans with a pose, and the verdict. "Breaks" is the first break of the run. Bounds of the rule: the burst below 0.3 m and 3 deg with at least 0.95 posed; recovery within 0.1 m and 1 deg over the last 2 s of the hold and of the cruise, with a pose in each.
 
 | Method | Run | Step 1 (0.5 rad/s) | Step 2 (1) | Step 3 (2) | Step 4 (3) | Recovers | Outcome |
 |---|---|---|---|---|---|---|---|
 | glim_localization | 1 | 0.0096 / 0.041, 0.960, holds | 0.0054 / 0.035, 0.979, holds | 0.0057 / 0.029, 0.988, holds | 0.0048 / 0.025, 0.952, holds | steps 1 to 4, max 0.0064 m / 0.018 deg | pass |
-| glim_localization | 2 | 0.0094 / 0.033, **0.941, breaks** | 0.0061 / 0.035, 0.938, no (after a break) | 0.0064 / 0.030, 0.940, no (after a break) | 0.0050 / 0.023, 1.000, holds (after a break) | steps 1 to 4, max 0.0066 / 0.018 | pass |
-| glim_localization | 3 | 0.0096 / 0.042, 0.989, holds | 0.0056 / 0.036, 0.986, holds | 0.0061 / 0.030, 0.988, holds | 0.0048 / 0.019, 0.952, holds | steps 1 to 4, max 0.0063 / 0.018 | pass |
-| glim_localization (GPU) | 1 | 0.0095 / 0.041, 0.982, holds | 0.0055 / 0.035, 0.952, holds | 0.0059 / 0.029, 0.964, holds | 0.0047 / 0.022, 1.000, holds | steps 1 to 4, max 0.0067 / 0.017 | pass |
-| glim_localization (GPU) | 2 | 0.0097 / 0.040, 0.989, holds | 0.0058 / 0.036, 1.000, holds | 0.0058 / 0.030, 0.988, holds | 0.0051 / 0.022, 1.000, holds | steps 1 to 4, max 0.0065 / 0.017 | pass |
-| glim_localization (GPU) | 3 | 0.0098 / 0.041, 0.982, holds | 0.0057 / 0.034, 1.000, holds | 0.0062 / 0.029, 1.000, holds | 0.0055 / 0.023, 1.000, holds | steps 1 to 4, max 0.0066 / 0.017 | pass |
-| NDT (IMU, default) | 1 | 0.0191 / 0.112, 0.996, holds | 0.0185 / 0.101, 0.993, holds | 0.0204 / 0.110, 0.988, holds | 0.0167 / 0.103, 1.000, holds | steps 1 to 4, max 0.0280 / 0.064 | pass |
-| NDT (IMU, default) | 2 | 0.0196 / 0.125, 0.993, holds | 0.0196 / 0.103, 0.986, holds | 0.0207 / 0.093, 0.988, holds | 0.0157 / 0.110, 0.984, holds | steps 1 to 4, max 0.0280 / 0.051 | pass |
-| NDT (IMU, default) | 3 | 0.0193 / 0.119, 0.978, holds | 0.0196 / 0.107, 0.986, holds | 0.0193 / 0.111, 0.964, holds | 0.0168 / 0.099, 1.000, holds | steps 1 to 4, max 0.0279 / 0.041 | pass |
-| NDT, no IMU | 1 | 0.0544 / 0.602, 0.996, holds | 0.0461 / 0.604, 1.000, holds | **4.8825 / 13.678, 0.831, breaks** | no pose, 0.000, no (after a break) | steps 1, 2 (max 0.0206 / 0.041); 3, 4 no | diverged |
-| NDT, no IMU | 2 | 0.0553 / 0.634, 0.985, holds | 0.0546 / 0.697, 0.979, holds | **0.2293 / 17.125, 0.952, breaks, silent** | 5.8494 / 25.933, 0.065, no (after a break) | steps 1, 2 (max 0.0215 / 0.089); 3, 4 no | diverged |
-| NDT, no IMU | 3 | 0.0536 / 0.576, 0.989, holds | 0.0448 / 0.573, 0.979, holds | **1.2722 / 14.701, 0.880, breaks** | 4.4945 / 16.035, 0.210, no (after a break) | steps 1, 2 (max 0.0217 / 0.108); 3, 4 no | diverged |
+| glim_localization | 2 | 0.0094 / 0.033, **0.941, breaks** | 0.0061 / 0.035, 0.938, no (after a break) | 0.0064 / 0.030, 0.940, no (after a break) | 0.0050 / 0.023, 1.000, holds (after a break) | steps 1 to 4, max 0.0066 m / 0.018 deg | pass |
+| glim_localization | 3 | 0.0096 / 0.042, 0.989, holds | 0.0056 / 0.036, 0.986, holds | 0.0061 / 0.030, 0.988, holds | 0.0048 / 0.019, 0.952, holds | steps 1 to 4, max 0.0063 m / 0.018 deg | pass |
+| glim_localization (GPU) | 1 | 0.0095 / 0.041, 0.982, holds | 0.0055 / 0.035, 0.952, holds | 0.0059 / 0.029, 0.964, holds | 0.0047 / 0.022, 1.000, holds | steps 1 to 4, max 0.0067 m / 0.017 deg | pass |
+| glim_localization (GPU) | 2 | 0.0097 / 0.040, 0.989, holds | 0.0058 / 0.036, 1.000, holds | 0.0058 / 0.030, 0.988, holds | 0.0051 / 0.022, 1.000, holds | steps 1 to 4, max 0.0065 m / 0.017 deg | pass |
+| glim_localization (GPU) | 3 | 0.0098 / 0.041, 0.982, holds | 0.0057 / 0.034, 1.000, holds | 0.0062 / 0.029, 1.000, holds | 0.0055 / 0.023, 1.000, holds | steps 1 to 4, max 0.0066 m / 0.017 deg | pass |
+| NDT (IMU, default) | 1 | 0.0191 / 0.112, 0.996, holds | 0.0185 / 0.101, 0.993, holds | 0.0204 / 0.110, 0.988, holds | 0.0167 / 0.103, 1.000, holds | steps 1 to 4, max 0.0280 m / 0.064 deg | pass |
+| NDT (IMU, default) | 2 | 0.0196 / 0.125, 0.993, holds | 0.0196 / 0.103, 0.986, holds | 0.0207 / 0.093, 0.988, holds | 0.0157 / 0.110, 0.984, holds | steps 1 to 4, max 0.0280 m / 0.051 deg | pass |
+| NDT (IMU, default) | 3 | 0.0193 / 0.119, 0.978, holds | 0.0196 / 0.107, 0.986, holds | 0.0193 / 0.111, 0.964, holds | 0.0168 / 0.099, 1.000, holds | steps 1 to 4, max 0.0279 m / 0.041 deg | pass |
+| NDT, no IMU | 1 | 0.0544 / 0.602, 0.996, holds | 0.0461 / 0.604, 1.000, holds | **4.8825 / 13.678, 0.831, breaks** | no pose, 0.000, no (after a break) | steps 1, 2 (max 0.0206 m / 0.041 deg); 3, 4 no | diverged |
+| NDT, no IMU | 2 | 0.0553 / 0.634, 0.985, holds | 0.0546 / 0.697, 0.979, holds | **0.2293 / 17.125, 0.952, breaks, silent** | 5.8494 / 25.933, 0.065, no (after a break) | steps 1, 2 (max 0.0215 m / 0.089 deg); 3, 4 no | diverged |
+| NDT, no IMU | 3 | 0.0536 / 0.576, 0.989, holds | 0.0448 / 0.573, 0.979, holds | **1.2722 / 14.701, 0.880, breaks** | 4.4945 / 16.035, 0.210, no (after a break) | steps 1, 2 (max 0.0217 m / 0.108 deg); 3, 4 no | diverged |
 
 Per method, by the rule:
 
@@ -65,10 +65,11 @@ Per method, by the rule:
 | NDT (IMU, default) | none, none, none | 3 of 3 | yes | 0.0168 / 0.110 |
 | NDT, no IMU | 2, 2, 2 | 3 of 3 | yes | after a break |
 
-- **glim_localization, run 2** breaks at 0.5 rad/s by the posed share alone: 0.941, 0.938 and 0.940 of the burst scans of steps 1 to 3 have a pose, below the 0.95 of the rule, while every burst error is below 0.01 m and 0.04 deg and every step recovers. Step 4 holds again (1.000). The run lost 49 clouds before the callback (`Not received`, shipped QoS; runs 1 and 3 lost 26 and 28, the GPU runs 8 to 24), and no received cloud was left without a pose (`Received, no pose` 0 in every glim_localization run). So the missing poses are the transport loss of [#129](https://github.com/atinfinity/glim_localization/issues/129), not a failed registration; the rule counts them, and the break stands. It is not silent (the posed share is the bench source of "silent"). Runs 1 and 3 hold step 4 at 0.952, near the same bound.
+- **glim_localization, run 2** breaks at 0.5 rad/s by the posed share alone: 0.941, 0.938 and 0.940 of the burst scans of steps 1 to 3 have a pose (256 of 272, 136 of 145 and 78 of 83, against 259, 138 and 79 needed), below the 0.95 of the rule, while every burst error is below 0.01 m and 0.04 deg and every step recovers. Step 4 holds again (1.000). The run lost 49 clouds before the callback (`Not received`, shipped QoS; runs 1 and 3 lost 26 and 28, the GPU runs 8 to 24), and no received cloud was left without a pose (`Received, no pose` 0 in every glim_localization run). So the missing poses are the transport loss of [#129](https://github.com/atinfinity/glim_localization/issues/129), not a failed registration; the rule counts them, and the break stands. It is not silent (the posed share is the bench source of "silent"). Runs 1 and 3 hold step 4 at 0.952 (59 of 62, with 59 needed), on the same bound.
 - **Attribution**: step 1 holds in 2 of 3 CPU runs, so by the rule the CPU ladder is reported, not attributed to the rate, with no rerun to fix it. The GPU odometry, both NDT rows: attributed.
-- **NDT without the IMU** breaks in the shake of step 3 (2 rad/s) in 3 of 3 runs; its step 3 spin stays below 0.02 m and 0.16 deg. Run 2 is **silent** by the bench source (0.952 of the burst scans posed, 17.1 deg off). After the shake it publishes **no pose in the cruise of step 3** in any run (none from 80.98 to 83.98 s; the last poses are at 80.2, 80.6 and 80.1 s), so step 3 does not recover. The recovery maxima of step 3 that the script prints (0.011 to 0.013 m) are of the last 2 s of the hold, before the shake. Run 1 publishes nothing after 80.2 s; runs 2 and 3 publish again in step 4, up to 8.4 m (run 2) and 4.5 m (run 3) off.
+- **NDT without the IMU** breaks in the shake of step 3 (2 rad/s) in 3 of 3 runs; its step 3 spin stays below 0.02 m and 0.16 deg. Run 2 is **silent** by the bench source (0.952 of the burst scans posed, 79 of 83 with 79 needed, so by one scan; 17.1 deg off). After the shake it publishes **no pose in the cruise of step 3** in any run (none from 80.98 to 83.98 s; the last poses are at 80.2, 80.6 and 80.1 s), so step 3 does not recover. The recovery maxima of step 3 that the script prints (0.011 to 0.013 m) are of the last 2 s of the hold, before the shake. Run 1 publishes nothing after 80.2 s; runs 2 and 3 publish again in step 4, where they are off by up to 8.4 m (run 2) and 4.5 m (run 3); run 2 is 10.1 m off by the end of the run (ATE max 10066 mm).
 - CPU against GPU, burst max per step over the 3 runs: 0.0096 against 0.0098 m (step 1), 0.0061 / 0.0058, 0.0064 / 0.0062, 0.0050 / 0.0055 (step 4): within 0.0005 m.
+- **One-scan margins**: GPU run 1 holds step 2 at 138 of 145 (0.952) with 138 needed, one scan above a break at 1 rad/s. The posed counts above were counted again from `clouds.csv` and `traj.txt` (a cloud has a pose when a pose has its stamp within 1 ms) and agree with the script.
 
 ## Against the predictions (fixed before the first recording)
 
@@ -87,7 +88,7 @@ From the [rotation entry](2026-12-02-sim-rotation.md#predictions-fixed-before-th
 | 4 | NDT without the IMU: first break at 2 or 3 rad/s, in a shake (low confidence) | 2 rad/s, in the shake, 3 of 3 | held |
 | 4 | it recovers in the cruise after the break | no pose in the cruise of step 3 in 3 of 3; 3 `diverged` | **broken** |
 
-Three items are broken. The two of prediction 2 are one event: a run of the CPU odometry lost 49 clouds and fell below the posed share in the first three steps, with errors two orders below the bounds. The rule has no exception for transport loss, and none is made here.
+Three items are broken. The two of prediction 2 are one event: a run of the CPU odometry lost 49 clouds and fell below the posed share in the first three steps, with errors two orders below the bounds. The rule has no exception for transport loss, and none is made here. So the difference between CPU and GPU in first break and attribution is a few lost clouds (transport loss, [#129](https://github.com/atinfinity/glim_localization/issues/129)), not a difference in error: the burst errors match within 0.0005 m per step.
 
 ## What the session shows and does not show
 
