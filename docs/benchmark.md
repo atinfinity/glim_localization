@@ -202,8 +202,8 @@ The [option](maps.md#map-voxel-resolutions) `map_voxel_resolutions` [0.25, 0.5, 
 
 | World | Levels | Odometry | Threads | K | K_B | Worst max \|e_x\| in B [m] | Spread of e_x at the end of A [m] | Time [ms] (ratio) |
 |---|---|---|---|---|---|---|---|---|
-| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T1 | 2 of 10 | 0 of 10 | | 0.373 | 13.09 (Mac) |
-| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T2 | 0 of 10 | 0 of 10 | | 0.360 | 11.34 (Mac) |
+| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T1 | 2 of 10 | 0 of 10 | 75.84 | 0.373 | 13.09 (Mac) |
+| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T2 | 0 of 10 | 0 of 10 | 76.01 | 0.360 | 11.34 (Mac) |
 | control | shipped | GPU | T1 | 0 of 10 | 0 of 10 | 77.97 | 0.373 | 11.45 |
 | control | shipped | GPU | T2 | 1 of 10 | 0 of 10 | 71.98 | 0.365 | 9.03 |
 | control | X2, option | CPU | T1 | 10 of 10 | 10 of 10 | 0.13 | 0.007 | 21.17 (1.03x) |

@@ -30,12 +30,12 @@
 | Block | Time (JST) | Validity |
 |---|---|---|
 | Gates G0 to G3 | 21:40 to 21:58 | pass |
+| First P1 attempt (D5) | 21:59:53 | no run; marked void by the driver (no `host.json`), treated as a non-run |
 | Control replays (P2) | 22:00 to 22:17 | complete: 44 replays, every exit 0, no rerun |
 | Control node (P1) | 22:18 to 23:23 | valid: exit 0, 20 runs, every run started below a 1 min load of 1.0 (max 0.99) |
 | Plain node (P3) | 23:25 to 00:25 | valid: exit 0, 20 runs, max start load 0.98 |
 | Plain replays (P5) | 01:06 to 01:22 | complete: 40 replays, no rerun; one LOST replay (below) |
 | Default GPU replays (P6) | 01:23 to 01:29 | complete: 20 replays, every exit 0 |
-| First P1 attempt (D5) | 21:59:53 | no run; marked void by the driver (no `host.json`), treated as a non-run |
 
 No block that ran is void, and no block was run twice. The driver marked the D5 non-run void (no `host.json`). We treat it as a non-run, decided at 22:04 before any result was read. Under the literal rule (plan section 4), the P1 that ran is its single rerun, and it was valid. Either reading gives the same numbers. The driver saw no foreign container at any check.
 
