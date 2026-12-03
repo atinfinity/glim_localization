@@ -1,11 +1,11 @@
 # Control corridor: the benchmark host session for the X2 option ([#187](https://github.com/atinfinity/glim_localization/issues/187)), PR 4
 
 - **Change**: documentation only. The host session of [#187](https://github.com/atinfinity/glim_localization/issues/187): X2 (`map_voxel_resolutions` [0.25, 0.5, 1.0], nothing else changed) in offline replay and in the node, CPU and GPU, on the control and the plain corridor. Results in [docs/benchmark.md](../benchmark.md#map-voxel-resolutions-option), and the option paragraph of [Map voxel resolutions](../maps.md#map-voxel-resolutions) now covers the GPU odometry and the node.
-- **Result**: in the control, **X2 passes on the CPU odometry, in replay and in the node**, and on the GPU odometry it passes in replay and meets the shipped-QoS half of the node line. The GPU node has no reliable runs (deviation D1), so it cannot read "pass". In the plain corridor X2 does not help (reported, not judged). The shipped default on the GPU replay fails the control too.
-- **Unchanged**: no config or code. The CPU default stays [0.5, 1.0, 2.0] and X2 stays a documented option (the e2e gate of the [step-2 entry](2026-12-03-control-drift-step2.md#gates-for-the-default) and the [yaw search entry](2026-12-03-yaw-search-map-levels.md) decide that, not this session). The #180 control results stay as published, and the shipped default stays in every table as the failure it is. The thresholds and rule v1 are those of the issue.
+- **Result**: in the control, **X2 passes on the CPU odometry, in replay and in the node**, and on the GPU odometry it passes in replay and meets the shipped-QoS half of the node line. The GPU node has no reliable runs (deviation D1), so it cannot read "pass". In the plain corridor no X2 replay or node run counts (reported, not judged). The shipped default on the GPU replay fails the control too.
+- **Unchanged**: no config or code. The CPU default stays [0.5, 1.0, 2.0] and X2 stays a documented option (the e2e gate of the [step-2 entry](2026-12-03-control-drift-step2.md#gates-for-the-default) and the [yaw search entry](2026-12-03-yaw-search-map-levels.md) decide that, not this session). The [#180](https://github.com/atinfinity/glim_localization/pull/180) control results stay as published, and the shipped default stays in every table as the failure it is. The thresholds and rule v1 are those of the issue.
 
 > [!NOTE]
-> Every X2 row is an **option** row. The shipped default rows are copied from existing numbers: replay K = 2 of 10 at one thread and 0 of 10 at two threads ([#183](https://github.com/atinfinity/glim_localization/issues/183), CPU, Mac), node 0 of 3 on the CPU and 0 of 3 on the GPU ([#180](https://github.com/atinfinity/glim_localization/pull/180)). No default node run and no default CPU replay was repeated.
+> Every X2 row is an **option** row. The shipped default rows are copied from existing numbers: replay K = 2 of 10 at one thread and 0 of 10 at two threads, and K_B (also within 0.5 m over B) 0 of 10 at both ([#183](https://github.com/atinfinity/glim_localization/issues/183), CPU, Mac), node 0 of 3 on the CPU and 0 of 3 on the GPU ([#180](https://github.com/atinfinity/glim_localization/pull/180)). No default node run and no default CPU replay was repeated.
 
 ## Session
 
@@ -35,8 +35,9 @@
 | Plain node (P3) | 23:25 to 00:25 | valid: exit 0, 20 runs, max start load 0.98 |
 | Plain replays (P5) | 01:06 to 01:22 | complete: 40 replays, no rerun; one LOST replay (below) |
 | Default GPU replays (P6) | 01:23 to 01:29 | complete: 20 replays, every exit 0 |
+| First P1 attempt (D5) | 21:59:53 | no run; marked void by the driver (no `host.json`), treated as a non-run |
 
-No block is void and nothing was rerun. The driver saw no foreign container at any check.
+No block that ran is void, and no block was run twice. The driver marked the D5 non-run void (no `host.json`). We treat it as a non-run, decided at 22:04 before any result was read. Under the literal rule (plan section 4), the P1 that ran is its single rerun, and it was valid. Either reading gives the same numbers. The driver saw no foreign container at any check.
 
 - **G0**: the declared container only, GPU utilisation 0 % and no foreign GPU process, 1 min load 0.51, 0.44 and 0.21 a minute apart.
 - **G1**: `2ccdc76`, clean; the sha256 lists of the [#180](https://github.com/atinfinity/glim_localization/pull/180) inputs (bag, map, `map_export.pcd`, `traj_gt.txt`) match for both worlds.
@@ -66,11 +67,11 @@ GPU memory: the GPU map tiles peak at 49.1 MB with X2 against 40.8 MB with the d
 | X2 CPU, reliable (`glim_r`) | 3 of 3 judged (runs 4 and 5 also count) | 0.115 to 0.118 | 0 | 5 inaccurate | half met |
 | X2 GPU, shipped QoS (`glim_gpu`) | 5 of 5 | 0.109 to 0.119 | 19 (16 to 35) | 5 inaccurate | half met |
 | X2 GPU, reliable | not run (D1) | | | | |
-| NDT with IMU (`lidarloc`) | 3 of 3 judged (5 of 5) | 0.099 | n/a | 5 inaccurate | as in #180 |
+| NDT with IMU (`lidarloc`) | 3 of 3 judged (5 of 5) | 0.099 | n/a | 5 inaccurate | as in [#180](https://github.com/atinfinity/glim_localization/pull/180) |
 
 - **X2 CPU node: pass** (5 of 5 shipped QoS, 3 of 3 reliable, no reliable run with a missing cloud).
 - **X2 GPU node: shipped-QoS half met, reliable half not run (D1).** Peak GPU memory of the node 254 MiB (251 to 257). [#180](https://github.com/atinfinity/glim_localization/pull/180) published no GPU memory for the default in this world, so there is no node ratio.
-- Every run reads "holds" by rule v1, and none is silent. "inaccurate" is the 0.1 m limit of `pass` in `compare_methods.py`, as for NDT in #180.
+- Every run reads "holds" by rule v1, and none is silent. "inaccurate" is the 0.1 m limit of `pass` in `compare_methods.py`, as for NDT in [#180](https://github.com/atinfinity/glim_localization/pull/180).
 
 **Verdict and wording** (the table of the plan, fixed before the runs):
 - CPU replay and CPU node pass: "the option holds the control on the CPU odometry, replay and node".
@@ -139,14 +140,14 @@ The rotation predictions are read with its results in [#145](https://github.com/
 - **D2**: one idle container of the owner was declared as expected before the session (`SIM_BENCH_EXPECTED_CONTAINERS`), as in [#180](https://github.com/atinfinity/glim_localization/pull/180). The plan named a second one, a transient container of other work that had stopped by then, so the declared list was amended to the one. A first attempt (21:19 to 21:22) found an undeclared container and a load of 3.9 and stopped before any host write or run; the owner stopped that work.
 - **D3** (owner-approved): the first-look recording of the rotation world was gone, so it was recorded again on the host with the first-look settings, and `check_data.py` passed. It concerns [#145](https://github.com/atinfinity/glim_localization/issues/145) only.
 - **D4**: compose could not create its network (Docker's address pools were used up by older networks). No network was removed; the executor created the project's network with compose labels so that compose reused it. Every run is in one container with `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, so the network does not enter a run.
-- **D5**: a bug in the session driver (a loop variable without `local` in a shell helper) made the first P1 call `sim_benchmark.sh` with the wrong world, which refused at its own precondition before any restamp, build or run. No P1 run existed and no result was seen. The driver was stopped after P2 (unaffected), fixed, and a second driver ran P1, P3, P4, P5 and P6. So the order became P2, P1, P3 to P6. It is not a rerun: P1 had no run.
+- **D5**: a bug in the session driver (a loop variable without `local` in a shell helper) made the first P1 call `sim_benchmark.sh` with the wrong world, which refused at its own precondition before any restamp, build or run. No P1 run existed and no result was seen. The driver was stopped after P2 (unaffected), fixed, and a second driver ran P1, P3, P4, P5 and P6. So the order became P2, P1, P3 to P6. We treat it as a non-run, not a rerun, since P1 had no run (decided at 22:04, before any result was read). The driver itself marked this non-run void (no `host.json`). Under the literal rule (plan section 4), the P1 that ran is its single rerun, and it was valid. Either reading gives the same numbers.
 - **D6**: G2 evidence form. The replay log does not print the module file name, so the GPU odometry is shown by the GPU map tiles line (printed only by the GPU map path) and the effective backend `gpu` in `replay_args.json`, and the resolutions by its effective list, not by a log line. Checked before any judged result was read.
 - Procedure, no line changed: the host checkout was cloned from GitHub at `2ccdc76` (it also holds [#192](https://github.com/atinfinity/glim_localization/pull/192), the docs of step 2 only); the replay datasets were made on the host with `scripts/bag_to_replay.py` (the control dataset is byte-identical to the Mac's); the G3 smoke script was hardened before it ran.
 
 ## Open
 
 - A reliable arm for the GPU odometry in `ros_config.py` and a window to run it would complete the GPU node line. Whether that is worth a PR is the owner's call, asked on [#187](https://github.com/atinfinity/glim_localization/issues/187).
-- Whether X2 can become a default stays with the yaw search question of the [yaw search entry](2026-12-03-yaw-search-map-levels.md).
+- Whether X2 can become a default needs its own pre-registered check ([yaw search entry](2026-12-03-yaw-search-map-levels.md)).
 - The yard and room gates of step 2 were CPU only; X2 on the GPU odometry is measured in the corridor worlds only.
 
 ## Files

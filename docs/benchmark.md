@@ -193,17 +193,17 @@ What it does not show:
 
 ### Map voxel resolutions option
 
-The [option](maps.md#map-voxel-resolutions) `map_voxel_resolutions` [0.25, 0.5, 1.0] ("X2", nothing else changed) in both worlds ([#187](https://github.com/atinfinity/glim_localization/issues/187)): one session on the same host (2026-12-03 21:26 to 2026-12-04 01:30 JST, commit `2ccdc76`), with a plan, lines and predictions fixed before any run, every block valid or complete, no void and no rerun. One idle container of the owner was declared as expected, as above; the other deviations are in the [progress entry](progress/2026-12-04-control-host-session.md#deviations). A run counts when it recovers in C and max |e_x| over B <= 0.5 m (rule v1). The lines of the issue hold in the control only; the plain corridor is reported, not judged.
+The [option](maps.md#map-voxel-resolutions) `map_voxel_resolutions` [0.25, 0.5, 1.0] ("X2", nothing else changed) in both worlds ([#187](https://github.com/atinfinity/glim_localization/issues/187)): one session on the same host (2026-12-03 21:26 to 2026-12-04 01:30 JST, commit `2ccdc76`), with a plan, lines and predictions fixed before any run, every block that ran valid or complete. The driver marked a first P1 attempt void (no `host.json`): it stopped on a driver bug before any run, and is treated as a non-run, decided before any result was read; under the literal rule the P1 that ran is its single rerun, and it was valid. Either reading gives the same numbers. One idle container of the owner was declared as expected, as above; the other deviations are in the [progress entry](progress/2026-12-04-control-host-session.md#deviations). A run counts when it recovers in C and max |e_x| over B <= 0.5 m (rule v1). The lines of the issue apply to the control only; the plain corridor is reported, not judged.
 
 > [!IMPORTANT]
 > X2 rows are an **option**, not the shipped default. The shipped default rows stay as they are: the node rows in the table above (0 of 3 in the control on the CPU and on the GPU), and the replay rows below.
 
-**Offline replay**, the 10 drop sets of [#183](https://github.com/atinfinity/glim_localization/issues/183) per world, one replay at a time. T1 has every thread count at 1; T2 has two preprocess threads. K counts the replays that recover in C, K_B those that also stay within 0.5 m over B. The time is the median preprocess plus odometry per frame, against one replay of the undropped control with the shipped levels on the same odometry and threads.
+**Offline replay**, the 10 drop sets of [#183](https://github.com/atinfinity/glim_localization/issues/183) per world, one replay at a time. T1 has every thread count at 1; T2 has two preprocess threads. K counts the replays that recover in C, K_B those that also stay within 0.5 m over B. The time is the median preprocess plus odometry per frame, against one replay of the undropped control with the shipped levels on the same odometry and threads. The Mac rows come from the [step-1 entry](progress/2026-12-03-control-drift-step1.md); their times are not comparable with the host times.
 
 | World | Levels | Odometry | Threads | K | K_B | Worst max \|e_x\| in B [m] | Spread of e_x at the end of A [m] | Time [ms] (ratio) |
 |---|---|---|---|---|---|---|---|---|
-| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T1 | 2 of 10 | 2 of 10 | | | |
-| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T2 | 0 of 10 | 0 of 10 | | | |
+| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T1 | 2 of 10 | 0 of 10 | | 0.373 | 13.09 (Mac) |
+| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T2 | 0 of 10 | 0 of 10 | | 0.360 | 11.34 (Mac) |
 | control | shipped | GPU | T1 | 0 of 10 | 0 of 10 | 77.97 | 0.373 | 11.45 |
 | control | shipped | GPU | T2 | 1 of 10 | 0 of 10 | 71.98 | 0.365 | 9.03 |
 | control | X2, option | CPU | T1 | 10 of 10 | 10 of 10 | 0.13 | 0.007 | 21.17 (1.03x) |
@@ -231,7 +231,7 @@ The [option](maps.md#map-voxel-resolutions) `map_voxel_resolutions` [0.25, 0.5, 
 What it shows:
 - **In the control, X2 passes the lines of the issue on the CPU odometry in replay and in the node** (K_B 10 of 10 at both thread counts, spread at most 0.007 m, 0.98x to 1.03x the time; 5 of 5 shipped-QoS and 3 of 3 reliable node runs). On the GPU odometry it passes in replay (1.06x and 1.07x the time; the GPU map tiles peak at 1.20x the memory, the device at about the same) and meets the shipped-QoS half in the node.
 - **The shipped levels fail the control on the GPU replay too** (K_B 0 of 10 at both thread counts), as on the CPU.
-- **In the plain corridor X2 does not help**: no replay and no node run counts, and NDT drifts too. The X2 node runs start to drift at about x = 58 m, NDT at x = 114.5 m.
+- **In the plain corridor no X2 replay or node run counts** (reported, not judged), and NDT drifts too. The X2 node runs start to drift at about x = 58 m, NDT at x = 114.5 m.
 
 What it does not show:
 - **A pass of the GPU node:** its reliable runs were not run, since the reliable arm exists for the CPU odometry only.
