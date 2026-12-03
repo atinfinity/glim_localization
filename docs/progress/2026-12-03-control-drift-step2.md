@@ -1,7 +1,7 @@
 # Control corridor drift: step 2, the map voxel resolutions ([#187](https://github.com/atinfinity/glim_localization/issues/187))
 
 - **Change**: documentation only. Step 2 of [#187](https://github.com/atinfinity/glim_localization/issues/187) on a Mac (Docker, arm64), CPU offline replays. The replay now builds its map from `map_voxel_resolutions` ([#189](https://github.com/atinfinity/glim_localization/issues/189), fixed in [#190](https://github.com/atinfinity/glim_localization/pull/190)), so the step-1 factor X2 could finally run. [Map voxel resolutions](../maps.md#map-voxel-resolutions) documents X2 as an option.
-- **Result**: X2 (`map_voxel_resolutions` [0.25, 0.5, 1.0], nothing else changed) cures the control corridor alone and **passes X6**: K = 10 of 10 at one thread and in two rounds at two preprocess threads, with a spread of e_x at the end of A of 0.007 m or less, and 0.94x to 0.96x the time of today's default. Against today's default it is not worse in the yard and room worlds, and it uses less memory. But **the synthetic replay e2e fails with X2**: one initial-pose case is rejected for a low score instead of out of range, because the inlier ratio is measured at the finest level. Under the rule written before the gates, **the CPU default stays [0.5, 1.0, 2.0]**, and X2 ships as a documented option.
+- **Result**: X2 (`map_voxel_resolutions` [0.25, 0.5, 1.0], nothing else changed) cures the control corridor alone and **passes X6**: K = 10 of 10 at one thread and in two rounds at two preprocess threads, with a spread of e_x at the end of A of 0.007 m or less, and 0.94x to 0.96x the time of today's default. Against today's default it is not worse in the yard and room worlds, and it uses less memory. But **the synthetic replay e2e fails with X2**: in one initial-pose case the yaw search converges elsewhere, and the pose is rejected for a low score instead of out of range. Under the rule written before the gates, **the CPU default stays [0.5, 1.0, 2.0]**, and X2 ships as a documented option.
 - **Dropped**: the step-1 pair cure (scan `downsample_resolution` 0.25 with `map_factor_weight` 10) and the canonical point order (F2). Neither ships, as default or as option.
 
 ## Correction to step 1
@@ -11,7 +11,7 @@ The [step-1 entry](2026-12-03-control-drift-step1.md) said "no single factor cur
 - With the fixed replay ([#190](https://github.com/atinfinity/glim_localization/pull/190)), X2 cures alone on E0: e_x at the end of A +0.013 m, max |e_x| over B 0.13 m. It also passes X6 (below).
 - The step-1 prediction for X2 ("none") is now **failed**. Step 1's reading of X5, that the scan filter and the tiles are "the parts to fix", is superseded.
 - The 17-pair search ran on an incomplete set of factors. Its result stands as run, and it is superseded.
-- The leading hypothesis (scan downsampling drops the pillar faces) is not supported. A likely reading, **untested and only an interpretation**: a 0.5 m map voxel merges a 0.5 m pillar face with the wall behind it, so the finest level no longer sees the pillar.
+- The leading hypothesis (scan downsampling drops the pillar faces) is not supported: a finer scan filter is neither necessary (X2 cures with the shipped scan filter) nor sufficient (scan 0.25 alone does not cure; the step-1 pair cure needed the weight too). A likely reading, **untested and only an interpretation**: a 0.5 m map voxel merges a 0.5 m pillar face with the wall behind it, so the finest level no longer sees the pillar.
 
 ## Setup
 
@@ -23,8 +23,8 @@ The [step-1 entry](2026-12-03-control-drift-step1.md) said "no single factor cur
 
 Run before X2 could be tested, on the X6 cure of step 1, to close its T2 spread (0.077 m against the 0.05 m line).
 
-- **D1, repeatability.** The X6 T2 config was run five times on k11 and five times on k13. All 10 trajectories differ byte-wise, so the repeats are not identical: there is a timing race at two threads in the upstream random sampler. e_x at the end of A was -0.037 to -0.045 m on k11, and +0.031, then -0.045 four times, on k13. So one run flipped sign. The prediction held. T2 was therefore run in two rounds from then on.
-- **F1, voxel-grid scan filter at 0.25 m** (`use_random_grid_downsampling` false). All 30 runs (T1 and two T2 rounds) go LOST at 121.6 s (replay exit 1), with e_x end A +3.947 m and B 43.67 m, so K = 0. The preprocessed scan keeps 3 740 points (6 230 with the random sampler). The voxel-grid sampler is not a supported setting at 0.25 m here.
+- **D1, repeatability.** The X6 T2 config was run five times on k11 and five times on k13. All 10 trajectories differ byte-wise, so the repeats are not identical: the two-thread run has a timing race. It is not only the random sampler: F1 (voxel grid, no random sampler) still differs between T2 rounds, and only F3 (with canonical order) is identical, so the threaded preprocessing also has an order-dependent source. e_x at the end of A was -0.037 to -0.045 m on k11, and +0.031, then -0.045 four times, on k13. So one run flipped sign. The prediction held. T2 was therefore run in two rounds from then on.
+- **F1, voxel-grid scan filter at 0.25 m** (`use_random_grid_downsampling` false). All 30 runs (T1 and two T2 rounds) go LOST at 121.6 s (replay exit 1), with e_x end A +3.947 m and B 43.67 m, so K = 0. The preprocessed scan keeps a median of 3 740 points, against 8 209 with the random sampler at the same 0.25 m (6 230 at the shipped 1.0 m). The voxel-grid sampler is not a supported setting at 0.25 m here.
 - **F2, canonical point order** at the odometry entry (a scratch code change, commit `a0dde87`, kept on a local branch and not pushed). It gives K = 10 at T1 and in both T2 rounds, but the T2 spread stays at 0.078 m and 0.075 m (T1 0.000 m), so it **fails**. Point order is not the mechanism of the spread. A gate showed that the option off reproduces X6 byte for byte. Beside the pass, it leaves 0.47 m of max |e_x| in A and 0.55 to 0.57 m in C.
 - **F3, F1 plus canonical order.** It is byte-identical across T1 and both T2 rounds, but like F1 all 30 runs go LOST at 121.6 s, so K = 0.
 
@@ -54,7 +54,7 @@ Beside the pass, not judged:
 - Max |e_x| is 0.044 m in A (at x 60.6 m) and 0.029 to 0.030 m in C. The per-pose spread over the 10 runs is at most 39.9 to 43.7 mm (median about 5 mm).
 - At T1 the 10 runs differ byte-wise (10 distinct trajectories, 7 mm apart at the end of A). So the spread line is met by 10 different runs, not by one run repeated.
 - The T2 race of D1 is still there: every k differs byte-wise between the rounds. With X2 it moves e_x at the end of A by at most 0.001 m. It is reported, not fixed.
-- Two predictions broke, both against X2: "T1 spread <= 0.001 m" and "X2 fails on the T2 spread only".
+- Three predictions broke: "T1 spread <= 0.001 m" (it expected the 10 T1 runs to collapse into one, not a failure of X2), "T2 spread > 0.05 m in at least one round" and "X2 fails X6 on the T2 spread only". The last two were against X2.
 
 ## Gates for the default
 
@@ -82,17 +82,19 @@ The CPU default was to become X2 only if every gate passed. D is the shipped CPU
 | T2 r1 | 0.0025 / 0.0029 | 0.0074 / 0.0074 | 10.11 / 9.41 (0.93x) | 754 / 599 (0.79x) | 0.029 / 0.037 | pass |
 | T2 r2 | 0.0025 / 0.0029 | 0.0074 / 0.0075 | 10.12 / 9.95 (0.98x) | 764 / 594 (0.78x) | 0.028 / 0.034 | pass |
 
-The largest rise is 0.73 mm in the yard ATE max, under the 1 mm line. Map load time is reported, not judged (the first D run includes a cold start).
+The largest rise is 0.74 mm in the yard ATE max, under the 1 mm line. Map load time is reported, not judged (the first D run includes a cold start).
 
-**Synthetic replay e2e** (`scripts/test_replay_e2e.sh`; D as the tree, X2 with only the CPU config replaced): D passes. **X2 fails** (exit 1) on one check of the quick replay robustness suite, `pose_t4_yaw0_search_mt2.5`: a 4 m offset with the yaw search and `init_yaw_search_max_translation` 2.5 m is expected to be rejected as out of range. With X2 it is rejected for a low score instead, with a best inlier ratio of 0.458 against `init_yaw_search_min_inlier_ratio` 0.7. Every other e2e check passes.
+**Synthetic replay e2e** (`scripts/test_replay_e2e.sh`; D as the tree, X2 with only the CPU config replaced): D passes. **X2 fails** (exit 1) on one check of the quick replay robustness suite, `pose_t4_yaw0_search_mt2.5`: a 4 m offset with the yaw search and `init_yaw_search_max_translation` 2.5 m is expected to be rejected as out of range. With D, the search converges to a wrong pose 2.98 m from the given one (inlier ratio 0.959, yaw correction 179.9 degrees) and rejects it as out of range. With X2 no candidate converges beyond 2.5 m at all: the best is 0.458 at a yaw correction of -107 degrees, under `init_yaw_search_min_inlier_ratio` 0.7, so the pose is rejected for a low score. The script stops at this failure, so the later e2e checks (the far map with wheel odometry, and the exit codes) did not run with X2. The checks before it passed.
 
-The cause is that the inlier ratio is measured at the finest map level, which is 0.25 m with X2. The same alignment then scores lower:
+So the failure is not the same alignment scoring lower: with X2 the registration converges somewhere else. A plausible reason, **untested**, is that without the 2.0 m level the basin of convergence is narrower.
+
+A separate side effect, not the cause of this case: the inlier ratio is measured at the finest map level, which is 0.25 m with X2, so the same alignment scores lower:
 - yard median 0.960 to 0.885;
 - room 0.975 to 0.966;
 - e2e map with half its points removed (mean) 0.897 to 0.578;
 - e2e initial pose with 0.5 m and 10 degrees (mean) 0.997 to 0.916.
 
-So X2 also changes what `degraded_inlier_ratio` (0.3) and `init_yaw_search_min_inlier_ratio` (0.7) mean. Making it the default would need those thresholds revisited, which is outside this step.
+So X2 also changes what `degraded_inlier_ratio` (0.3) and `init_yaw_search_min_inlier_ratio` (0.7) mean.
 
 **Map cache** (code reading): `scripts/smoke_map_cache.py` keys on the dataset, the mapping config, the extrinsics, the binaries, the modules and the arguments. The localization config is not an input. A cached map holds points and covariances only, with no voxel maps, so nothing cached depends on the resolutions, and no key change is needed.
 
@@ -102,7 +104,9 @@ So X2 also changes what `degraded_inlier_ratio` (0.3) and `init_yaw_search_min_i
 | Room (T1, T2 r1, T2 r2) | pass |
 | Synthetic replay e2e | **fail** (`pose_t4_yaw0_search_mt2.5`) |
 
-**Outcome: the CPU default stays [0.5, 1.0, 2.0], and X2 is a documented option.** There was no retry with other values, and no threshold was changed.
+**Outcome: the CPU default stays [0.5, 1.0, 2.0], and X2 is a documented option**, because the e2e gate failed. There was no retry with other values, and no threshold was changed.
+
+References that would have moved with the default (edited in the trial, then reverted; nothing is committed): `test_replay_tool.cpp` lines 144 and 266 (the effective resolutions and the key text of the shipped config), `test_localization_backend.cpp` line 78 and its loop of non-default lists, and `test_config.cpp` `GpuConfigSharesCommonKeysWithCpu`, which asserts that the CPU and GPU common keys are equal and would need `map_voxel_resolutions` exempted.
 
 Predictions:
 - "yard and room pass every item": held;
@@ -129,12 +133,12 @@ Against it:
 - CPU replay only.
 - The mechanism is post hoc, since the prediction failed.
 
-So "X2 cures the control corridor in CPU replay" is well supported. "X2 is a better default" is not established: the e2e gate shows a side effect on the inlier-ratio thresholds.
+So "X2 cures the control corridor in CPU replay" is well supported. "X2 is a better default" is not established: the e2e gate failed, with the yaw search converging elsewhere in one case.
 
 ## Open
 
 - The host session: the 80 replays of the issue and the node runs per world with X2 on CPU and GPU (GPU memory peak included), and the plain corridor. The old default stays in those tables as the failure it is (K = 2 and 0 of 10).
-- Whether X2 can become a default together with inlier thresholds that are measured at a fixed resolution. That needs its own pre-registered check, including the yaw-search cases of the e2e.
+- Why the yaw search converges elsewhere with X2, and whether X2 can become a default. That needs its own pre-registered check, including the yaw-search cases of the e2e.
 
 ## Files
 

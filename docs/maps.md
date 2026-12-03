@@ -81,7 +81,7 @@ Localization builds the voxel maps of every tile when it loads the map, from `ma
 - **Memory:** peak RSS of the replay is 0.78x to 0.89x (the 2.0 m level is gone).
 
 > [!WARNING]
-> The inlier ratio is measured at the finest level, so with 0.25 m it is lower for the same alignment (in the yard the median falls from 0.96 to 0.89; on the synthetic map with half its points removed, the mean falls from 0.90 to 0.58). `degraded_inlier_ratio` and `init_yaw_search_min_inlier_ratio` keep their meaning only for the shipped levels. With the option, the [initial pose yaw search](ros2.md#initial-pose-yaw-search) rejects a pose in the synthetic replay test for a low score (best inlier ratio 0.46 against 0.7) where the shipped levels reject it as out of range. That is why the option is not the default.
+> With the option, the [initial pose yaw search](ros2.md#initial-pose-yaw-search) can converge differently: in the synthetic replay test, a pose 4 m off that the shipped levels reject as out of range (a wrong match 2.98 m away) is rejected for a low score instead (best inlier ratio 0.46 against 0.7), with no candidate converging that far. This failed check is why the option is not the default. Separately, the inlier ratio is measured at the finest level, so with 0.25 m it is lower for the same alignment (in the yard the median falls from 0.96 to 0.89; on the synthetic map with half its points removed, the mean falls from 0.90 to 0.58), and `degraded_inlier_ratio` and `init_yaw_search_min_inlier_ratio` keep their meaning only for the shipped levels.
 
 The option is checked in CPU replay only; GPU memory, VGICP behaviour on the GPU and the ROS node are not measured with it. Details: [progress entry](progress/2026-12-03-control-drift-step2.md).
 
