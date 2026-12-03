@@ -9,9 +9,9 @@
 std_msgs/Header header
 
 # State machine (glim_localization::LocalizationState).
-# Estimation has started or was reset; the pose is not yet trusted.
+# Estimation has started or was reset; not yet tracking.
 uint8 INITIALIZING=0
-# Enough consecutive good frames; the pose is trusted.
+# Enough consecutive good frames by inlier ratio: the scan overlaps the map. Not a proof that the pose is right (#203).
 uint8 TRACKING=1
 # Enough consecutive bad frames; the pose is still published but is suspect.
 uint8 DEGRADED=2
