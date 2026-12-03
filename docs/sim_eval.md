@@ -256,6 +256,13 @@ SIM_WORLD=sim_eval_corridor_feat SIM_DURATION=124 scripts/sim_eval.sh corr_feat
   ```
 
   For the node, "silent" is the share of the B clouds that got a pose ([entry](progress/2026-12-02-sim-corridor-readings.md)). The onset and the `num_tiles` share are supplementary readings added after the first look; they never change a verdict.
+- **Redraw sweep** ([#187](https://github.com/atinfinity/glim_localization/issues/187)): one replay is a single draw of the random grid sampler. `sim/scripts/redraw_sweep.py` gives "K of N" over N redraws. `make` writes N drop datasets with `scripts/replay_drop.py`. By default these are the sets of [#183](https://github.com/atinfinity/glim_localization/issues/183): set k = 11 .. 20 drops k single frames at t = 1.0, 1.4, ... s, all in phase A. `read` reads the replay outputs with rule v1. It gives K (recovers in C), K_B (recovers in C with max |e_x| over B <= 0.5 m), the worst max |e_x| over B, the spread of e_x at the end of A, and the median preprocess and odometry time of the estimated frames. The pass line of #187 reads K_B; K is printed beside it. The output is a markdown table, and `--json` writes everything to a file. The tool does not run the replays; its `--help` shows the replay loop.
+
+  ```bash
+  python3 sim/scripts/redraw_sweep.py make out/corr_feat/dataset --out out/sweep
+  # one glim_localization_replay per out/sweep/k*, into runs/k11 .. runs/k20
+  python3 sim/scripts/redraw_sweep.py read --gt out/corr_feat/traj_gt.txt runs/k* --json runs/sweep.json
+  ```
 
 ## Fast rotation
 
