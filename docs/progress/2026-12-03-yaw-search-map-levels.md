@@ -10,7 +10,7 @@ The reading rule and the predictions were written down before the first run and 
 
 **Setup**
 - Offline replay on the Mac (Docker, arm64).
-- The binary is the one of the step-2 e2e, built at 4e7349d. Between 4e7349d and 2ccdc76 only docs and `sim/scripts/redraw_sweep.py` changed.
+- The binary is the one of the step-2 e2e, built at 4e7349d. Between 4e7349d and 2ccdc76 only docs, `sim/scripts/redraw_sweep.py` and its test changed.
 - The input is the synthetic e2e dataset.
 
 **Arms**: a 2x2 on the level list. Only the CPU config changes.
@@ -22,7 +22,7 @@ The reading rule and the predictions were written down before the first run and 
 | A4 | [0.25, 0.5, 1.0, 2.0] |
 | B2 | [0.5, 1.0] |
 
-The code accepts any positive, strictly ascending list, so four levels are valid.
+The code accepts any non-empty, positive, finite, strictly ascending list, so four levels are valid.
 
 **Instruments**
 
@@ -39,16 +39,14 @@ The code accepts any positive, strictly ascending list, so four levels are valid
 - The existing "out of range" message then prints that candidate's score, end yaw and distance.
 - M2 counts only if the 24 rows rebuild M1's summary message in that arm.
 
-**Reading rule** (fixed before the runs):
+**Reading rule** (fixed before the runs, copied as registered). It applies to the M1 outcome; an arm whose 3 runs disagree reads "unstable" and decides nothing. M2 only describes and does not override the table.
 
 | B2 | A4 | Reading |
 |---|---|---|
-| low score | out of range | (a) the 2.0 m level is necessary and sufficient |
-| out of range | low score | (b) the 0.25 m level changes the registration |
-| low score | low score | both are needed |
-| out of range | out of range | an interaction |
-
-A third reading, (c) "scoring at the finest level changes which candidate wins", was already ruled out by the step-2 log: with X2 no candidate ended beyond 2.5 m at any score.
+| low score | out of range | (a): the 2.0 m level is necessary and sufficient for this match |
+| out of range | low score | (b): the 0.25 m factor moves the registration; the 2.0 m level is not the cause |
+| low score | low score | both needed; use M2: if A4 reaches 2.98 m but scores under 0.7, it is (c) (scoring at the finest level), else (a)+(b) |
+| out of range | out of range | (d): each change alone is tolerated; only X2's combination fails |
 
 ## Verification
 
@@ -75,25 +73,24 @@ The controls agree in all four arms: `t8` is rejected for a low score, and `t0.5
 **M2** (24 candidates per arm, descriptive):
 
 *With the 2.0 m level* (D and A4):
-- The same 3 starts (165, -165 and 180 degrees) reach the 2.98 m match.
+- The same 3 starts (165, -165 and 180 degrees) reach the 2.98 m match. In D, the start at -150 degrees also ends far (2.54 m, 0.763), on neither far match.
 - Starts from -15 to 30 degrees reach a second far match at yaw 0, 2.83 to 2.90 m away. It scores 0.87 to 0.88 in D and 0.76 to 0.78 in A4, below the 2.98 m match in both.
 
 *Without it* (X2 and B2):
-- No candidate moves more than 0.88 m, and each end yaw stays within about 15 degrees of its start.
+- No candidate moves more than 0.88 m, and each end yaw stays within 10 degrees of its start.
 - X2 and B2 end at almost the same poses: end yaw within 1.4 degrees, distance within 0.16 m.
 - B2 scores 0.10 to 0.14 higher, because it scores at 0.5 m rather than 0.25 m.
 
 *In no arm* does any candidate reach the true position, 4 m away. This case is a rejection in every arm. Only the kind of rejection changes.
 
-**The scoring side effect**: in the 10 starts where D and A4 end at the same place, A4 scores 0.09 to 0.14 lower in all 10. This is the finest level scoring, as noted in step 2. It lowers the score but does not change where the search ends.
+**The scoring side effect**: in the 10 starts where D and A4 end at the same place, A4 scores 0.09 to 0.14 lower in all 10. This is the finest level scoring, as noted in step 2. Adding the 0.25 m level does not change which match wins: the same 3 starts end at 2.98 m. In the other 14 starts the end pose moves, by up to 0.53 m and 9 degrees.
 
-**Predictions**
-- Held:
-  - B2 low score;
-  - A4 out of range with a score in [0.80, 0.95];
-  - exactly 3 starts of D reach the 2.98 m match, and those starts stay under 0.65 m in X2 and B2;
-  - the controls unchanged.
-- Undetermined: whether D's top candidate is the same start as A4's. D's top is a three-way tie at the printed resolution.
+**Predictions** (as registered, then the observation)
+- P1 **held**: B2 is rejected for a low score with no candidate over 0.7 beyond 2.5 m. No candidate ends beyond 0.88 m.
+- P2 **held**: A4 is rejected as out of range at 2.98 +/- 0.05 m, yaw 180 +/- 1 degrees, with a score in [0.80, 0.95]. Observed 0.867.
+- P3 **held**: in D at most 3 of the 24 candidates end at the 2.98 m match, all starting at 150 degrees or more off; in X2 and B2 the same starts end within 2.5 m with a score under 0.7. Observed: exactly 3, ending at 0.63 m or less, scoring 0.541 or less.
+- P4 **held**: `t0.5_yaw90` passes and `t8` is rejected for a low score in all 4 arms. The `t8` scores differ by arm (0.431, 0.257, 0.322, 0.347).
+- P5 **first clause held, second undetermined**: where a candidate ends at the same place in D and A4 (10 starts), A4 scores lower in all 10. Whether A4's top candidate is the same start as D's cannot be decided: D's top is a three-way tie at the printed resolution.
 
 **Deviations**: none changes a result.
 - The evaluate limits of the controls are the `replay_robustness.py` defaults, because the suite log does not print the call.
@@ -104,7 +101,7 @@ The controls agree in all four arms: `t8` is rejected for a low score, and `t0.5
 ## What this does and does not show
 
 **Shows**
-- The e2e difference between D and X2 comes from dropping the 2.0 m level, not from adding the 0.25 m level.
+- In this e2e case, the difference between D and X2 comes from dropping the 2.0 m level, not from adding the 0.25 m level.
 - The coarse level widens how far the search can move. In this case it moves the search to a wrong match, which the test expects to be rejected as out of range.
 
 **Does not show**
