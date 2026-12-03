@@ -238,7 +238,7 @@ What it does not show:
 - **X2 as a default:** the default stays because of the [yaw search](progress/2026-12-03-yaw-search-map-levels.md), which this session did not test. The yard and room checks of X2 were CPU replays on a Mac.
 - Anything beyond one world pair, one recording per world, 50 m tiles and one host.
 
-A4 ([0.25, 0.5, 1.0, 2.0], which keeps the 2.0 m level) was checked as a default candidate in [#196](https://github.com/atinfinity/glim_localization/issues/196) and failed the robustness gate on the Mac, so the default stays and no host session was run ([progress entry](progress/2026-12-04-map-levels-a4-step1.md)).
+A4 ([0.25, 0.5, 1.0, 2.0], which keeps the 2.0 m level) was checked as a default candidate in [#196](https://github.com/atinfinity/glim_localization/issues/196) and failed gate M4 (the full robustness suite) on the Mac, so the default stays and no host session was run ([progress entry](progress/2026-12-04-map-levels-a4-step1.md)).
 
 ## Results (fast rotation)
 

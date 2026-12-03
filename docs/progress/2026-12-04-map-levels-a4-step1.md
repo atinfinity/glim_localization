@@ -1,6 +1,6 @@
 # Map levels A4 as a default candidate, step 1 ([#196](https://github.com/atinfinity/glim_localization/issues/196))
 
-- **Change**: none to the code or the configs. This entry records step 1 of [#196](https://github.com/atinfinity/glim_localization/issues/196): the check of A4 (`map_voxel_resolutions` [0.25, 0.5, 1.0, 2.0], nothing else changed) as the default, against today's default D [0.5, 1.0, 2.0]. A4 keeps the 2.0 m level, which the [yaw search entry](2026-12-03-yaw-search-map-levels.md) found decides the search.
+- **Change**: none to the code or the configs. This entry records step 1 of [#196](https://github.com/atinfinity/glim_localization/issues/196): the check of A4 (`map_voxel_resolutions` [0.25, 0.5, 1.0, 2.0], nothing else changed) as the default, against today's default D [0.5, 1.0, 2.0]. A4 keeps the 2.0 m level, which the [yaw search entry](2026-12-03-yaw-search-map-levels.md) found decides the e2e search case.
 - **Result**: **step 1 fails at gate M4.** M0 holds and M1 to M3 pass, but the full robustness suite has 2 cases that D passes and A4 does not.
 - **Decision**: under the frozen rule, the CPU and GPU defaults stay [0.5, 1.0, 2.0], X2 ([0.25, 0.5, 1.0]) stays a documented option, and step 2 (the benchmark host session) does not happen. No other list is tried in [#196](https://github.com/atinfinity/glim_localization/issues/196).
 
@@ -18,9 +18,9 @@
 
 ## Gates against the frozen lines
 
-| Gate | Line (frozen) | Result | Verdict |
+| Gate | Line (frozen, shortened) | Result | Verdict |
 |---|---|---|---|
-| M0 validity | `test_replay_e2e.sh` exits 0; D on the undropped control at T1 has e_x at the end of A in +1.0 to +1.2 m; effective list as intended | exit 0; e_x +1.115 m (trajectory byte-identical to the earlier E0 reference); list [0.5, 1.0, 2.0] everywhere | holds |
+| M0 validity | `test_replay_e2e.sh` exits 0; D on the undropped control at T1 has e_x at the end of A in +1.0 to +1.2 m; effective list as intended | exit 0; e_x +1.115 m (trajectory byte-identical to E0 of the [map voxel resolutions entry](2026-12-03-replay-map-voxel-resolutions.md)); list [0.5, 1.0, 2.0] everywhere | holds |
 | M1 synthetic e2e | exit 0 with A4, and `pose_t4_yaw0_search_mt2.5` rejected as out of range | exit 0 (determinism check 0 m); out of range: 0.867 at 179.9 deg, 2.98 m, beyond 2.50 m | pass |
 | M2 control corridor | per arm: K_B >= 9 of 10, spread of e_x at the end of A <= 0.05 m, time <= 1.5x | see below | pass, 3 of 3 arms |
 | M3 yard and room | per arm: no D TRACKING frame leaves TRACKING, no new reset, no LOST; ATE RMSE and max each rise by at most 1 mm; time <= 1.5x; peak RSS <= 1.5x | see below | pass, 6 of 6 arms |
@@ -88,12 +88,12 @@ The 13 changes in the last six rows are between failure kinds: neither side is a
 **The load at the A4 start, and determinism.** The A4 arm started at a load of 5.25, against 2.09 for D. Whether that matters depends on whether the suite is deterministic, and that is not established:
 - `test_replay_e2e.sh` checks determinism on one case only: two sequential replays of the e2e run (shipped config, two threads), with the same `stamp_ns` and `result` columns and poses within 1e-3 m. In M1 that check gave 0 m.
 - [docs/replay.md](../replay.md) says the e2e checks determinism, but says nothing about the run-to-run determinism of the full suite. It notes that amd64 and arm64 give slightly different errors for the same case, and that the quick suite uses only cases with a wide margin for that reason.
-- The suite cases use the shipped config, with `num_threads` 2 in the preprocess and the odometry. An [earlier entry](2026-12-01-imu-gap-gyro-bridge.md) found shipped two-thread runs not byte-deterministic, and [status.md](../status.md#limitations) claims byte reproducibility for one-thread replays only.
+- The suite cases use the shipped config, with `num_threads` 2 in the preprocess and the odometry. An [earlier entry](2026-12-01-imu-gap-gyro-bridge.md) found shipped two-thread runs not byte-deterministic, and [status.md](../status.md#limitations) claims byte reproducibility only for one-thread replays and says nothing of two threads. In this session too, the two-thread rounds 1 and 2 of M3 (shipped threads) differ in bytes (yard D `7eb7a8e5` against `2e748300`), though not in the table's numbers.
 
 So each M4 outcome is one sample of a run that is not known to be repeatable. A repeat could differ in a case near a boundary, and this entry cannot say whether the load played a part. The rule fixes the result anyway: nothing is retried after a result is read, so the fail stands.
 
 **Yaw search scores at the same end pose** (A4 minus D, descriptive):
-- accepted in both arms (65 cases, end yaw within 0.03 deg): -0.090 to -0.095;
+- accepted in both arms (65 cases, end yaw within 0.031 deg): -0.090 to -0.095;
 - `rejected_ambiguous` t3 cases: -0.094 to -0.095;
 - `rejected_low_score` t8 cases: -0.106 to -0.109;
 - `rejected_low_score` t6 cases: -0.130 to -0.151. Most t6 cases end at a different yaw in A4; at the same end yaw (within 1 deg; yaw5, yaw10, yaw20) the drop is -0.135 to -0.151, with `pose_t6_yaw10_search` at -0.151 (0.596 to 0.445).
@@ -106,7 +106,7 @@ So each M4 outcome is one sample of a run that is not known to be repeatable. A 
 | P2 | M2 K_B 10 of 10 in all 3 arms; worst max \|e_x\| in B <= 0.2 m; spread <= 0.02 m | **held** | 10 of 10; 0.12 m; 0.019 / 0.017 / 0.017 m |
 | P3 | time 1.10x to 1.35x in every cell, Mac and host | **broken** (Mac) | M2 1.08x and 1.09x are under 1.10x (1.12x in range); M3 1.17x to 1.28x in range. Host not run |
 | P4 | M3 all 6 arms pass; largest ATE max rise in the yard, 0.3 to 0.9 mm; peak RSS 0.9x to 1.2x | **broken** | the arms pass, but the ATE max falls everywhere, and peak RSS is 1.24x to 1.26x |
-| P5 | M4: no case changes between accepted and rejected; A4 scores 0.05 to 0.15 lower at the same end pose | **broken** | `pose_t2_yaw10_search` flips from rejected to accepted; the `pose_t6_yaw10_search` drop is 0.151 |
+| P5 | M4: no case changes between accepted and rejected; A4 scores 0.05 to 0.15 lower at the same end pose | **broken** | `pose_t2_yaw10_search` flips from rejected to accepted; the `pose_t6_yaw10_search` drop is 0.151 at the printed resolution |
 | P6 to P8 | step 2 (host) | not tested | step 2 not unlocked |
 
 ## Deviations
