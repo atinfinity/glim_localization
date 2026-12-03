@@ -3,15 +3,15 @@
 - **Change**: none to the code or the configs. This entry records the investigation of the two cases that made A4 (`map_voxel_resolutions` [0.25, 0.5, 1.0, 2.0]) fail gate M4 in [#196](https://github.com/atinfinity/glim_localization/issues/196) ([step 1 entry](2026-12-04-map-levels-a4-step1.md)): `map_drop90` and `pose_t3_yaw45_nosearch`. D is today's default [0.5, 1.0, 2.0]. One scratch patch was built and run, and is not committed.
 - **Result**:
   - **R0**: both violations reproduce, every cell is stable, and T1 is deterministic.
-  - **R1 holds**: `map_drop90` fails because the quality monitor applies its 0.3 threshold to an inlier ratio that `map_inlier_ratio()` reads at `front()`, which is the 0.25 m level under A4. The pose is accurate in every run.
+  - **R1 holds**: the 0.3 threshold of the quality monitor alone decides `map_drop90`, and the pose is accurate in every run. With Q1 and E3, the ratio it reads is the one `map_inlier_ratio()` takes at `front()`, the 0.25 m level under A4.
   - **R2 is rejected**: D passes 12 of 15 and A4 10 of 15, so `pose_t3_yaw45_nosearch` is a boundary cell.
   - **R3**: every failing A4 run shows the x runaway, while the monitor reports TRACKING.
-  - **R4 is not supported**: two of its lines broke (the `pose_t6_yaw10_search` score, and the literal frames.csv identity).
+  - **R4 is not supported**: three of its lines broke (the `pose_t6_yaw10_search` score, the `pose_t2_yaw10_search` runner-up score, and the literal frames.csv identity).
   - Predictions: P1, P2 and P4 held; P3 and P5 broke.
 - **Decision**: none. No default changes in this issue. The next steps below are proposals.
 
 > [!IMPORTANT]
-> The readings, lines and predictions were fixed before any run and posted as [the frozen rule comment](https://github.com/atinfinity/glim_localization/issues/197#issuecomment-7390506856) (sha1 `f8bae1ff6d0e0d259a365421c05b868f9d8ecd04`, checked at the start and at the end). They were not edited. Nothing was rerun after a result was read.
+> The readings, lines and predictions were fixed before any run and posted as [the frozen rule comment](https://github.com/atinfinity/glim_localization/issues/197#issuecomment-7390506856) in two steps: the heading at 04:57:53 JST, and the body 9 s later at 04:58:02 JST, before the first run at 05:00:13. They were not edited after that (sha1 `f8bae1ff6d0e0d259a365421c05b868f9d8ecd04`, checked at the start and at the end). Nothing was rerun after a result was read.
 
 ## Frozen rule
 
@@ -68,7 +68,7 @@ No default changes in this issue. Any candidate default goes through a new rule 
 | (a) A4 | `degraded_inlier_ratio` 0.1 | pass x5 | 0.0174 | 0.163 |
 | (b) D | `degraded_inlier_ratio` 0.6 | lost x5 | 0.0110 | 0.497 |
 
-**R1: H1 holds.** (a) passes 5 of 5; (b) ends LOST 5 of 5 with ATE max 0.011 m, under 0.1 m. The threshold alone moves the outcome in both directions, and the pose is accurate in every run. The shipped threshold is 0.3; under A4 the monitor reads the ratio at the 0.25 m level (see Q1).
+**R1: H1 holds.** (a) passes 5 of 5; (b) ends LOST 5 of 5 with ATE max 0.011 m, under 0.1 m. The threshold alone moves the outcome in both directions, and the pose is accurate in every run. The shipped threshold is 0.3. Which level the ratio is read at is not part of R1; that comes from Q1 and E3.
 
 ### R2: H2, no search (E2, 30 replays at T1)
 
@@ -105,14 +105,14 @@ Errors are estimate minus GT in the world frame; frame k = stamp x 10. "First" i
 | Other cell: E2 t 2.5 yaw 45 A4 T1 | lost | `ce7bc4f1` | 20 | +1.86 | +2.72 | +7.51 | +22.09 | yes |
 | Reference: D T2 | pass | `a6d1afad` | 11 | +1.76 | -0.00 | -0.01 | +0.00 | n/a |
 
-**R3: x runaway in every failing A4 run.** Yaw and y converge at frame 16; then x runs away at about 1.8 m per frame (x error 49.6 m at frame 56, 129 m at frame 100), with y and yaw within 0.02 m and 0.1 deg through frame 76 (y drifts to -0.5 m by frame 100). D snaps x between frames 12 and 16 (+1.47 m to +0.01 m).
+**R3: x runaway in every failing A4 run.** In the `pose_t3_yaw45_nosearch` runs, yaw and y converge at frame 16; then x runs away at about 1.8 m per frame (x error 49.6 m at frame 56, 129 m at frame 100), with y within 0.025 m and yaw within 0.21 deg from frame 17 to 76 (y drifts to -0.5 m by frame 100). D snaps x between frames 12 and 16 (+1.47 m to +0.01 m).
 
 > [!WARNING]
-> During the runaway the quality monitor reports TRACKING (ratio 0.77 at frames 20 and 40 of the A4 run) while x is 2.8 to 22 m off. The map weight is reduced only in DEGRADED or LOST, so nothing reacts until the tiles run out.
+> During the runaway the quality monitor reports TRACKING (ratio 0.77 at frames 20 and 40 of the A4 run) while x is 2.8 to 22 m off. The map weight is reduced only in DEGRADED or LOST, so nothing reacts until the tiles run out: in the E0 A4 runs the tiles drop to 0 at frame 55, the state turns DEGRADED at frame 57 and LOST at frame 102.
 
-E2b (descriptive, one T1 run per list):
+E2b (descriptive, `pose_t3_yaw45_nosearch`, one T1 run per list):
 - [0.25, 1.0, 2.0] passes; [0.35, 0.5, 1.0, 2.0] passes;
-- [0.25, 0.5, 1.0] fails, but in yaw first, not by x runaway (`c463c35c`, no frame meets the yaw and y bounds; yaw 44.8 deg at frame 0 and 28 to 34 deg at frames 60 to 116). Without the 2.0 m level, tiles are selected at 1.0 m and there is no coarse pull-in.
+- [0.25, 0.5, 1.0] fails, but in yaw first, not by x runaway (`c463c35c`, no frame meets the yaw and y bounds; yaw 44.8 deg at frame 0 and 28 to 34 deg at frames 60 to 116). Without the 2.0 m level, tiles are selected at 1.0 m (`back()`, `map_factor_builder.cpp:30`), which may remove the coarse pull-in (not tested).
 
 ### R4: fix prototype (E3, 49 replays, patched binary)
 
@@ -121,21 +121,23 @@ The scratch patch changes only `map_inlier_ratio()` in `map_factor_builder.cpp`:
 | Line | A4 patched (T2 x5) | D reference | Verdict |
 |---|---|---|---|
 | `map_drop90` passes 5 of 5 | pass x5 (ATE max 0.0174 m) | pass | holds |
-| mean ratio `map_none` | 0.927 | 0.926 | holds (0.001) |
+| mean ratio `map_none` | 0.9265 | 0.9265 | holds (difference 0.00003) |
 | mean ratio `map_drop70` | 0.822 | 0.822 | holds |
 | mean ratio `map_drop90` | 0.495 | 0.495 | holds |
 | score `pose_t3_yaw0_search` | 0.997, rejected ambiguous (0.959 at 179.9 deg) x5 | 0.997, rejected ambiguous (0.959) | holds |
 | score `pose_t6_yaw10_search` | 0.567 at -109.1 deg, rejected low score x5 | 0.596 at -108.4 deg | **broken** (0.029 > 0.02) |
-| score `pose_t2_yaw10_search` | 0.997 at -10.0 deg, runner-up 0.889 at 170.0 deg: accepted, pass x5 | 0.997, runner-up 0.952 at 169.9 deg: rejected ambiguous | best score holds; outcome differs |
-| D T1 `map_drop90` trajectory vs unpatched | byte-identical (sha1 `50baf68b`, the same as E0 r1 and r2) | | holds |
+| score `pose_t2_yaw10_search` | 0.997 at -10.0 deg, runner-up 0.889 at 170.0 deg: accepted, pass x5 | 0.997, runner-up 0.952 at 169.9 deg: rejected ambiguous | **broken** (runner-up 0.063 > 0.02; best score within 0.02; outcome differs) |
+| D T1 `map_drop90` trajectory vs unpatched | byte-identical (md5 `a369ce61`, the same as E0 r1 and r2) | | holds |
 | D T1 `map_drop90` frames.csv vs unpatched | md5 differs; identical once `t_load_ms`, `t_preprocess_ms` and `t_odometry_ms` are dropped | | **broken** |
 
-**R4: not supported.** Two lines broke: the `pose_t6_yaw10_search` score (0.567 against 0.596) and the literal frames.csv identity.
+The line reads "yaw search scores", and a runner-up score is a score, so the runner-ups are judged too (they hold for `pose_t3_yaw0_search`, 0.959 against 0.959).
+
+**R4: not supported.** Three lines broke: the `pose_t6_yaw10_search` score (0.567 against 0.596), the `pose_t2_yaw10_search` runner-up score (0.889 against 0.952), and the literal frames.csv identity.
 
 > [!NOTE]
 > **The frames.csv line could not be met by any patch.** Two identical unpatched D T1 runs on `map_drop90` (E0) already differ in the three wall-clock columns `t_load_ms`, `t_preprocess_ms` and `t_odometry_ms`, and in nothing else. This is a finding about the rule: the line asked for byte identity of a file that carries timings. The line is not moved; it is read as written and fails. The comparison without the timing columns is reported beside it, labelled.
 
-Cause of the score gap (code, `1731c45`): the yaw search refines every candidate with `create_map_factors()` over all levels (`candidate_search.cpp:56`, Levenberg-Marquardt at `:85-88`) before scoring with `map_inlier_ratio()` (`:109`). The patch fixes the scoring level but not the refinement, which still includes the 0.25 m level, so the refined pose and its score differ. The same explains the `pose_t2_yaw10_search` runner-up (0.889 against 0.952).
+Likely cause of the score gaps, from reading the code at `1731c45` (not tested; no run isolated the refinement levels): the yaw search refines every candidate with `create_map_factors()` over all levels (`candidate_search.cpp:56`, Levenberg-Marquardt at `:85-88`) before scoring with `map_inlier_ratio()` (`:109`). The patch changes the scoring level but not the refinement, which still includes the 0.25 m level, so the refined pose and its score would differ. This would also explain the `pose_t2_yaw10_search` runner-up (0.889 against 0.952).
 
 `pose_t3_yaw45_nosearch` with the patch: lost x5, the same x runaway as in R3. The patch does not touch it.
 
@@ -147,7 +149,7 @@ Cause of the score gap (code, `1731c45`): the yaw search refines every candidate
 | P2 | R1 holds | **held** | A4 at 0.1 passes 5 of 5; D at 0.6 lost 5 of 5, ATE max 0.011 m |
 | P3 | R2 rejected; D passes 8 to 11 of 15; A4 within 2 of D | **broken** | rejected, and A4 within 2 of D, but D passed 12 |
 | P4 | x runaway in every failing A4 run | **held** | every failing A4 run, including the patched ones |
-| P5 | R4 supported, and `pose_t3_yaw45_nosearch` still fails with the patch | **broken** | R4 not supported (the `pose_t6_yaw10_search` score is 0.029 off; frames.csv differs in the timing columns); the second half held |
+| P5 | R4 supported, and `pose_t3_yaw45_nosearch` still fails with the patch | **broken** | R4 not supported (three lines broke: the `pose_t6_yaw10_search` score is 0.029 off, the `pose_t2_yaw10_search` runner-up 0.063 off, and frames.csv differs in the timing columns); the second half held |
 
 ## Code answers
 
@@ -194,8 +196,15 @@ Pass counts without search / with search / map cases:
 
 - D patched has every outcome identical to D.
 - The patch turns A4 `map_drop90` from lost to pass, and `map_drop95` from lost to low_tracking (the same as D).
-- Seven A4 cases without the search change from lost to low_tracking or inaccurate, which matches D's class in 5 of them.
-- Still differing from D: `pose_t3_yaw45_nosearch` (D pass, A4 patched lost), the t1.5, t0 and t0.5 yaw 45, t6 yaw 90 and t8 yaw 135 cases without the search (failure class only), and `pose_t2_yaw10_search` (A4 patched passes, D rejects as ambiguous).
+- Six A4 cases without the search change from lost to low_tracking or inaccurate (t1.5 yaw 60, t1.5 yaw 90, t2 yaw 60, t2 yaw 90, t3 yaw 90, t4 yaw 90), and 5 of them match D's class (not t2 yaw 60: A4 patched low_tracking, D inaccurate). Three more (t0 and t0.5 yaw 45, t6 yaw 90) change from low_tracking to inaccurate; the first two now match D, t6 yaw 90 no longer does.
+- Still differing from D:
+  - `pose_t3_yaw45_nosearch` (D pass, A4 patched lost);
+  - `pose_t3_yaw60_nosearch` and `pose_t4_yaw30_nosearch` (D inaccurate, A4 patched lost);
+  - t1.5 yaw 45, t2 yaw 60, t6 yaw 90 and t8 yaw 135 without the search (failure class only);
+  - `pose_t2_yaw10_search` (A4 patched passes, D rejects as ambiguous).
+
+> [!NOTE]
+> The evaluation notes of this investigation (`eval.md`, not in the repository) had the change count (seven) and the "still differing" list wrong (they listed t0 and t0.5 yaw 45 and left out t2 yaw 60, t3 yaw 60 and t4 yaw 30). The values above were recomputed from the suite results of the four arms; the pass counts were right.
 
 ## What this does and does not show
 
@@ -204,7 +213,7 @@ Pass counts without search / with search / map cases:
 - `pose_t3_yaw45_nosearch` is a boundary cell (D 12 of 15, A4 10 of 15 around it). Every failing A4 run there is an x runaway after yaw and y converge, with the monitor at TRACKING, and the patch does not change it.
 
 **Does not show**
-- That the patch is a complete fix: the yaw search still refines with all levels, so A4 search scores stay up to 0.029 off D.
+- That the patch is a complete fix: A4 best search scores stay up to 0.029 off D and runner-ups up to 0.063. The yaw search still refines with all levels, which likely causes this (not tested).
 - Anything on amd64, on the GPU, or in the node.
 
 ## Next steps (proposals, not decisions)
