@@ -39,13 +39,13 @@ The code accepts any non-empty, positive, finite, strictly ascending list, so fo
 - The existing "out of range" message then prints that candidate's score, end yaw and distance.
 - M2 counts only if the 24 rows rebuild M1's summary message in that arm.
 
-**Reading rule** (fixed before the runs, copied as registered). It applies to the M1 outcome; an arm whose 3 runs disagree reads "unstable" and decides nothing. M2 only describes and does not override the table.
+**Reading rule** (fixed before the runs, copied as registered, with the outcome codes written as words). It applies to the M1 outcome; an arm whose 3 runs disagree reads "unstable" and decides nothing. M2 only describes and does not override the table.
 
 | B2 | A4 | Reading |
 |---|---|---|
 | low score | out of range | (a): the 2.0 m level is necessary and sufficient for this match |
 | out of range | low score | (b): the 0.25 m factor moves the registration; the 2.0 m level is not the cause |
-| low score | low score | both needed; use M2: if A4 reaches 2.98 m but scores under 0.7, it is (c) (scoring at the finest level), else (a)+(b) |
+| low score | low score | both needed; use M2: if A4 reaches 2.98 m but scores under 0.7, it is (c), else (a)+(b) |
 | out of range | out of range | (d): each change alone is tolerated; only X2's combination fails |
 
 ## Verification
@@ -79,17 +79,17 @@ The controls agree in all four arms: `t8` is rejected for a low score, and `t0.5
 *Without it* (X2 and B2):
 - No candidate moves more than 0.88 m, and each end yaw stays within 10 degrees of its start.
 - X2 and B2 end at almost the same poses: end yaw within 1.4 degrees, distance within 0.16 m.
-- B2 scores 0.10 to 0.14 higher, because it scores at 0.5 m rather than 0.25 m.
+- B2 scores 0.10 to 0.14 higher, consistent with scoring at 0.5 m rather than 0.25 m.
 
 *In no arm* does any candidate reach the true position, 4 m away. This case is a rejection in every arm. Only the kind of rejection changes.
 
-**The scoring side effect**: in the 10 starts where D and A4 end at the same place, A4 scores 0.09 to 0.14 lower in all 10. This is the finest level scoring, as noted in step 2. Adding the 0.25 m level does not change which match wins: the same 3 starts end at 2.98 m. In the other 14 starts the end pose moves, by up to 0.53 m and 9 degrees.
+**The scoring side effect**: in the 10 starts where D and A4 end at the same place (distance within 0.05 m, end yaw within 1 degree), A4 scores 0.09 to 0.14 lower in all 10. This is the finest level scoring, as noted in step 2. Adding the 0.25 m level does not change which match wins: the same 3 starts end at 2.98 m. In the other 14 starts the end pose differs: its distance from the given pose by up to 0.53 m, and its end yaw by up to 9 degrees.
 
 **Predictions** (as registered, then the observation)
 - P1 **held**: B2 is rejected for a low score with no candidate over 0.7 beyond 2.5 m. No candidate ends beyond 0.88 m.
-- P2 **held**: A4 is rejected as out of range at 2.98 +/- 0.05 m, yaw 180 +/- 1 degrees, with a score in [0.80, 0.95]. Observed 0.867.
+- P2 **held**: A4 is rejected as out of range at 2.98 +/- 0.05 m, yaw 180 +/- 1 degrees, with a score in [0.80, 0.95]: lower than D's 0.959, over 0.7. Observed 0.867.
 - P3 **held**: in D at most 3 of the 24 candidates end at the 2.98 m match, all starting at 150 degrees or more off; in X2 and B2 the same starts end within 2.5 m with a score under 0.7. Observed: exactly 3, ending at 0.63 m or less, scoring 0.541 or less.
-- P4 **held**: `t0.5_yaw90` passes and `t8` is rejected for a low score in all 4 arms. The `t8` scores differ by arm (0.431, 0.257, 0.322, 0.347).
+- P4 **held**: `t0.5_yaw90` passes and `t8` is rejected for a low score in all 4 arms. The `t8` scores differ by arm (D 0.431, X2 0.257, A4 0.322, B2 0.347).
 - P5 **first clause held, second undetermined**: where a candidate ends at the same place in D and A4 (10 starts), A4 scores lower in all 10. Whether A4's top candidate is the same start as D's cannot be decided: D's top is a three-way tie at the printed resolution.
 
 **Deviations**: none changes a result.
