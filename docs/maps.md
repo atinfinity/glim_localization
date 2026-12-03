@@ -83,7 +83,11 @@ Localization builds the voxel maps of every tile when it loads the map, from `ma
 > [!WARNING]
 > With the option, the [initial pose yaw search](ros2.md#initial-pose-yaw-search) can converge differently: in the synthetic replay test, a pose 4 m off that the shipped levels reject as out of range (a wrong match 2.98 m away) is rejected for a low score instead (best inlier ratio 0.46 against 0.7), with no candidate converging that far. This failed check is why the option is not the default. Separately, the inlier ratio is measured at the finest level, so with 0.25 m it is lower for the same alignment (in the yard the median falls from 0.96 to 0.89; on the synthetic map with half its points removed, the mean falls from 0.90 to 0.58), and `degraded_inlier_ratio` and `init_yaw_search_min_inlier_ratio` keep their meaning only for the shipped levels.
 
-The option is checked in CPU replay only; GPU memory, VGICP behaviour on the GPU and the ROS node are not measured with it. Details: [progress entry](progress/2026-12-03-control-drift-step2.md).
+On the benchmark host (amd64), the option holds the control on the CPU odometry, replay and node: 10 of 10 replays count at one and at two preprocess threads (1.03x and 0.98x the time of the shipped levels), and in the node 5 of 5 runs with the shipped QoS and 3 of 3 reliable runs count, with an error along the corridor of at most 0.14 m ([benchmark](benchmark.md#map-voxel-resolutions-option)). It does not help in the plain corridor, where no replay or node run counts.
+
+**GPU odometry:** the option is usable with the GPU config (set the same key in `config_odometry_localization_gpu.json`); its reliable node runs are not measured. In the control, 10 of 10 GPU replays count at one and at two preprocess threads (1.06x and 1.07x the time), and 5 of 5 node runs with the shipped QoS. The GPU map tiles take 1.20x the memory of the shipped levels (49.1 against 40.8 MB at their peak, about the same device memory); the node peaks at 254 MiB of GPU memory. The yard and room checks above were not run on the GPU.
+
+Details: [step-2 entry](progress/2026-12-03-control-drift-step2.md), [host session entry](progress/2026-12-04-control-host-session.md).
 
 ## Exporting a point cloud
 

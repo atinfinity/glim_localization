@@ -191,6 +191,53 @@ What it does not show:
 - **Why** the node leaves the replay in the control. They differ in threads (2 against 1), real-time input, CPU architecture and, for one row, the odometry; the tiles per frame are not recorded on the node. Examined offline later: two preprocess threads and the clouds the node lost each change the draw of the random grid sampler, and most draws fail ([progress entry](progress/2026-12-03-node-vs-replay-control.md), [redraw entry](progress/2026-12-03-sampler-redraw.md)).
 - Anything about one-tile maps or other tilings, real corridors, or other speeds: one world pair, one session per world, 50 m tiles, 3 runs per method.
 
+### Map voxel resolutions option
+
+The [option](maps.md#map-voxel-resolutions) `map_voxel_resolutions` [0.25, 0.5, 1.0] ("X2", nothing else changed) in both worlds ([#187](https://github.com/atinfinity/glim_localization/issues/187)): one session on the same host (2026-12-03 21:26 to 2026-12-04 01:30 JST, commit `2ccdc76`), with a plan, lines and predictions fixed before any run, every block valid or complete, no void and no rerun. One idle container of the owner was declared as expected, as above; the other deviations are in the [progress entry](progress/2026-12-04-control-host-session.md#deviations). A run counts when it recovers in C and max |e_x| over B <= 0.5 m (rule v1). The lines of the issue hold in the control only; the plain corridor is reported, not judged.
+
+> [!IMPORTANT]
+> X2 rows are an **option**, not the shipped default. The shipped default rows stay as they are: the node rows in the table above (0 of 3 in the control on the CPU and on the GPU), and the replay rows below.
+
+**Offline replay**, the 10 drop sets of [#183](https://github.com/atinfinity/glim_localization/issues/183) per world, one replay at a time. T1 has every thread count at 1; T2 has two preprocess threads. K counts the replays that recover in C, K_B those that also stay within 0.5 m over B. The time is the median preprocess plus odometry per frame, against one replay of the undropped control with the shipped levels on the same odometry and threads.
+
+| World | Levels | Odometry | Threads | K | K_B | Worst max \|e_x\| in B [m] | Spread of e_x at the end of A [m] | Time [ms] (ratio) |
+|---|---|---|---|---|---|---|---|---|
+| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T1 | 2 of 10 | 2 of 10 | | | |
+| control | shipped | CPU (Mac, arm64, [#183](https://github.com/atinfinity/glim_localization/issues/183)) | T2 | 0 of 10 | 0 of 10 | | | |
+| control | shipped | GPU | T1 | 0 of 10 | 0 of 10 | 77.97 | 0.373 | 11.45 |
+| control | shipped | GPU | T2 | 1 of 10 | 0 of 10 | 71.98 | 0.365 | 9.03 |
+| control | X2, option | CPU | T1 | 10 of 10 | 10 of 10 | 0.13 | 0.007 | 21.17 (1.03x) |
+| control | X2, option | CPU | T2 | 10 of 10 | 10 of 10 | 0.13 | 0.004 | 18.93 (0.98x) |
+| control | X2, option | GPU | T1 | 10 of 10 | 10 of 10 | 0.13 | 0.007 | 11.90 (1.06x) |
+| control | X2, option | GPU | T2 | 10 of 10 | 10 of 10 | 0.13 | 0.005 | 9.58 (1.07x) |
+| corridor | X2, option | CPU | T1 | 0 of 10 | 0 of 10 | 21.33 | 1.432 | 20.60 |
+| corridor | X2, option | CPU | T2 | 0 of 10 | 0 of 10 | 18.48 | 1.152 | 18.41 |
+| corridor | X2, option | GPU | T1 | 0 of 10 (one LOST) | 0 of 10 | 14.94 | 1.178 | 11.62 |
+| corridor | X2, option | GPU | T2 | 1 of 10 | 0 of 10 | 9.58 | 0.825 | 9.40 |
+
+**Node**, `scripts/sim_benchmark.sh` with 5 runs per method and the shipped threads; X2 is set in the CPU and the GPU odometry config. "Reliable" is the CPU odometry with `points_qos` reliable; it does not exist for the GPU odometry.
+
+| World | Method | Runs that count | max \|e_x\| in B [m] | Outcomes | Peak GPU memory [MiB] |
+|---|---|---|---|---|---|
+| control | glim_localization, X2, option | 5 of 5 | 0.127 (0.109 to 0.139) | 5 inaccurate | n/a |
+| control | glim_localization, X2, option, `points_qos` reliable | 5 of 5 (3 of 3 judged) | 0.115 (0.115 to 0.118) | 5 inaccurate | n/a |
+| control | glim_localization (GPU), X2, option | 5 of 5 | 0.116 (0.109 to 0.119) | 5 inaccurate | 254 (251 to 257) |
+| control | NDT (IMU, default) | 5 of 5 | 0.099 | 5 inaccurate | n/a |
+| corridor | glim_localization, X2, option | 0 of 5 | 7.0 (5.4 to 10.1) | 5 diverged | n/a |
+| corridor | glim_localization, X2, option, `points_qos` reliable | 0 of 5 (2 recover in C) | 5.5 (4.4 to 7.3) | 5 diverged | n/a |
+| corridor | glim_localization (GPU), X2, option | 0 of 5 | 13.8 (7.4 to 14.6) | 5 diverged | 254 (250 to 330) |
+| corridor | NDT (IMU, default) | 0 of 5 | 14.5 (10.9 to 28.4) | 5 diverged | n/a |
+
+What it shows:
+- **In the control, X2 passes the lines of the issue on the CPU odometry in replay and in the node** (K_B 10 of 10 at both thread counts, spread at most 0.007 m, 0.98x to 1.03x the time; 5 of 5 shipped-QoS and 3 of 3 reliable node runs). On the GPU odometry it passes in replay (1.06x and 1.07x the time; the GPU map tiles peak at 1.20x the memory, the device at about the same) and meets the shipped-QoS half in the node.
+- **The shipped levels fail the control on the GPU replay too** (K_B 0 of 10 at both thread counts), as on the CPU.
+- **In the plain corridor X2 does not help**: no replay and no node run counts, and NDT drifts too. The X2 node runs start to drift at about x = 58 m, NDT at x = 114.5 m.
+
+What it does not show:
+- **A pass of the GPU node:** its reliable runs were not run, since the reliable arm exists for the CPU odometry only.
+- **X2 as a default:** the default stays because of the [yaw search](progress/2026-12-03-yaw-search-map-levels.md), which this session did not test. The yard and room checks of X2 were CPU replays on a Mac.
+- Anything beyond one world pair, one recording per world, 50 m tiles and one host.
+
 ## Run
 
 ```bash
