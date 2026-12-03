@@ -12,7 +12,10 @@ make, the scheme of S1' (issue 183): dataset k{k}, for k = FIRST_K .. FIRST_K + 
 frame stamped at or after each of t = START + i * STEP s (i = 0 .. k - 1, relative to the first frame). Nothing is random:
 the same source and arguments give the same datasets. The defaults are the sets of issue 183 (k11 .. k20, from 1.0 s every
 0.4 s, so every drop is in phase A, before 9 s). The drops are made by scripts/replay_drop.py (hard links to the point files,
-meta.json records what was removed); <dir>/sweep.json lists the sets and their arguments. <dir> must not exist.
+meta.json records what was removed); <dir>/sweep.json lists the sets and their arguments. <dir> must not exist; the sets are
+built in <dir>.partial and renamed when all are written (a failure removes it). Two drop times that fall on the same frame
+(a STEP shorter than the frame period) would make set k drop fewer than k frames: every set must remove exactly k frames,
+otherwise exit 2.
 
 Running the replays is not part of this tool. One replay per set, inside the development image, e.g.:
 
@@ -23,10 +26,13 @@ Running the replays is not part of this tool. One replay per set, inside the dev
 
 read: each <replay out> holds traj_localization.txt and frames.csv. The poses are read against --gt with rule v1 of
 sim/scripts/corridor_readings.py (phases by the x of the ground truth). Per run: the poses, e_x at the end of A (its last
-pose), max |e_x| over B, recovers in C (every pose of the last 5 s within 0.1 m). Over the set: K = the runs that recover
-in C, K_B = the runs that recover in C with max |e_x| over B <= 0.5 m, the worst max |e_x| over B, the range and spread
+pose), max |e_x| over B, recovers in C (every pose in the last 5 s of the ground truth with |e_x| under 0.1 m). Over the set:
+K = the runs that recover in C, K_B = the runs that recover in C with max |e_x| over B <= 0.5 m (the line of issue 187; rule
+v1 itself calls a run "holds" below 0.5 m), the worst max |e_x| over B, the range and spread
 (max - min) of e_x at the end of A, and the medians of t_preprocess_ms, t_odometry_ms and their sum over every "estimated"
-frame of every run of the set. A run that cannot be read is listed as an error: it counts in N, never in K.
+frame of every run of the set. The pass line of issue 187 reads K_B (K >= 9 of 10 with max |e_x| over B <= 0.5 m in those
+runs); K is printed beside it. An argument that is not a directory (e.g. the <run>.log beside a run) is skipped with a
+warning. A run that cannot be read is listed as an error: it counts in N, never in K.
 Standard library only. Exit codes: 0 ok, 2 bad arguments or data.
 """
 import argparse
@@ -34,6 +40,7 @@ import csv
 import importlib.util
 import json
 import os
+import shutil
 import statistics
 import sys
 from decimal import Decimal, InvalidOperation
@@ -85,20 +92,38 @@ def load_drop_tool():
 
 def make(args):
     sets = plan(args.count, args.first_k, decimal_arg(args.start, "--start"), decimal_arg(args.step, "--step"))
-    if os.path.lexists(args.out):
-        raise SweepError(f"{args.out} already exists")
+    out = os.path.normpath(args.out)
+    staging = out + ".partial"
+    for path in (out, staging):
+        if os.path.lexists(path):
+            raise SweepError(f"{path} already exists")
     drop = load_drop_tool()
-    os.makedirs(args.out)
+    os.makedirs(staging)
+    try:
+        manifest = write_sets(drop, args, sets, staging)
+        os.rename(staging, out)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return manifest
+
+
+def write_sets(drop, args, sets, staging):
     manifest = {"source": os.path.abspath(args.dataset), "scheme": "S1' (issue 183): set k drops k single frames",
                 "start_s": args.start, "step_s": args.step, "sets": []}
     for name, times in sets:
-        argv = [args.dataset, "--out", os.path.join(args.out, name)]
+        argv = [args.dataset, "--out", os.path.join(staging, name)]
         for t in times:
             argv += ["--drop-frames", f"{t}:1"]
         if drop.main(argv) != 0:
             raise SweepError(f"replay_drop.py failed for {name} (see above)")
+        with open(os.path.join(staging, name, "meta.json")) as handle:
+            removed = json.load(handle)["drop"]["frames"]["removed"]
+        if removed != len(times):
+            raise SweepError(f"{name} removes {removed} frames, not {len(times)}: two drop times fall on the same frame "
+                             "(use a --step at least the frame period)")
         manifest["sets"].append({"name": name, "drop_times_s": times})
-    with open(os.path.join(args.out, "sweep.json"), "w") as handle:
+    with open(os.path.join(staging, "sweep.json"), "w") as handle:
         json.dump(manifest, handle, indent=1)
         handle.write("\n")
     return manifest
@@ -141,9 +166,12 @@ def read(args):
     truth = cr.Truth(cr.read_tum(args.gt))
     runs, times = [], []
     for d in args.runs:
+        if not os.path.isdir(d):
+            sys.stderr.write(f"warning: {d} is not a directory, skipped\n")
+            continue
         try:
             run, run_times = read_run(d, truth)
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, TypeError) as error:
             runs.append({"run": os.path.basename(os.path.normpath(d)), "error": str(error)})
             continue
         runs.append(run)
