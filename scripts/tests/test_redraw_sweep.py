@@ -79,6 +79,8 @@ def test_make_refuses_an_existing_output_and_a_drop_past_the_end(tmp_path, capsy
     (tmp_path / "left.partial").mkdir()
     assert rs.main(["make", str(src), "--out", str(tmp_path / "left")]) == 2
     assert "left.partial already exists" in capsys.readouterr().err
+    assert rs.main(["make", str(src), "--out", str(tmp_path / "no" / "parent")]) == 2
+    assert "does not exist" in capsys.readouterr().err and not os.path.lexists(tmp_path / "no")
 
 
 def test_make_refuses_two_drops_on_one_frame_and_leaves_nothing(tmp_path, capsys):
@@ -134,16 +136,16 @@ def test_read_counts_k_and_k_b_and_the_spread_at_the_end_of_a(tmp_path, capsys):
     (tmp_path / "good.log").write_text("a log beside the run\n")
     out = tmp_path / "r.json"
     assert rs.main(["read", "--gt", str(gt), str(good), str(tmp_path / "good.log"), str(wide), str(lost),
-                    str(tmp_path / "broken"), "--json", str(out)]) == 0
+                    str(tmp_path / "broken"), str(tmp_path / "missing"), "--json", str(out)]) == 0
     assert "good.log is not a directory, skipped" in capsys.readouterr().err
     report = json.loads(out.read_text())
     runs = {r["run"]: r for r in report["runs"]}
     assert runs["good"]["recovers_C"] and runs["good"]["counts_B"]
     assert runs["wide"]["recovers_C"] and not runs["wide"]["counts_B"]
     assert not runs["lost"]["recovers_C"] and runs["lost"]["max_abs_ex_B"] == pytest.approx(2.0)
-    assert "error" in runs["broken"] and "good.log" not in runs
+    assert "error" in runs["broken"] and "error" in runs["missing"] and "good.log" not in runs
     s = report["summary"]
-    assert (s["n"], s["errors"], s["K"], s["K_B"]) == (4, 1, 2, 1)
+    assert (s["n"], s["errors"], s["K"], s["K_B"]) == (5, 2, 2, 1)
     assert s["worst_max_abs_ex_B"] == pytest.approx(2.0)
     assert (s["ex_end_A_min"], s["ex_end_A_max"]) == (pytest.approx(0.01), pytest.approx(0.04))
     assert s["ex_end_A_spread"] == pytest.approx(0.03)
@@ -194,11 +196,13 @@ def test_the_table_shows_the_set_reading(tmp_path, capsys):
     gt = write_gt(tmp_path / "gt.txt")
     runs = [str(write_run(tmp_path / f"k{k}", lambda t, k=k: 0.001 * k if t > 30 else 0.5)) for k in (11, 12)]
     runs.append(str(write_run(tmp_path / "k13", lambda t: 0.6 if phase_of(t) == "B" else (0.013 if t > 30 else 0.5))))
+    runs.append(str(write_run(tmp_path / "k14", lambda t: 0.15 if phase_of(t) == "C" else (0.014 if t > 30 else 0.5))))
     assert rs.main(["read", "--gt", str(gt), *runs]) == 0
     text = capsys.readouterr().out
     assert "| k11 | 1241 | +0.011 | 0.01 | yes | yes |" in text
     assert "| k13 | 1241 | +0.013 | 0.60 | yes | no |" in text  # recovers, but not within the B line
-    assert "| 3 | 3 of 3 | 2 of 3 | 0.60 | +0.011 .. +0.013 | 0.002 | 10.00 (2.00 + 8.00) | 3720 |" in text
+    assert "| k14 | 1241 | +0.014 | 0.01 | no | yes |" in text  # holds B, but does not recover in C
+    assert "| 4 | 3 of 4 | 2 of 4 | 0.60 | +0.011 .. +0.014 | 0.003 | 10.00 (2.00 + 8.00) | 4960 |" in text
 
 
 def test_a_missing_ground_truth_is_exit_2(tmp_path):

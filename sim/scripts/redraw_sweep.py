@@ -31,7 +31,7 @@ K = the runs that recover in C, K_B = the runs that recover in C with max |e_x| 
 v1 itself calls a run "holds" below 0.5 m), the worst max |e_x| over B, the range and spread
 (max - min) of e_x at the end of A, and the medians of t_preprocess_ms, t_odometry_ms and their sum over every "estimated"
 frame of every run of the set. The pass line of issue 187 reads K_B (K >= 9 of 10 with max |e_x| over B <= 0.5 m in those
-runs); K is printed beside it. An argument that is not a directory (e.g. the <run>.log beside a run) is skipped with a
+runs); K is printed beside it. An argument that is an existing non-directory (e.g. the <run>.log beside a run) is skipped with a
 warning. A run that cannot be read is listed as an error: it counts in N, never in K.
 Standard library only. Exit codes: 0 ok, 2 bad arguments or data.
 """
@@ -97,8 +97,10 @@ def make(args):
     for path in (out, staging):
         if os.path.lexists(path):
             raise SweepError(f"{path} already exists")
+    if not os.path.isdir(os.path.dirname(os.path.abspath(out))):
+        raise SweepError(f"the parent of {out} does not exist")
     drop = load_drop_tool()
-    os.makedirs(staging)
+    os.mkdir(staging)
     try:
         manifest = write_sets(drop, args, sets, staging)
         os.rename(staging, out)
@@ -166,7 +168,7 @@ def read(args):
     truth = cr.Truth(cr.read_tum(args.gt))
     runs, times = [], []
     for d in args.runs:
-        if not os.path.isdir(d):
+        if os.path.lexists(d) and not os.path.isdir(d):
             sys.stderr.write(f"warning: {d} is not a directory, skipped\n")
             continue
         try:
