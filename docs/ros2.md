@@ -121,7 +121,7 @@ The search runs for the configured `init_T_world_imu`, `/initialpose`, `~/initia
 | `init_yaw_search` | `false` | Turn the search on |
 | `init_yaw_search_range_deg` | `180.0` | Candidates from -range to +range around the given yaw (180 covers the full turn) |
 | `init_yaw_search_step_deg` | `15.0` | Spacing of the candidates; 180 / 15 gives 24 candidates |
-| `init_yaw_search_min_inlier_ratio` | `0.7` | The best candidate must reach this inlier ratio (finest map voxels, after registration) |
+| `init_yaw_search_min_inlier_ratio` | `0.7` | The best candidate must reach this inlier ratio (the status inlier ratio, after registration; [DESIGN 5.4](DESIGN.md#54-quality-monitoring)) |
 | `init_yaw_search_min_score_gap` | `0.05` | The best must beat the runner-up (the best candidate more than two steps, at most 90 deg, away in yaw) by more than this |
 | `init_yaw_search_time_budget` | `10.0` | Seconds for the whole search; a search cut short by it is rejected |
 | `init_yaw_search_max_iterations` | `10` | Levenberg-Marquardt iterations of each registration |
