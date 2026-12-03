@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.0](https://github.com/atinfinity/glim_localization/compare/v0.2.0...v0.3.0) (2026-12-03)
+
+
+### Features
+
+* **map:** add a thread-count independent voxel grid ([a767ca2](https://github.com/atinfinity/glim_localization/commit/a767ca2311724d2a09a4c80cbb599d85322e4db8)), closes [#148](https://github.com/atinfinity/glim_localization/issues/148)
+* **ros2:** cover the missing cloud warning end to end and tighten its docs ([f7cb59d](https://github.com/atinfinity/glim_localization/commit/f7cb59d645ed65f2f2abd7c394877dd90a940bf0))
+* **ros2:** warn when point clouds are missing by stamp ([5762e3d](https://github.com/atinfinity/glim_localization/commit/5762e3d27133d70738fc90cd20c85fa049146769)), closes [#184](https://github.com/atinfinity/glim_localization/issues/184)
+* **ros2:** warn when the point cloud subscription receives nothing ([7c8eaba](https://github.com/atinfinity/glim_localization/commit/7c8eaba6e4564cead88c6463c7725e99be2bf6f7)), closes [#167](https://github.com/atinfinity/glim_localization/issues/167)
+* **sim:** add a redraw sweep tool for the corridor K reading ([2ad4e0e](https://github.com/atinfinity/glim_localization/commit/2ad4e0eb7b47fd61326a9f24457fb865f0ae9cd9)), closes [#187](https://github.com/atinfinity/glim_localization/issues/187)
+
+
+### Bug Fixes
+
+* **replay:** build the map with map_voxel_resolutions from the config ([75856a6](https://github.com/atinfinity/glim_localization/commit/75856a62c6f104d4d8ce204ba1d12bce9e4dee15)), closes [#189](https://github.com/atinfinity/glim_localization/issues/189)
+* **ros2:** read stderr through ProcessIO.from_stderr in the input report test ([5b2d4a0](https://github.com/atinfinity/glim_localization/commit/5b2d4a0ee97119dbda86cc5d948fbb3cdb72c441))
+* **sim:** fix the review findings of the redraw sweep tool ([8ce40bb](https://github.com/atinfinity/glim_localization/commit/8ce40bbf6fe633739f1c49fa427134eeae630dd8)), closes [#187](https://github.com/atinfinity/glim_localization/issues/187)
+* **sim:** keep missing run dirs in N and test the B column of the sweep ([da0094b](https://github.com/atinfinity/glim_localization/commit/da0094bd744b3608b0191cfcb614d1e0128110a0)), closes [#187](https://github.com/atinfinity/glim_localization/issues/187)
+* **sim:** reject a ground truth that does not cover the rotation ladder ([20820ff](https://github.com/atinfinity/glim_localization/commit/20820ffc1c3a1079e70603b52e5b8da7dbfc5fd3))
+
+
+### Performance Improvements
+
+* **map:** run the voxel grid with --num-threads ([61a53ea](https://github.com/atinfinity/glim_localization/commit/61a53eae3d19eb8d656ad5374105cef4c151f9ad)), closes [#148](https://github.com/atinfinity/glim_localization/issues/148)
+
 ## [0.2.0](https://github.com/atinfinity/glim_localization/compare/v0.1.0...v0.2.0) (2026-12-02)
 
 
