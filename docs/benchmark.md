@@ -3,7 +3,7 @@
 A manual comparison of glim_localization with other LiDAR localization packages on the same data and the same map ([#80](https://github.com/atinfinity/glim_localization/issues/80)). It does not run in CI. Step 1 covers one baseline, [rsasaki0109/lidar_localization_ros2](https://github.com/rsasaki0109/lidar_localization_ros2) (NDT scan-to-map registration on a PCD map), on the Gazebo bag of [`scripts/sim_eval.sh`](sim_eval.md).
 
 > [!NOTE]
-> The Gazebo bag is the easy case: the scans are instantaneous and almost noise-free, the motion is planar and slow, the map matches the scene exactly (except in [Changed maps](#results-changed-maps) and [A map built by GLIM](#results-a-map-built-by-glim)), and the initial pose is the ground truth (except in [Wrong initial pose](#results-wrong-initial-pose)) (see [Simulation evaluation](sim_eval.md)). The conditions where the methods should differ most are absent, and the defaults of both methods are used without tuning. The results say little about real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)).
+> The Gazebo bag is the easy case: the scans are instantaneous and almost noise-free, the motion is planar and slow (except in [Fast rotation](#results-fast-rotation)), the map matches the scene exactly (except in [Changed maps](#results-changed-maps) and [A map built by GLIM](#results-a-map-built-by-glim)), and the initial pose is the ground truth (except in [Wrong initial pose](#results-wrong-initial-pose)) (see [Simulation evaluation](sim_eval.md)). The conditions where the methods should differ most are absent, and the defaults of both methods are used without tuning. The results say little about real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)).
 
 ## Results (Gazebo bag)
 
@@ -238,6 +238,32 @@ What it does not show:
 - **X2 as a default:** the default stays because of the [yaw search](progress/2026-12-03-yaw-search-map-levels.md), which this session did not test. The yard and room checks of X2 were CPU replays on a Mac.
 - Anything beyond one world pair, one recording per world, 50 m tiles and one host.
 
+## Results (fast rotation)
+
+The four methods on the [fast rotation world](sim_eval.md#fast-rotation) ([#145](https://github.com/atinfinity/glim_localization/issues/145)): the yard with a ladder of yaw rates, 0.5, 1, 2 and 3 rad/s, each step a spin in place (one full turn) and a shake while driving (2 cycles in 2 s, the rate reversing every 0.5 s). One session (2026-12-04, 00:25 to 01:05 JST, commit `2ccdc76`, the host of the first table), shipped defaults, 3 runs per method, valid by the [rule fixed before it](progress/2026-12-02-sim-rotation-readings.md#session-validity-fixed-before-the-session). The recording was made again on the host with the first-look settings, since the first-look one was gone (`check_data.py` passes; deviation D3), and one idle container of the owner was declared as expected; both are in the [progress entry](progress/2026-12-04-sim-rotation-results.md#deviations). The readings are the [rule fixed before the first recording](progress/2026-12-02-sim-rotation.md#rule-fixed-before-the-first-recording), from `rotation_readings.py`: a step holds when the burst (spin and shake) stays below 0.3 m and 3 deg with at least 95 % of its scans posed, and the last 2 s of the hold and of the cruise are within 0.1 m and 1 deg, with a pose in each; the first break is the lowest rate that does not hold; a ladder is attributed to the rate only if step 1 holds in 3 of 3 runs.
+
+> [!NOTE]
+> **Not deskewing.** The scans are instantaneous, so there is no motion distortion: this case tests large rotations between scans (up to about 17 deg per scan at 3 rad/s), rate reversals and the initial guess of each method. The IMU has no bias, so the methods that use it get an almost perfect gyro.
+
+Median over the runs, range in brackets when they differ. The step 4 burst max is the maximum over the runs.
+
+| Method | Outcomes | First break per run [rad/s] | Step 1 holds | Attributed | Step 4 burst max [m / deg] | Steps that recover | Not received |
+|---|---|---|---|---|---|---|---|
+| glim_localization | 3 pass | none, 0.5, none | 2 of 3 | no | 0.0050 / 0.025 | every step, 3 of 3 runs | 28 (26 to 49) |
+| glim_localization (GPU) | 3 pass | none, none, none | 3 of 3 | yes | 0.0055 / 0.023 | every step, 3 of 3 runs | 13 (8 to 24) |
+| NDT (IMU, default) | 3 pass | none, none, none | 3 of 3 | yes | 0.0168 / 0.110 | every step, 3 of 3 runs | n/a |
+| NDT, no IMU | 3 diverged | 2, 2, 2 (in the shake) | 3 of 3 | yes | after a break | steps 1 and 2 only, 3 of 3 runs | n/a |
+
+What it shows:
+- **glim_localization (CPU and GPU) and NDT with the IMU keep the pose at every rate**: no burst error above 0.021 m and 0.13 deg in any step of any run.
+- **NDT without the IMU loses the pose in the shake at 2 rad/s** in 3 of 3 runs (run 1 4.88 m / 13.7 deg, run 3 1.27 m / 14.7 deg; run 2, 0.23 m / 17.1 deg with 0.952 of the scans posed, 79 of 83 with 79 needed, is silent exactly at the bound), publishes no pose in the cruise after it, and ends `diverged`.
+- **The CPU row is not attributed.** Its run 2 breaks at 0.5 rad/s by the posed share alone (0.941, 0.938 and 0.940 in steps 1 to 3, against 0.95), with errors below 0.01 m and 0.04 deg. That run lost 49 clouds before the callback under the shipped QoS ([#129](https://github.com/atinfinity/glim_localization/issues/129)), and no received cloud was left without a pose. By the rule the break stands and the ladder is reported, not attributed. GPU run 1 held step 2 exactly at the bound (138 of 145, 138 needed; one more lost cloud would have broken it at 1 rad/s), so the difference in attribution is a few lost clouds (transport loss), not a difference in error: the burst errors match within 0.0005 m per step.
+- **Missed predictions**: two of the six items for glim_localization (no first break, the same first break on CPU and GPU) and one of the two for NDT without the IMU (recovery in the cruise) ([table](progress/2026-12-04-sim-rotation-results.md#against-the-predictions-fixed-before-the-first-recording)).
+
+What it does not show:
+- **Deskewing, a gyro bias or real sensors**: none is in this recording.
+- Anything beyond one world, one recording, rates up to 3 rad/s and 3 runs per method.
+
 ## Run
 
 ```bash
@@ -438,7 +464,7 @@ Both are cloned at these commits when the image is built. They are not vendored,
 
 The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 - other baselines (another NDT scan matcher, with a pose predictor, hdl_localization);
-- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases: fast rotation (a [degenerate corridor](#results-degenerate-corridor) is measured, one world pair);
+- a real bag ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and hard cases beyond one simulated world each: a [degenerate corridor](#results-degenerate-corridor) (one world pair) and [fast rotation](#results-fast-rotation) are measured; fast rotation with motion distortion (per-point time in the recording, deskewing) and with an IMU bias is not;
 - one tuned setting per method, and throughput (playback as fast as possible);
 - the memory of glim_localization on runs longer than 1 h, what it is made of (map, smoother, allocator) and a creep of a few MiB per 10 min. One simulated hour is bounded by its rule for the [node](#memory-of-the-node-one-hour) and for an [offline replay](sim_eval.md#long-run-memory), one run each;
 - a map built by GLIM: [one yard map](#results-a-map-built-by-glim) only. The accuracy of the CPU odometry on `dump` in the benchmark, why its scans are lost there and real maps ([#5](https://github.com/atinfinity/glim_localization/issues/5)) are not covered;
@@ -451,4 +477,4 @@ The rest of [#80](https://github.com/atinfinity/glim_localization/issues/80):
 
 **Changed maps:** [above](#results-changed-maps). Two earlier sessions were run and both are invalid by the rule fixed before them (every method must pass on `same` with at least 95 % of the scans answered); they stay invalid, also after the [rule was replaced](#session-validity); nothing is concluded from them, and their numbers are not mixed with the table. The table covers four maps of one room.
 
-Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-benchmark-with-cache.md), the [one before it](progress/2026-12-01-gpu-benchmark.md) (commit `19d0905`), the [changed maps](progress/2026-12-01-bench-changed-maps.md), the [map built by GLIM](progress/2026-12-02-bench-glim-map.md), the [wrong initial poses](progress/2026-12-02-bench-init-offset-results.md), the [degenerate corridor](progress/2026-12-03-sim-corridor-results.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
+Measurements and decisions are in the progress entries: the [Gazebo bag session](progress/2026-12-01-benchmark-with-cache.md), the [one before it](progress/2026-12-01-gpu-benchmark.md) (commit `19d0905`), the [changed maps](progress/2026-12-01-bench-changed-maps.md), the [map built by GLIM](progress/2026-12-02-bench-glim-map.md), the [wrong initial poses](progress/2026-12-02-bench-init-offset-results.md), the [degenerate corridor](progress/2026-12-03-sim-corridor-results.md), the [fast rotation](progress/2026-12-04-sim-rotation-results.md), and the [first one](progress/2026-11-28-benchmark-lidarloc-gazebo.md) (2026-11-28, CPU only, another recording of the same world, commit `996a795`), whose numbers are not mixed with these.
