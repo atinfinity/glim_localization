@@ -1,6 +1,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -139,6 +140,31 @@ TEST_F(MapFactorTest, WeightScalesInformation) {
   const gtsam::Vector g_weighted = H_weighted->linearTerm();
   EXPECT_TRUE(g_weighted.isApprox(0.5 * g_plain, 1e-9));
   EXPECT_NEAR(weighted.factors[0]->error(values), 0.5 * plain.factors[0]->error(values), 1e-6);
+}
+
+// The inlier ratio is read at the finest level of 0.5 m or coarser, or at the coarsest level if every level is
+// finer (#200), so a finer level added below 0.5 m does not change it.
+TEST_F(MapFactorTest, InlierRatioReadsAFixedLevel) {
+  const Eigen::Isometry3d T = synthetic_T_world_imu(kScanTime);
+  const auto ratio = [&](const std::vector<double>& resolutions) {
+    MapManagerParams params;
+    params.voxel_resolutions = resolutions;
+    MapManager manager(params);
+    EXPECT_TRUE(manager.load(dir_->string())) << ::testing::PrintToString(resolutions);
+    return map_inlier_ratio(manager.tiles(), *frame_, T);
+  };
+
+  const double at_05 = ratio({0.5});
+  EXPECT_GT(at_05, 0.5);
+  EXPECT_DOUBLE_EQ(ratio({0.25, 0.5}), at_05);
+  EXPECT_DOUBLE_EQ(ratio({0.25, 0.5, 1.0, 2.0}), ratio({0.5, 1.0, 2.0}));
+  // The 0.25 m level alone gives another ratio, so the equalities above are not trivial.
+  EXPECT_LT(ratio({0.25}), at_05 - 0.01);
+
+  // Every level finer than 0.5 m: the coarsest one is read.
+  const double at_03 = ratio({0.3});
+  EXPECT_DOUBLE_EQ(ratio({0.2, 0.3}), at_03);
+  EXPECT_LT(ratio({0.2}), at_03 - 0.01);
 }
 
 TEST(WeightedFactorTest, RejectsInvalidArguments) {
