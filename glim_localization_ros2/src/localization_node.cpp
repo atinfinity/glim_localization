@@ -409,9 +409,8 @@ private:
           "no map: set the map_path parameter or odometry_estimation.map_path");
       return false;
     }
-    glim_localization::MapManagerParams map_params;
-    map_params.voxel_resolutions = odometry_params_->map_voxel_resolutions;
-    auto map = std::make_shared<glim_localization::MapManager>(map_params);
+    auto map = std::make_shared<glim_localization::MapManager>(
+      glim_localization::localization_map_params(*odometry_params_));
     if (!map->load(odometry_params_->map_path)) {
       RCLCPP_ERROR(get_logger(), "failed to load the map '%s'", odometry_params_->map_path.c_str());
       return false;

@@ -65,6 +65,38 @@ TEST(LocalizationBackendTest, CreatesTheCpuModule) {
   fs::remove_all(dir);
 }
 
+// The map parameters that the module, the R2 node and the replay tool all build their MapManager with (#189)
+TEST(LocalizationMapParamsTest, CarryMapVoxelResolutionsToTheLoadedMap) {
+  glim::GlobalConfig::instance(GLIM_LOCALIZATION_CONFIG_DIR, true);
+  const fs::path dir = fs::temp_directory_path() / ("glim_loc_map_params_" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  SyntheticMapParams map_params;
+  map_params.num_submaps = 2;
+  write_synthetic_dump(dir.string(), map_params);
+
+  OdometryEstimationLocalizationCPU::Params params;
+  EXPECT_EQ(localization_map_params(params).voxel_resolutions, (std::vector<double>{0.5, 1.0, 2.0}));
+  params.map_path = dir.string();
+  for (const std::vector<double>& resolutions : {std::vector<double>{1.0}, std::vector<double>{0.25, 0.5, 1.0}}) {
+    params.map_voxel_resolutions = resolutions;
+    EXPECT_EQ(localization_map_params(params).voxel_resolutions, resolutions);
+    // As the replay tool loads it, and as the module does
+    MapManager replay_map(localization_map_params(params));
+    ASSERT_TRUE(replay_map.load(params.map_path));
+    const auto module_map = load_localization_map(params);
+    for (const auto* map : {static_cast<const MapManager*>(&replay_map), module_map.get()}) {
+      ASSERT_GT(map->size(), 0u);
+      for (const auto& tile : map->tiles()) {
+        ASSERT_EQ(tile->voxelmaps.size(), resolutions.size());
+        for (size_t i = 0; i < resolutions.size(); i++) {
+          EXPECT_DOUBLE_EQ(tile->voxelmaps[i]->voxel_resolution(), resolutions[i]) << "tile " << tile->id << " level " << i;
+        }
+      }
+    }
+  }
+  fs::remove_all(dir);
+}
+
 TEST(LocalizationBackendTest, GpuNeedsACudaBuild) {
   glim::GlobalConfig::instance((fs::path(GLIM_LOCALIZATION_CONFIG_DIR) / "gpu").string(), true);
   if (gpu_backend_available()) {

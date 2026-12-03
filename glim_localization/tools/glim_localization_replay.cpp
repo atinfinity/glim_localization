@@ -213,6 +213,18 @@ std::vector<double> pose_vector(const Eigen::Isometry3d& T) {
   return {T.translation().x(), T.translation().y(), T.translation().z(), q.x(), q.y(), q.z(), q.w()};
 }
 
+/// The voxel resolutions of the loaded map, fine to coarse, as its first tile holds them (every tile has the same)
+std::vector<double> map_voxel_resolutions(const MapManager& map) {
+  std::vector<double> resolutions;
+  const auto tiles = map.tiles();
+  if (!tiles.empty()) {
+    for (const auto& voxelmap : tiles.front()->voxelmaps) {
+      resolutions.push_back(voxelmap->voxel_resolution());
+    }
+  }
+  return resolutions;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -294,7 +306,8 @@ int main(int argc, char** argv) {
     }
 
     const auto map_begin = std::chrono::steady_clock::now();
-    auto map = std::make_shared<MapManager>();
+    // The same map parameters as the module and the R2 node (map_voxel_resolutions)
+    auto map = std::make_shared<MapManager>(localization_map_params(params));
     if (!map->load(args.map)) {
       throw UsageError("cannot load the map " + args.map);
     }
@@ -340,6 +353,7 @@ int main(int argc, char** argv) {
         {"use_keyframes", params.use_keyframes},
         {"map_search_radius", params.map_factors.search_radius},
         {"map_max_submaps", params.map_factors.max_submaps},
+        {"map_voxel_resolutions", map_voxel_resolutions(*map)},
         {"map_factor_weight", params.map_factor_weight},
         {"num_threads", params.num_threads},
         {"wheel_odom", wheel_odom_used},

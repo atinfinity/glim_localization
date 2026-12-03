@@ -153,10 +153,14 @@ void warn_if_tiles_exceed_max_submaps(const MapManager& map, const OdometryEstim
   }
 }
 
-std::shared_ptr<const MapManager> load_localization_map(const OdometryEstimationLocalizationParams& params) {
+MapManagerParams localization_map_params(const OdometryEstimationLocalizationParams& params) {
   MapManagerParams map_params;
   map_params.voxel_resolutions = params.map_voxel_resolutions;
-  auto map = std::make_shared<MapManager>(map_params);
+  return map_params;
+}
+
+std::shared_ptr<const MapManager> load_localization_map(const OdometryEstimationLocalizationParams& params) {
+  auto map = std::make_shared<MapManager>(localization_map_params(params));
   if (params.map_path.empty() || !map->load(params.map_path)) {
     throw std::runtime_error("failed to load the localization map: " + params.map_path);
   }
