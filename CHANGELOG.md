@@ -5,20 +5,15 @@
 
 ### Features
 
-* **map:** add a thread-count independent voxel grid ([fb21b97](https://github.com/atinfinity/glim_localization/commit/fb21b97f0de1e4b90c26363511487604a9f88f35))
 * **map:** add a thread-count independent voxel grid ([a767ca2](https://github.com/atinfinity/glim_localization/commit/a767ca2311724d2a09a4c80cbb599d85322e4db8)), closes [#148](https://github.com/atinfinity/glim_localization/issues/148)
 * **ros2:** cover the missing cloud warning end to end and tighten its docs ([f7cb59d](https://github.com/atinfinity/glim_localization/commit/f7cb59d645ed65f2f2abd7c394877dd90a940bf0))
-* **ros2:** warn when point clouds are missing by stamp ([ec5f4b8](https://github.com/atinfinity/glim_localization/commit/ec5f4b80d9436e2de9cf4b66ef35267012a065b2))
 * **ros2:** warn when point clouds are missing by stamp ([5762e3d](https://github.com/atinfinity/glim_localization/commit/5762e3d27133d70738fc90cd20c85fa049146769)), closes [#184](https://github.com/atinfinity/glim_localization/issues/184)
-* **ros2:** warn when the point cloud subscription receives nothing ([df19b18](https://github.com/atinfinity/glim_localization/commit/df19b18eb96555ab24ca31cd1f69549a1b100a80))
 * **ros2:** warn when the point cloud subscription receives nothing ([7c8eaba](https://github.com/atinfinity/glim_localization/commit/7c8eaba6e4564cead88c6463c7725e99be2bf6f7)), closes [#167](https://github.com/atinfinity/glim_localization/issues/167)
-* **sim:** add a redraw sweep tool for the corridor K reading ([0848cca](https://github.com/atinfinity/glim_localization/commit/0848ccab07fd9f4da0c24d03102e230c106b071b))
 * **sim:** add a redraw sweep tool for the corridor K reading ([2ad4e0e](https://github.com/atinfinity/glim_localization/commit/2ad4e0eb7b47fd61326a9f24457fb865f0ae9cd9)), closes [#187](https://github.com/atinfinity/glim_localization/issues/187)
 
 
 ### Bug Fixes
 
-* **replay:** build the map with map_voxel_resolutions from the config ([4e7349d](https://github.com/atinfinity/glim_localization/commit/4e7349d1ac53f93b3a6f84b596405b98b278a913))
 * **replay:** build the map with map_voxel_resolutions from the config ([75856a6](https://github.com/atinfinity/glim_localization/commit/75856a62c6f104d4d8ce204ba1d12bce9e4dee15)), closes [#189](https://github.com/atinfinity/glim_localization/issues/189)
 * **ros2:** read stderr through ProcessIO.from_stderr in the input report test ([5b2d4a0](https://github.com/atinfinity/glim_localization/commit/5b2d4a0ee97119dbda86cc5d948fbb3cdb72c441))
 * **sim:** fix the review findings of the redraw sweep tool ([8ce40bb](https://github.com/atinfinity/glim_localization/commit/8ce40bbf6fe633739f1c49fa427134eeae630dd8)), closes [#187](https://github.com/atinfinity/glim_localization/issues/187)
@@ -28,7 +23,6 @@
 
 ### Performance Improvements
 
-* **map:** run the voxel grid with --num-threads ([0fda3d3](https://github.com/atinfinity/glim_localization/commit/0fda3d3fe71cd3a7aef824504e765076027fec61))
 * **map:** run the voxel grid with --num-threads ([61a53ea](https://github.com/atinfinity/glim_localization/commit/61a53eae3d19eb8d656ad5374105cef4c151f9ad)), closes [#148](https://github.com/atinfinity/glim_localization/issues/148)
 
 ## [0.2.0](https://github.com/atinfinity/glim_localization/compare/v0.1.0...v0.2.0) (2026-12-02)
