@@ -20,7 +20,7 @@
 
 | Gate | Line (frozen, shortened) | Result | Verdict |
 |---|---|---|---|
-| M0 validity | `test_replay_e2e.sh` exits 0; D on the undropped control at T1 has e_x at the end of A in +1.0 to +1.2 m; effective list as intended | exit 0; e_x +1.115 m (trajectory byte-identical to E0 of the [map voxel resolutions entry](2026-12-03-replay-map-voxel-resolutions.md)); list [0.5, 1.0, 2.0] everywhere | holds |
+| M0 validity | `test_replay_e2e.sh` exits 0; D on the undropped control at T1 has e_x at the end of A in +1.0 to +1.2 m; effective list as intended | exit 0; e_x +1.115 m (trajectory byte-identical to E0, default, of the [map voxel resolutions entry](2026-12-03-replay-map-voxel-resolutions.md)); list [0.5, 1.0, 2.0] everywhere | holds |
 | M1 synthetic e2e | exit 0 with A4, and `pose_t4_yaw0_search_mt2.5` rejected as out of range | exit 0 (determinism check 0 m); out of range: 0.867 at 179.9 deg, 2.98 m, beyond 2.50 m | pass |
 | M2 control corridor | per arm: K_B >= 9 of 10, spread of e_x at the end of A <= 0.05 m, time <= 1.5x | see below | pass, 3 of 3 arms |
 | M3 yard and room | per arm: no D TRACKING frame leaves TRACKING, no new reset, no LOST; ATE RMSE and max each rise by at most 1 mm; time <= 1.5x; peak RSS <= 1.5x | see below | pass, 6 of 6 arms |
@@ -88,7 +88,7 @@ The 13 changes in the last six rows are between failure kinds: neither side is a
 **The load at the A4 start, and determinism.** The A4 arm started at a load of 5.25, against 2.09 for D. Whether that matters depends on whether the suite is deterministic, and that is not established:
 - `test_replay_e2e.sh` checks determinism on one case only: two sequential replays of the e2e run (shipped config, two threads), with the same `stamp_ns` and `result` columns and poses within 1e-3 m. In M1 that check gave 0 m.
 - [docs/replay.md](../replay.md) says the e2e checks determinism, but says nothing about the run-to-run determinism of the full suite. It notes that amd64 and arm64 give slightly different errors for the same case, and that the quick suite uses only cases with a wide margin for that reason.
-- The suite cases use the shipped config, with `num_threads` 2 in the preprocess and the odometry. An [earlier entry](2026-12-01-imu-gap-gyro-bridge.md) found shipped two-thread runs not byte-deterministic, and [status.md](../status.md#limitations) claims byte reproducibility only for one-thread replays and says nothing of two threads. In this session too, the two-thread rounds 1 and 2 of M3 (shipped threads) differ in bytes (yard D `7eb7a8e5` against `2e748300`), though not in the table's numbers.
+- The suite cases use the shipped config, with `num_threads` 2 in the preprocess and the odometry. An [earlier entry](2026-12-01-imu-gap-gyro-bridge.md) found shipped two-thread runs not byte-deterministic, and [status.md](../status.md#limitations) claims byte reproducibility only for one-thread replays and does not say whether two-thread replays repeat. In this session too, the two-thread rounds 1 and 2 of M3 (shipped threads) differ in bytes (yard D `7eb7a8e5` against `2e748300`), though not in the table's ATE columns.
 
 So each M4 outcome is one sample of a run that is not known to be repeatable. A repeat could differ in a case near a boundary, and this entry cannot say whether the load played a part. The rule fixes the result anyway: nothing is retried after a result is read, so the fail stands.
 
