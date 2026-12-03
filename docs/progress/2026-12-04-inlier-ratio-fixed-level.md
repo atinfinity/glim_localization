@@ -15,7 +15,7 @@ Quoted from [the comment](https://github.com/atinfinity/glim_localization/issues
 ```text
 Frozen before any run. Not edited afterwards. Nothing is rerun after a result is read; a setup failure before any replay output may be relaunched and is logged.
 
-Setup: Mac arm64 Docker, offline CPU replay. REF = the PR's base commit, NEW = the PR head, same image, own build volumes. Cases, argv and scratch configs as in [#197](https://github.com/atinfinity/glim_localization/issues/197) (T1 = every thread count 1, T2 = shipped threads, D = [0.5, 1.0, 2.0], A4 = [0.25, 0.5, 1.0, 2.0]). One replay at a time.
+Setup: Mac arm64 Docker, offline CPU replay. REF = the PR's base commit, NEW = the PR head, same image, own build volumes. Cases, argv and scratch configs as in #197 (T1 = every thread count 1, T2 = shipped threads, D = [0.5, 1.0, 2.0], A4 = [0.25, 0.5, 1.0, 2.0]). One replay at a time.
 
 L1. D, T1, map_drop90 and pose_t3_yaw45_nosearch, one run each for REF and NEW: traj_localization.txt is byte-identical, and frames.csv is identical after the columns t_load_ms, t_preprocess_ms and t_odometry_ms are removed.
 L2. D, T1, pose_t3_yaw0_search, pose_t6_yaw10_search, pose_t2_yaw10_search, one run each for REF and NEW: the same outcome, and the same best and runner-up scores as printed in the log (3 decimals).
@@ -29,7 +29,7 @@ Descriptive, no line: A4 search scores on the three search cases; A4 pose_t3_yaw
 ## Setup
 
 - Offline CPU replay on the Mac (Docker, arm64), 2026-12-04 05:36 to 05:54 JST. Image `glim_localization:main-4f81643`.
-- REF: origin/main `e9273b2`. NEW: `e9273b2` plus the fix and the test commits of this PR (`ef20c26`, `f165826`); the later commits of the PR change only docs. Each was built with `scripts/build_core.sh` in its own new volume.
+- REF: origin/main `e9273b2`. NEW: `e9273b2` plus the fix and the test commits of this PR (`ef20c26`, `f165826`); the later commits of the PR change only docs and the unit test (`4a20f34`, `test_map_factor.cpp` only), so the replay binary is the same. Each was built with `scripts/build_core.sh` in its own new volume.
 - Each replay uses the argv recorded in [#196](https://github.com/atinfinity/glim_localization/issues/196), with only `--config` and `--out` changed, and the driver of [#197](https://github.com/atinfinity/glim_localization/issues/197) (evaluation and outcome from `replay_robustness.py` with the suite defaults). The map directory is the D one of [#196](https://github.com/atinfinity/glim_localization/issues/196).
 - Configs are the scratch configs of [#197](https://github.com/atinfinity/glim_localization/issues/197) (copies of the shipped configs, which are the same at `e9273b2`, with exact line edits). The three configs that [#197](https://github.com/atinfinity/glim_localization/issues/197) did not have are made the same way (see Deviations).
 - 48 replays (REF 22, NEW 26) in one lock, one at a time, then the full suite once per arm with `--jobs 1`.
