@@ -70,6 +70,21 @@ By default, the per-point covariances of a GLIM dump or a compiled map are copie
 - **Errors:** `--recompute-covariances` with `.pcd` or `.ply` input, and `--k-neighbors` with map directory input but without `--recompute-covariances`, are rejected. A submap with fewer than k points fails the run, and nothing is written.
 - Points, poses and submap ids are unchanged, and `map_index.json` keeps the input's `source` (`glim_dump` for a dump, `pcd` for a map compiled from a PCD file, and so on).
 
+## Map voxel resolutions
+
+Localization builds the voxel maps of every tile when it loads the map, from `map_voxel_resolutions` in the odometry config (fine to coarse). A compiled map stores points and covariances only, so the same map works with any resolutions, and changing them needs no recompile. Every shipped config (CPU, GPU, and the ROS package's `config/r1`) uses [0.5, 1.0, 2.0].
+
+**Option: [0.25, 0.5, 1.0]** for long corridors whose walls carry features ([#187](https://github.com/atinfinity/glim_localization/issues/187)). In the simulated corridor with features on the walls, the finer levels hold the position along the corridor where the shipped ones drift by tens of metres: over the 10 drop sets of [#183](https://github.com/atinfinity/glim_localization/issues/183), at one and at two preprocess threads, every replay recovers, with an error along the corridor of at most 0.13 m. In the yard and room simulated worlds (CPU replays on a Mac, arm64, same build), against the shipped values:
+
+- **Accuracy:** no frame leaves TRACKING, no reset, ATE RMSE up by at most 0.4 mm and the max error by at most 0.8 mm.
+- **Time:** the median preprocess plus odometry time per frame is 0.93x to 1.05x.
+- **Memory:** peak RSS of the replay is 0.78x to 0.89x (the 2.0 m level is gone).
+
+> [!WARNING]
+> With the option, the [initial pose yaw search](ros2.md#initial-pose-yaw-search) can converge differently: in the synthetic replay test, a pose 4 m off that the shipped levels reject as out of range (a wrong match 2.98 m away) is rejected for a low score instead (best inlier ratio 0.46 against 0.7), with no candidate converging that far. This failed check is why the option is not the default. Separately, the inlier ratio is measured at the finest level, so with 0.25 m it is lower for the same alignment (in the yard the median falls from 0.96 to 0.89; on the synthetic map with half its points removed, the mean falls from 0.90 to 0.58), and `degraded_inlier_ratio` and `init_yaw_search_min_inlier_ratio` keep their meaning only for the shipped levels.
+
+The option is checked in CPU replay only; GPU memory, VGICP behaviour on the GPU and the ROS node are not measured with it. Details: [progress entry](progress/2026-12-03-control-drift-step2.md).
+
 ## Exporting a point cloud
 
 `--export-pcd <file>` also writes the points of the compiled map as one PCD file, from any input, for viewing or editing in other tools:
