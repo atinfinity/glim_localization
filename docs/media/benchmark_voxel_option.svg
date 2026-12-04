@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="640" viewBox="0 0 760 640" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Map voxel resolutions option X2 in the corridor worlds">
+<rect width="760" height="640" fill="#fcfcfb"/>
+<text x="16.0" y="24.0" font-size="15" font-weight="600" fill="#0b0b0b">Map voxel resolutions option X2 in the corridor worlds</text>
+<text x="16.0" y="42.0" font-size="12" fill="#52514e">X2 = map_voxel_resolutions [0.25, 0.5, 1.0]: an option, not the shipped default.</text>
+<text x="16.0" y="58.0" font-size="12" fill="#52514e">Top: offline replays of the control, 10 drop sets; the shipped CPU rows are the Mac replays of #183, the others ran</text>
+<text x="16.0" y="74.0" font-size="12" fill="#52514e">on the benchmark host (the counts share the axis, the times are not compared). Bottom: node runs, 5 per method, log scale.</text>
+<rect x="16.0" y="93.0" width="14.0" height="10.0" rx="2" fill="#2a78d6"/>
+<text x="36.0" y="102.0" font-size="12" fill="#0b0b0b">CPU odometry</text>
+<rect x="133.2" y="93.0" width="14.0" height="10.0" rx="2" fill="#1f9e89"/>
+<text x="153.2" y="102.0" font-size="12" fill="#0b0b0b">CPU, points_qos reliable</text>
+<rect x="329.6" y="93.0" width="14.0" height="10.0" rx="2" fill="#8ab4ea"/>
+<text x="349.6" y="102.0" font-size="12" fill="#0b0b0b">GPU odometry</text>
+<rect x="446.8" y="93.0" width="14.0" height="10.0" rx="2" fill="#eb6834"/>
+<text x="466.8" y="102.0" font-size="12" fill="#0b0b0b">NDT (IMU, default)</text>
+<text x="16.0" y="138.0" font-size="12" font-weight="600" fill="#0b0b0b">Control, replay: K_B, replays that recover in C and stay within 0.5 m over B (of 10)</text>
+<line x1="260.0" y1="148.0" x2="260.0" y2="304.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="260.0" y="320.0" font-size="11" fill="#52514e" text-anchor="middle">0</text>
+<line x1="320.0" y1="148.0" x2="320.0" y2="304.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="320.0" y="320.0" font-size="11" fill="#52514e" text-anchor="middle">2</text>
+<line x1="380.0" y1="148.0" x2="380.0" y2="304.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="380.0" y="320.0" font-size="11" fill="#52514e" text-anchor="middle">4</text>
+<line x1="440.0" y1="148.0" x2="440.0" y2="304.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="440.0" y="320.0" font-size="11" fill="#52514e" text-anchor="middle">6</text>
+<line x1="500.0" y1="148.0" x2="500.0" y2="304.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="500.0" y="320.0" font-size="11" fill="#52514e" text-anchor="middle">8</text>
+<line x1="560.0" y1="148.0" x2="560.0" y2="304.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="560.0" y="320.0" font-size="11" fill="#52514e" text-anchor="middle">10</text>
+<text x="410.0" y="338.0" font-size="12" fill="#52514e" text-anchor="middle">K_B [replays of 10]</text>
+<text x="250.0" y="163.0" font-size="12" fill="#0b0b0b" text-anchor="end">shipped, CPU (Mac), T1</text>
+<rect x="260.0" y="153.0" width="2.0" height="12.0" fill="#2a78d6"><title>control | shipped | CPU (Mac, arm64, #183) | T1 | K_B: 0 of 10</title></rect>
+<text x="268.0" y="163.0" font-size="11" fill="#52514e"><title>control | shipped | CPU (Mac, arm64, #183) | T1 | K_B: 0 of 10</title>0 of 10</text>
+<text x="250.0" y="181.0" font-size="12" fill="#0b0b0b" text-anchor="end">shipped, CPU (Mac), T2</text>
+<rect x="260.0" y="171.0" width="2.0" height="12.0" fill="#2a78d6"><title>control | shipped | CPU (Mac, arm64, #183) | T2 | K_B: 0 of 10</title></rect>
+<text x="268.0" y="181.0" font-size="11" fill="#52514e"><title>control | shipped | CPU (Mac, arm64, #183) | T2 | K_B: 0 of 10</title>0 of 10</text>
+<text x="250.0" y="199.0" font-size="12" fill="#0b0b0b" text-anchor="end">shipped, GPU, T1</text>
+<rect x="260.0" y="189.0" width="2.0" height="12.0" fill="#8ab4ea"><title>control | shipped | GPU | T1 | K_B: 0 of 10</title></rect>
+<text x="268.0" y="199.0" font-size="11" fill="#52514e"><title>control | shipped | GPU | T1 | K_B: 0 of 10</title>0 of 10</text>
+<text x="250.0" y="217.0" font-size="12" fill="#0b0b0b" text-anchor="end">shipped, GPU, T2</text>
+<rect x="260.0" y="207.0" width="2.0" height="12.0" fill="#8ab4ea"><title>control | shipped | GPU | T2 | K_B: 0 of 10</title></rect>
+<text x="268.0" y="217.0" font-size="11" fill="#52514e"><title>control | shipped | GPU | T2 | K_B: 0 of 10</title>0 of 10</text>
+<text x="250.0" y="243.0" font-size="12" fill="#0b0b0b" text-anchor="end">X2, CPU, T1</text>
+<rect x="260.0" y="232.0" width="300.0" height="14.0" rx="3" fill="#2a78d6"><title>control | X2, option | CPU | T1 | K_B: 10 of 10</title></rect>
+<text x="566.0" y="243.0" font-size="11" fill="#52514e">10 of 10</text>
+<text x="250.0" y="261.0" font-size="12" fill="#0b0b0b" text-anchor="end">X2, CPU, T2</text>
+<rect x="260.0" y="250.0" width="300.0" height="14.0" rx="3" fill="#2a78d6"><title>control | X2, option | CPU | T2 | K_B: 10 of 10</title></rect>
+<text x="566.0" y="261.0" font-size="11" fill="#52514e">10 of 10</text>
+<text x="250.0" y="279.0" font-size="12" fill="#0b0b0b" text-anchor="end">X2, GPU, T1</text>
+<rect x="260.0" y="268.0" width="300.0" height="14.0" rx="3" fill="#8ab4ea"><title>control | X2, option | GPU | T1 | K_B: 10 of 10</title></rect>
+<text x="566.0" y="279.0" font-size="11" fill="#52514e">10 of 10</text>
+<text x="250.0" y="297.0" font-size="12" fill="#0b0b0b" text-anchor="end">X2, GPU, T2</text>
+<rect x="260.0" y="286.0" width="300.0" height="14.0" rx="3" fill="#8ab4ea"><title>control | X2, option | GPU | T2 | K_B: 10 of 10</title></rect>
+<text x="566.0" y="297.0" font-size="11" fill="#52514e">10 of 10</text>
+<line x1="260.0" y1="148.0" x2="260.0" y2="304.0" stroke="#52514e" stroke-width="1"/>
+<text x="16.0" y="370.0" font-size="12" font-weight="600" fill="#0b0b0b">Node: max |e_x| in B [m], median of 5 runs, whisker over the range</text>
+<line x1="303.1" y1="380.0" x2="303.1" y2="592.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="303.1" y="608.0" font-size="11" fill="#52514e" text-anchor="middle">0.1</text>
+<line x1="413.1" y1="380.0" x2="413.1" y2="592.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="413.1" y="608.0" font-size="11" fill="#52514e" text-anchor="middle">1</text>
+<line x1="523.1" y1="380.0" x2="523.1" y2="592.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="523.1" y="608.0" font-size="11" fill="#52514e" text-anchor="middle">10</text>
+<text x="435.0" y="626.0" font-size="12" fill="#52514e" text-anchor="middle">max |e_x| in phase B [m], log scale</text>
+<line x1="380.0" y1="380.0" x2="380.0" y2="592.0" stroke="#52514e" stroke-width="1" stroke-dasharray="4 3"><title>rule v1: a run holds when max |e_x| over B &lt; 0.5 m, drifts at &gt;= 0.5 m</title></line>
+<text x="384.0" y="392.0" font-size="11" fill="#52514e">0.5 m (rule v1)</text>
+<text x="16.0" y="397.0" font-size="12" font-weight="600" fill="#0b0b0b">control</text>
+<text x="250.0" y="415.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization, X2</text>
+<line x1="307.2" y1="411.0" x2="318.8" y2="411.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="307.2" y1="407.0" x2="307.2" y2="415.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="318.8" y1="407.0" x2="318.8" y2="415.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="314.5" cy="411.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>control | glim_localization, X2, option | max |e_x| in B [m]: 0.127 (0.109 to 0.139); Runs that count: 5 of 5</title></circle>
+<text x="326.5" y="415.0" font-size="11" fill="#52514e">0.127 (0.109 to 0.139)</text>
+<text x="250.0" y="435.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization, X2, reliable</text>
+<line x1="309.8" y1="431.0" x2="311.0" y2="431.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="309.8" y1="427.0" x2="309.8" y2="435.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="311.0" y1="427.0" x2="311.0" y2="435.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="309.8" cy="431.0" r="5" fill="#1f9e89" stroke="#fcfcfb" stroke-width="1.5"><title>control | glim_localization, X2, option, `points_qos` reliable | max |e_x| in B [m]: 0.115 (0.115 to 0.118); Runs that count: 5 of 5 (3 of 3 judged)</title></circle>
+<text x="321.8" y="435.0" font-size="11" fill="#52514e">0.115 (0.115 to 0.118)</text>
+<text x="250.0" y="455.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU), X2</text>
+<line x1="307.2" y1="451.0" x2="311.4" y2="451.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="307.2" y1="447.0" x2="307.2" y2="455.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="311.4" y1="447.0" x2="311.4" y2="455.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="310.2" cy="451.0" r="5" fill="#8ab4ea" stroke="#fcfcfb" stroke-width="1.5"><title>control | glim_localization (GPU), X2, option | max |e_x| in B [m]: 0.116 (0.109 to 0.119); Runs that count: 5 of 5</title></circle>
+<text x="322.2" y="455.0" font-size="11" fill="#52514e">0.116 (0.109 to 0.119)</text>
+<text x="250.0" y="475.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<circle cx="302.6" cy="471.0" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5"><title>control | NDT (IMU, default) | max |e_x| in B [m]: 0.099; Runs that count: 5 of 5</title></circle>
+<text x="314.6" y="475.0" font-size="11" fill="#52514e">0.099</text>
+<text x="16.0" y="505.0" font-size="12" font-weight="600" fill="#0b0b0b">corridor</text>
+<text x="250.0" y="523.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization, X2</text>
+<line x1="493.7" y1="519.0" x2="523.6" y2="519.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="493.7" y1="515.0" x2="493.7" y2="523.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="523.6" y1="515.0" x2="523.6" y2="523.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="506.1" cy="519.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>corridor | glim_localization, X2, option | max |e_x| in B [m]: 7.0 (5.4 to 10.1); Runs that count: 0 of 5</title></circle>
+<text x="530.6" y="523.0" font-size="11" fill="#52514e">7.0 (5.4 to 10.1)</text>
+<text x="250.0" y="543.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization, X2, reliable</text>
+<line x1="483.9" y1="539.0" x2="508.1" y2="539.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="483.9" y1="535.0" x2="483.9" y2="543.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="508.1" y1="535.0" x2="508.1" y2="543.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="494.6" cy="539.0" r="5" fill="#1f9e89" stroke="#fcfcfb" stroke-width="1.5"><title>corridor | glim_localization, X2, option, `points_qos` reliable | max |e_x| in B [m]: 5.5 (4.4 to 7.3); Runs that count: 0 of 5 (2 recover in C)</title></circle>
+<text x="515.1" y="543.0" font-size="11" fill="#52514e">5.5 (4.4 to 7.3)</text>
+<text x="250.0" y="563.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU), X2</text>
+<line x1="508.7" y1="559.0" x2="541.2" y2="559.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="508.7" y1="555.0" x2="508.7" y2="563.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="541.2" y1="555.0" x2="541.2" y2="563.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="538.5" cy="559.0" r="5" fill="#8ab4ea" stroke="#fcfcfb" stroke-width="1.5"><title>corridor | glim_localization (GPU), X2, option | max |e_x| in B [m]: 13.8 (7.4 to 14.6); Runs that count: 0 of 5</title></circle>
+<text x="550.5" y="563.0" font-size="11" fill="#52514e">13.8 (7.4 to 14.6)</text>
+<text x="250.0" y="583.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<line x1="527.2" y1="579.0" x2="573.0" y2="579.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="527.2" y1="575.0" x2="527.2" y2="583.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="573.0" y1="575.0" x2="573.0" y2="583.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="540.9" cy="579.0" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5"><title>corridor | NDT (IMU, default) | max |e_x| in B [m]: 14.5 (10.9 to 28.4); Runs that count: 0 of 5</title></circle>
+<text x="580.0" y="583.0" font-size="11" fill="#52514e">14.5 (10.9 to 28.4)</text>
+<line x1="270.0" y1="380.0" x2="270.0" y2="592.0" stroke="#52514e" stroke-width="1"/>
+</svg>
