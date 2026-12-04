@@ -106,7 +106,7 @@
 <text x="558.0" y="305.0" font-size="11" fill="#52514e">25.8 (p95 31.0)</text>
 <text x="16.0" y="333.0" font-size="12" font-weight="600" fill="#0b0b0b">dump</text>
 <text x="190.0" y="351.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
-<rect x="200.8" y="340.8" width="116.6" height="12.5" rx="2" fill="#fcfcfb" stroke="#2a78d6" stroke-width="1.5" stroke-dasharray="3 2"><title>dump | S (`glim`) | ATE trans RMSE [mm]: 13.9 (13.8 to 13.9); Outcomes: 3 pass</title></rect>
+<rect x="200.8" y="340.8" width="116.6" height="12.5" rx="2" fill="#fcfcfb" stroke="#2a78d6" stroke-width="1.5" stroke-dasharray="3 2"><title>dump | S (glim) | ATE trans RMSE [mm]: 13.9 (13.8 to 13.9); Outcomes: 3 pass</title></rect>
 <line x1="317.3" y1="347.0" x2="318.1" y2="347.0" stroke="#0b0b0b" stroke-width="1"/>
 <line x1="317.3" y1="343.0" x2="317.3" y2="351.0" stroke="#0b0b0b" stroke-width="1"/>
 <line x1="318.1" y1="343.0" x2="318.1" y2="351.0" stroke="#0b0b0b" stroke-width="1"/>
@@ -124,13 +124,13 @@
 <line x1="550.4" y1="376.0" x2="550.4" y2="386.0" stroke="#0b0b0b" stroke-width="1"/>
 <text x="556.4" y="385.0" font-size="11" fill="#52514e">25.8 (p95 30.2)</text>
 <text x="190.0" y="403.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
-<text x="206.0" y="403.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT reads a PCD map; the same points are the dump_pcd rows</title>not run: NDT reads PCD only (= dump_pcd)</text>
-<text x="496.0" y="403.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT reads a PCD map; the same points are the dump_pcd rows</title>not run</text>
+<text x="206.0" y="403.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled</title>not run: NDT takes one cloud (= dump_pcd)</text>
+<text x="496.0" y="403.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled</title>not run</text>
 <text x="190.0" y="421.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
-<text x="206.0" y="421.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT reads a PCD map; the same points are the dump_pcd rows</title>not run: NDT reads PCD only (= dump_pcd)</text>
-<text x="496.0" y="421.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT reads a PCD map; the same points are the dump_pcd rows</title>not run</text>
+<text x="206.0" y="421.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled</title>not run: NDT takes one cloud (= dump_pcd)</text>
+<text x="496.0" y="421.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled</title>not run</text>
 <line x1="200.0" y1="116.0" x2="200.0" y2="428.0" stroke="#52514e" stroke-width="1"/>
 <line x1="490.0" y1="116.0" x2="490.0" y2="428.0" stroke="#52514e" stroke-width="1"/>
 <text x="16.0" y="490.0" font-size="11" fill="#52514e">* Outlined: glim_localization on dump in the later Scan loss arms session (arm S, the shipped settings),</text>
-<text x="16.0" y="505.0" font-size="11" fill="#52514e">13.9 mm (13.8 to 13.9), 3 pass. This session has no ATE for that cell: 1 pass, 2 incomplete.</text>
+<text x="16.0" y="505.0" font-size="11" fill="#52514e">13.9 mm (13.8 to 13.9), 3 pass. This session has no ATE for that cell: 1 pass, 2 incomplete. Latency: this session.</text>
 </svg>
