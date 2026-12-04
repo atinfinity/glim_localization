@@ -33,6 +33,7 @@ py() { env -u PYTHONPATH "${GLIM_LOC_PYTHON}" "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 cases="exact 0 0;near 0.5 2;s4 4 0;s8 8 0;s16 16 0;yaw45 0 45;yaw90 0 90;yaw180 0 180"  # case, s [m], yaw [deg]
 
+[ -z "${MAP_ONLY:-}" ] || [ "${MAP_ONLY}" = 0 ] || fail "MAP_ONLY is set: every run would build the map only; unset it for the sweep"
 test -f "${out}/map/traj_glim.txt" || fail "${out}/map/traj_glim.txt is missing: build the map with odyssey_eval.sh first"
 [ ! -e "${sweep}" ] && [ ! -L "${sweep}" ] || fail "'${sweep}' exists; the sweep never overwrites, use a new name"
 mkdir -p -- "${sweep}"

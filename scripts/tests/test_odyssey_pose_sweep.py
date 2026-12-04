@@ -94,6 +94,7 @@ def test_selected_runs(setup):
     ({"SWEEP_STARTS": f"out={Q0 // 10**9 + 4}"}, "is outside the query frames"),
     ({"SWEEP_RUNS": "s4_nosearch@nowhere"}, "unknown or repeated run"),
     ({"SWEEP_RUNS": "s4_nosearch@in s4_nosearch@in"}, "unknown or repeated run"),
+    ({"MAP_ONLY": "1"}, "MAP_ONLY is set"),
 ])
 def test_bad_inputs_run_nothing(setup, env, message):
     status, text = setup(**env)
