@@ -60,7 +60,7 @@ The results are in `out/phase4_e2e/` on the host. The main outputs:
 | --- | --- |
 | `input/data/` | The synthetic replay dataset, with the ground truth `traj_gt.txt` |
 | `input/map/`, `input/map.pcd` | The synthetic map as a GLIM dump and as a PCD file |
-| `run1/` | Replay on the GLIM dump: `traj_localization.txt` (TUM), `frames.csv`, `summary.json`, `replay_args.json` |
+| `run1/` | Replay on the GLIM dump: `traj_localization.txt` (TUM), `frames.csv`, `bias.csv`, `summary.json`, `replay_args.json` |
 | `run1/eval.txt`, `run1/eval.json` | The evaluation: ATE and RPE (translation and rotation) and processing time |
 | `pcd_map/`, `run_pcd/` | The PCD compiled by `map_compiler`, and the replay and evaluation on it |
 | `run1.log`, `run_pcd.log`, ... | The replay output of each run (`pcd_map.log` is the `map_compiler` output) |

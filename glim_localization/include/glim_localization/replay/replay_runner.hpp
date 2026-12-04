@@ -105,6 +105,8 @@ struct ReplayFrameRecord {
   int num_tiles = 0;
   double map_conditioning = std::numeric_limits<double>::quiet_NaN();  ///< status map_conditioning when estimated
   std::optional<Eigen::Isometry3d> T_world_imu;  ///< Set when estimated
+  /// Set when estimated: the IMU bias of the estimate insert_frame returned, acc x y z [m/s^2] then gyro x y z [rad/s]
+  std::optional<Eigen::Matrix<double, 6, 1>> imu_bias;
 };
 
 struct ReplaySummary {
@@ -197,6 +199,7 @@ private:
 /// an aborted run keeps its partial results.
 ///   traj_localization.txt  TUM, T_world_imu, estimated frames only
 ///   frames.csv             one row per processed frame
+///   bias.csv               stamp_ns and the IMU bias (acc, gyro), estimated frames only
 ///   summary.json           only after a complete run
 class ReplayOutputWriter {
 public:
@@ -217,6 +220,7 @@ private:
   std::string out_dir_;
   std::ofstream traj_;
   std::ofstream frames_;
+  std::ofstream bias_;
   bool map_conditioning_ = false;
   int num_poses_ = 0;
 };
