@@ -22,9 +22,11 @@ The key components are named, so `check` can say which input changed. Inputs:
                       resolves for it (unresolved ones become "missing:<name>" components)
   --modules CONFIG_DIR
                       the GLIM modules a config loads at run time (every "so_name" in its JSON
-                      files, // comments skipped), looked up as the dynamic loader would for the
-                      --binary files: their DT_RPATH, LD_LIBRARY_PATH, then their DT_RUNPATH (an
-                      error if one is found nowhere), and hashed like --binary
+                      files, // comments skipped), looked up in the order ldd uses for the --binary
+                      files' own libraries: their DT_RPATH, LD_LIBRARY_PATH, then their DT_RUNPATH
+                      (an error if one is found nowhere), and hashed like --binary. A dlopen made
+                      inside a library searches that library's DT_RUNPATH, not the executable's,
+                      so a module found only on an executable's DT_RUNPATH may still fail to load
   Only these inputs are hashed: a file named in a --value (for example in MAPPER_ARGS) is not.
 
 Exit codes: 0 ok, 1 invalid or mismatched entry (check) or failed validation (seal, install),
@@ -163,7 +165,7 @@ def rpaths(path):
 
 
 def module_search_path(binaries):
-    """Where a dlopen() by name from the binaries looks: DT_RPATH of those without DT_RUNPATH, LD_LIBRARY_PATH, DT_RUNPATH."""
+    """The ldd order for the binaries' own libraries: DT_RPATH of those without DT_RUNPATH, LD_LIBRARY_PATH, DT_RUNPATH."""
     before, after = [], []
     for binary in binaries:
         rpath, runpath = rpaths(os.path.realpath(binary))
@@ -214,7 +216,7 @@ def make_key(inputs=(), values=(), binaries=(), module_configs=(), search_path=N
         for name in so_names(config_dir):
             found = find_library(name, search_path)
             if found is None:  # the mapper could not load it either
-                raise CacheError(f"the module {name} of {config_dir} is not on LD_LIBRARY_PATH nor on the RPATH or RUNPATH of the binaries")
+                raise CacheError(f"the module {name} of {config_dir} is not on LD_LIBRARY_PATH nor on the RPATH or RUNPATH that readelf reports for the binaries")
             paths.append(found)
     components.update(binary_components(paths))
     components = dict(sorted(components.items()))
