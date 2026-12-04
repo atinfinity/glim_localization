@@ -223,11 +223,43 @@ TEST(MapConditioningTest, PlaneIsNearZeroAndBoxIsNearOne) {
   const double box_ratio = map_conditioning_ratio({box_tile}, box, Eigen::Isometry3d::Identity());
   EXPECT_GT(box_ratio, 0.8);
   EXPECT_LE(box_ratio, 1.0);
+}
 
-  // The ratio does not depend on the heading: the eigenvalues of the block are frame independent.
+// A corridor (two walls and a floor) holds every rotation but not the translation along it: the translation
+// block reads near 0 where the rotation block would not.
+TEST(MapConditioningTest, CorridorIsNearZero) {
+  const auto corridor = faces({{1, -5.0}, {1, 5.0}, {2, 0.0}}, 10.0);
+  EXPECT_LT(map_conditioning_ratio({tile_of(corridor)}, corridor, Eigen::Isometry3d::Identity()), 0.01);
+}
+
+// The box split over two tiles (floor and ceiling in one, the walls in the other): every tile counts.
+TEST(MapConditioningTest, BoxOverTwoTilesIsNearOne) {
+  const auto box = faces({{0, -5.0}, {0, 5.0}, {1, -5.0}, {1, 5.0}, {2, -5.0}, {2, 5.0}}, 5.0);
+  const double ratio = map_conditioning_ratio(
+    {tile_of(faces({{2, -5.0}, {2, 5.0}}, 5.0)), tile_of(faces({{0, -5.0}, {0, 5.0}, {1, -5.0}, {1, 5.0}}, 5.0))}, box,
+    Eigen::Isometry3d::Identity());
+  EXPECT_GT(ratio, 0.8);
+  EXPECT_LE(ratio, 1.0);
+}
+
+// A lopsided scene (a corridor closed at one end) seen from a pose turned by 30 deg about z: the frame cloud is
+// given in that pose's frame, so the ratio must match the one at the identity, and it must use the given pose.
+TEST(MapConditioningTest, LopsidedSceneAtATurnedPose) {
+  // Shifted off the voxel boundaries, so that rounding in the turn cannot move a point to the next voxel.
+  Eigen::Isometry3d T_shift = Eigen::Isometry3d::Identity();
+  T_shift.translation() = Eigen::Vector3d(0.033, 0.021, 0.017);
+  const auto scene = gtsam_points::transform(faces({{0, 5.0}, {1, -5.0}, {1, 5.0}, {2, 0.0}}, 10.0), T_shift);
+  const auto tile = tile_of(scene);
+  const double ratio = map_conditioning_ratio({tile}, scene, Eigen::Isometry3d::Identity());
+  EXPECT_GT(ratio, 0.01);
+  EXPECT_LT(ratio, 0.8);
+
   Eigen::Isometry3d T_turn = Eigen::Isometry3d::Identity();
-  T_turn.linear() = Eigen::AngleAxisd(0.5 * M_PI, Eigen::Vector3d::UnitZ()).toRotationMatrix();
-  EXPECT_NEAR(map_conditioning_ratio({box_tile}, gtsam_points::transform(box, T_turn.inverse()), T_turn), box_ratio, 0.05);
+  T_turn.linear() = Eigen::AngleAxisd(M_PI / 6.0, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  T_turn.translation() = Eigen::Vector3d(1.0, 0.5, 0.0);
+  const auto frame = gtsam_points::transform(scene, T_turn.inverse());
+  const double turned = map_conditioning_ratio({tile}, frame, T_turn);
+  EXPECT_NEAR(turned, ratio, 0.02 * ratio);
 }
 
 TEST(MapConditioningTest, NanWithoutTilesOrPoints) {
