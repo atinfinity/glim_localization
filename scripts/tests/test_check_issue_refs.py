@@ -37,6 +37,12 @@ def test_release_body_closing_open_issue():
     assert cir.closed_by_release(body, [12]) == []
 
 
+def test_release_body_two_issues_and_plain_mentions():
+    body = ("* **x:** a ([abc](https://x)), closes [#5](https://x/5) [#6](https://x/6)\n"
+            "* **y:** b for the runs of [#99](https://x/99) ([def](https://x))\n")
+    assert cir.closed_by_release(body, [5, 6, 99]) == [5, 6]
+
+
 def run(monkeypatch, capsys, argv, stdin):
     monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
     code = cir.main(argv)
@@ -53,4 +59,5 @@ def test_main_release(monkeypatch, capsys):
     code, out = run(monkeypatch, capsys, ["x", "release", "5", "8"], "closes [#5](u), closes [#200](u)")
     assert code == 1 and "open issue #5" in out and "#200" not in out
     assert run(monkeypatch, capsys, ["x", "release"], "closes [#5](u)")[0] == 0
+    assert run(monkeypatch, capsys, ["x", "release", ""], "closes [#5](u)")[0] == 0
     assert run(monkeypatch, capsys, ["x"], "")[0] == 2

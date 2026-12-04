@@ -84,7 +84,7 @@ Exceptions, all in `glim_localization_ros2/CMakeLists.txt` and `scripts/test_col
 - **CUDA off by default.** The `BUILD_WITH_CUDA` CMake option defaults to `OFF`, and the Docker image and CI are CPU only. GPU code must not be required for the default build.
 - **No bags or maps in commits.** Tests use synthetic data.
 - **Small commits** with English messages in the [Conventional Commits](https://www.conventionalcommits.org/) form, with the area as the scope: `feat(odometry): ...`, `fix(map): ...`, `docs: ...`, `ci: ...`, `test(ros2): ...`. Pull request titles use the same form. Do not force push shared branches.
-- **No issue footers in commits.** Do not end a commit message with a line such as `Refs #5` or `See #5`: release-please lists it as "closes #5" in the release PR, and merging that PR closes the issue. Write `Part of #5` instead, or mention the issue inside a sentence or in the pull request body. Use `Closes #5` only in the commit that finishes the issue. The `Issue references` workflow (`scripts/check_issue_refs.py`) checks this.
+- **No issue footers in commits.** Do not end a commit message with a line such as `Refs #5` or `See #5`: release-please (up to 17.10.3, the version in the release action used here) lists it as "closes #5" in the release PR, and merging that PR closes the issue. Write `Part of #5` instead, or mention the issue inside a sentence or in the pull request body. Use `Closes #5` only in the commit that finishes the issue. The `Issue references` workflow (`scripts/check_issue_refs.py`) checks this.
 
 ## Pull requests
 
@@ -100,7 +100,7 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 - Each push to `main` opens or updates a release PR (`chore: release X.Y.Z`) when `main` has `feat`, `fix`, `perf` or `revert` commits since the last release. The release PR updates `CHANGELOG.md`, the manifest, the `<version>` in the three `package.xml` files, and the lines marked `x-release-please-version` (`project(... VERSION ...)` in `glim_localization/CMakeLists.txt` and `test_version.cpp`).
 - `docs`, `ci`, `test`, `style`, `build`, `refactor` and `chore` commits are left out of the changelog and do not start a release on their own.
 - Before 1.0.0, `feat` bumps the minor version and `fix` the patch version, and a breaking change (`feat!:` or a `BREAKING CHANGE:` footer) bumps the minor version.
-- Before merging the release PR, check that every issue its changelog lists as "closes" is done. The `Issue references` workflow fails on the release PR while one of them is still open.
+- Before merging the release PR, check that every issue its changelog lists as "closes" is done. The `Issue references` workflow fails on the release PR while one of them is still open; it is not a required check, so look at it before merging, and re-run it after closing or reopening an issue.
 - Merging the release PR creates the tag and the GitHub Release. Do not edit the versions or the changelog by hand; to force a version, add a commit with a `Release-As: X.Y.Z` footer.
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

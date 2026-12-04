@@ -1,7 +1,8 @@
 name: Issue references
 
 # Keeps release PRs from closing open issues by mistake (scripts/check_issue_refs.py).
-# release-please turns a commit footer such as `Refs #5` into "closes [#5]" in the release PR,
+# release-please up to 17.10.3 (bundled in release-please-action v5.0.0; 17.10.4 writes "refs")
+# turns a commit footer such as `Refs #5` into "closes [#5]" in the release PR,
 # and GitHub closes the issue when the release PR is merged.
 # - On a normal PR: fail on such a footer in the PR's commits.
 # - On the release PR: fail if its body would close an issue that is still open.
@@ -31,12 +32,15 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -euo pipefail
-          if [[ "${HEAD_REF}" == release-please--* ]]; then
+          if [[ "${HEAD_REF}" == release-please--* && "${HEAD_REPO}" == "${REPO}" ]]; then
             # Open issues only (not PRs); the body is read from the API, not from the event text.
-            mapfile -t open < <(gh api --paginate "repos/${REPO}/issues?state=open&per_page=100" \
+            # A plain assignment, so a failing gh call stops the step (it would not inside < <(...)).
+            issues=$(gh api --paginate "repos/${REPO}/issues?state=open&per_page=100" \
               --jq '.[] | select(.pull_request == null) | .number')
+            mapfile -t open <<< "${issues}"
             gh api "repos/${REPO}/pulls/${PR}" --jq '.body // ""' \
               | python3 -I scripts/check_issue_refs.py release "${open[@]}"
           else
