@@ -66,6 +66,8 @@ def setup(tmp_path):
 @pytest.mark.parametrize(
     "name, value",
     [
+        ("MAP_ONLY", "2"),
+        ("MAP_ONLY", "yes"),
         ("REPLAYS", "0"),
         ("REPLAYS", "-1"),
         ("REPLAYS", "x"),
@@ -130,6 +132,16 @@ def test_map_is_reused_only_for_the_same_inputs(setup):
     status, text = setup(run_name="c")
     assert status == 1 and "binary glim_localization_mapper" in text
     assert setup.mapper_runs() == 1 and not (setup.path / "out" / "c").exists()
+
+
+def test_map_only_builds_or_reuses_the_map_and_stops(setup):
+    for _ in range(2):
+        status, text = setup(run_name="m", MAP_ONLY="1")
+        assert status == 0 and '"trajectory_coverage": 1.0' in text, text
+        assert "== replay" not in text and not (setup.path / "out" / "m").exists()
+    assert "reusing the map" in text and setup.mapper_runs() == 1
+    _, text = setup(run_name="m", MAP_ONLY="0")  # the stub replay writes no estimate, so this run fails after the replay
+    assert "== replay 1/1" in text and (setup.path / "out" / "m").is_dir(), text
 
 
 def test_map_of_changed_data_or_without_a_record_is_refused(setup):

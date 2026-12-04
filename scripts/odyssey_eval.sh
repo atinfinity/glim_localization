@@ -12,6 +12,7 @@
 #   4. evaluate.py (absolute error in the map frame, no realignment) and odyssey_align.py compare (reference only)
 # The alignment is fixed by the map run alone; the query run's estimate is never used to fit anything in step 4.
 # Environment:
+#   MAP_ONLY           1: stop after step 1 (build or reuse the map, print mapper_summary.json); <run name> is not made
 #   REPLAYS            number of replays (default 1)
 #   INIT_OFFSET        start of the localization after the first query frame [s] (default 0)
 #   INIT_PERTURB       "dx dy dyaw_deg": known error added to the initial pose in the map frame (default "0 0 0").
@@ -43,8 +44,10 @@ init_offset="${INIT_OFFSET:-0}"
 read -r -a init_perturb <<<"${INIT_PERTURB:-0 0 0}"
 replays="${REPLAYS:-1}"
 settle="${SETTLE:-3}"
+map_only="${MAP_ONLY:-}"
 number='^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]{1,2})?$'
 plain='^[-+]?([0-9]+|[0-9]*\.[0-9]+)$'  # argparse takes -1e-1 and -5. for options
+[[ "${map_only}" =~ ^[01]?$ ]] || { echo "FAIL: MAP_ONLY must be empty, 0 or 1, not '${map_only}'" >&2; exit 2; }
 [[ "${replays}" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "FAIL: REPLAYS must be a positive integer, not '${replays}'" >&2; exit 2; }
 [ "${#init_perturb[@]}" -eq 3 ] || { echo "FAIL: INIT_PERTURB needs 3 numbers" >&2; exit 2; }
 for value in "${init_perturb[@]}"; do
@@ -147,6 +150,7 @@ else
   mv -T "${build}" "${map}"
 fi
 cat "${map}/mapper_summary.json"
+[ "${map_only}" != 1 ] || exit 0
 
 # 2. Alignment and initial state
 mkdir "${run}" || { echo "FAIL: ${run} exists; use another run name" >&2; exit 1; }
