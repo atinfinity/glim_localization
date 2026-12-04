@@ -5,7 +5,9 @@
 # It reuses that run's localization config, its cached prefix map (checked against the run's cache keys) and the --start and
 # --init-pose of its held-out replay. Every replay sets record_map_conditioning true (threads and search keys as shipped); the
 # initial pose is moved by d along the map x axis and turned by yaw about the map z axis through the IMU position.
-# Output (the directory must be new): <case>_<nosearch|search>/ with the replay output, replay.log and exit_code; exit_codes.tsv.
+# It holds the map cache lock of smoke_os1_128.sh for the whole sweep.
+# Output (the directory must be new): <case>_<nosearch|search>/ with the replay output, replay.log and exit_code; exit_codes.tsv;
+# sweep_meta.json with the git commit and the sha256 of the replay binary.
 set -euo pipefail
 
 usage="usage: os1_128_pose_sweep.sh <smoke out dir> <smoke map cache dir> <new sweep out dir>"
@@ -21,6 +23,8 @@ cases="exact 0 0;near 0.5 2;yaw45 0 45;yaw90 0 90;yaw180 0 180;t4 4 0;t8 8 0"  #
 
 test -x "${replay}" || fail "${replay} not built (run build_core.sh first)"
 [ ! -e "${out}" ] && [ ! -L "${out}" ] || fail "'${out}' exists; the sweep never overwrites, use a new out directory"
+# One run at a time per cache, as in smoke_os1_128.sh: a smoke run must not rebuild the maps under the sweep
+mkdir -p "${cache}"; exec 9>> "${cache}/.lock"; flock -n 9 || { echo "FAIL: another run holds '${cache}/.lock'" >&2; exit 1; }
 args_json="${smoke}/replay_heldout/replay_args.json"
 for f in smoke_summary.json replay_heldout/replay_args.json cache_key_full.json cache_key_prefix.json config_localization; do
   test -e "${smoke}/${f}" || fail "${smoke}/${f} is missing: not a passing smoke_os1_128.sh run with a held-out tail"
@@ -53,6 +57,13 @@ read -r start data <<< "$(head -n 1 <<< "${plan}")"
 test -f "${data}/imu.csv" || fail "${data} is not a replay dataset"
 
 mkdir -p -- "${out}"
+commit="$(git -C "${repo_root}" rev-parse HEAD 2> /dev/null)" || commit=unknown
+py - "${out}/sweep_meta.json" "${commit}" "${replay}" <<'PY'
+import hashlib, json, sys
+path, commit, replay = sys.argv[1:4]
+meta = {"commit": commit, "replay": replay, "replay_sha256": hashlib.sha256(open(replay, "rb").read()).hexdigest()}
+open(path, "w").write(json.dumps(meta, indent=2) + "\n")
+PY
 for search in false true; do
   config="${out}/config_search_${search}"
   cp -r "${smoke}/config_localization" "${config}"

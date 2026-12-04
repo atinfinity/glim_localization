@@ -1,4 +1,6 @@
-"""os1_128_pose_sweep.sh with a stub replay: argument checks, the 14 runs and the initial pose arithmetic."""
+"""os1_128_pose_sweep.sh with a stub replay: argument checks, the cache lock, the 14 runs and the initial pose arithmetic."""
+import fcntl
+import hashlib
 import json
 import math
 import os
@@ -23,8 +25,30 @@ echo "${args}" > "${out}/argv"
 grep -o '"init_yaw_search": [a-z]*\\|"record_map_conditioning": [a-z]*' "${config}/config_odometry_localization_cpu.json" > "${out}/keys"
 case "${out}" in *yaw180_search) exit 1 ;; esac
 """
-YAW = math.radians(30)
-BASE = [10.0, -2.0, 0.5, 0.0, 0.0, math.sin(YAW / 2), math.cos(YAW / 2)]
+# flock(1) is in the container; elsewhere a stub takes the same flock(2) lock on the inherited descriptor
+FLOCK = f"""#!{sys.executable}
+import fcntl, sys
+try:
+    fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(1)
+"""
+
+
+def qmul(a, b):  # Hamilton product, xyzw
+    (ax, ay, az, aw), (bx, by, bz, bw) = a, b
+    return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]
+
+
+def q_axis(axis, deg):
+    q = [0.0, 0.0, 0.0, math.cos(math.radians(deg) / 2)]
+    q[axis] = math.sin(math.radians(deg) / 2)
+    return q
+
+
+# The IMU pose of the real sample has roll and pitch, so a turn about the body z axis would differ from one about the map z axis
+BASE = [10.0, -2.0, 0.5, *qmul(q_axis(2, 30), qmul(q_axis(1, -5), q_axis(0, 10)))]
 
 
 @pytest.fixture
@@ -46,10 +70,16 @@ def setup(tmp_path):
     tool.parent.mkdir(parents=True)
     tool.write_text(REPLAY)
     tool.chmod(0o755)
+    path = os.environ["PATH"]
+    if shutil.which("flock") is None:
+        (tmp_path / "bin").mkdir()
+        (tmp_path / "bin" / "flock").write_text(FLOCK)
+        (tmp_path / "bin" / "flock").chmod(0o755)
+        path = f"{tmp_path / 'bin'}:{path}"
 
     def run(*args, out="sweep"):
         args = args or (str(smoke), str(tmp_path / "cache"), str(tmp_path / out))
-        environ = {**os.environ, "GLIM_LOC_PYTHON": sys.executable, "SWEEP_BUILD_DIR": str(tmp_path / "build")}
+        environ = {**os.environ, "GLIM_LOC_PYTHON": sys.executable, "SWEEP_BUILD_DIR": str(tmp_path / "build"), "PATH": path}
         result = subprocess.run(["bash", os.path.join(SCRIPTS, "os1_128_pose_sweep.sh"), *args], capture_output=True, text=True, env=environ)
         return result.returncode, result.stdout + result.stderr
 
@@ -71,8 +101,11 @@ def test_runs_poses_and_exit_codes(setup):
         assert argv[argv.index("--start") + 1] == "1700000085.000000000"
         assert argv[argv.index("--map") + 1] == str(setup.path / "cache" / "map_prefix" / "compiled")
         pose = [float(v) for v in argv[argv.index("--init-pose") + 1:]]
-        turned = YAW + math.radians(yaw)
-        assert pose == pytest.approx([BASE[0] + d, BASE[1], BASE[2], 0, 0, math.sin(turned / 2), math.cos(turned / 2)], abs=1e-12)
+        assert pose == pytest.approx([BASE[0] + d, *BASE[1:3], *qmul(q_axis(2, yaw), BASE[3:])], abs=1e-12)
+    meta = json.loads((out / "sweep_meta.json").read_text())
+    git = subprocess.run(["git", "-C", SCRIPTS, "rev-parse", "HEAD"], capture_output=True, text=True)
+    assert meta["commit"] == (git.stdout.strip() if git.returncode == 0 else "unknown")
+    assert meta["replay_sha256"] == hashlib.sha256((setup.path / "build" / "tools" / "glim_localization_replay").read_bytes()).hexdigest()
     assert setup() == (1, f"FAIL: '{out}' exists; the sweep never overwrites, use a new out directory\n")
 
 
@@ -82,6 +115,28 @@ def test_bad_arguments_and_inputs(setup):
     status, text = setup()
     assert status == 1 and "not a passing smoke_os1_128.sh run" in text and not (setup.path / "sweep").exists()
     (setup.path / "smoke" / "smoke_summary.json").write_text("{}")
+    key = (setup.path / "smoke" / "cache_key_prefix.json").read_text()
     (setup.path / "smoke" / "cache_key_prefix.json").write_text(json.dumps(cache.make_key(values=["label=other"])))
     status, text = setup()
     assert status == 1 and "map_prefix" in text and "is not the map of that smoke run" in text and not (setup.path / "sweep").exists()
+    (setup.path / "smoke" / "cache_key_prefix.json").write_text(key)
+    args = json.loads((setup.path / "smoke" / "replay_heldout" / "replay_args.json").read_text())
+    (setup.path / "smoke" / "replay_heldout" / "replay_args.json").write_text(json.dumps({**args, "map": str(setup.path / "cache" / "map_full" / "compiled")}))
+    status, text = setup()
+    assert status == 1 and "the smoke run localized on" in text and not (setup.path / "sweep").exists()
+
+
+def test_holds_the_cache_lock(setup):
+    with open(setup.path / "cache" / ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        status, text = setup()
+        assert status == 1 and "another run holds" in text and not (setup.path / "sweep").exists()
+    # The lock is held for the whole sweep: the stub replay finds it taken
+    tool = setup.path / "build" / "tools" / "glim_localization_replay"
+    tool.write_text(REPLAY + f"""{sys.executable} -c 'import fcntl, sys
+try: fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError: sys.exit(0)
+sys.exit(7)' "{setup.path / "cache" / ".lock"}" 9>&-
+""")
+    status, text = setup()
+    assert status == 0 and "exit 7" not in text, text

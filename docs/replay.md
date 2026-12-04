@@ -201,3 +201,5 @@ scripts/docker_run.sh scripts/os1_128_pose_sweep.sh /ws/out/smoke_os1_128/run /w
 env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/frame_signals.py --gt /ws/out/smoke_os1_128/cache/map_full/traj_glim.txt \
   --plot-dir /ws/out/os1_128_sweep/plots /ws/out/os1_128_sweep/*search
 ```
+
+The sweep holds the map cache lock of the smoke run for its whole run and records the git commit and the sha256 of the replay binary in `sweep_meta.json`. The report applies the rule's void rule E: unless `exact_nosearch` estimates every frame of the tail (the most `frames.csv` rows of any run, or `--tail-frames`) with an ATE RMSE below 0.05 m, it prints `A1 VOID`, gives no S verdict and exits 1.
