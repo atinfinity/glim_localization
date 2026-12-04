@@ -14,7 +14,8 @@ Three checks:
            line is flagged too, to be safe, though it is not known to close. It also fails on a
            closing keyword used in a sentence, as `body` does.
   body     Reads a PR body on stdin and fails on a closing keyword before an issue reference
-           anywhere but at the start of a line (`Closes #5`, `Closes #5, Closes #6`). GitHub closes the issue on merge for
+           anywhere but at the start of a paragraph or a list item (`Closes #5`,
+           `Closes #5, Closes #6`). GitHub closes the issue on merge for
            any such phrase, so a sentence such as "this closed #3 by mistake" closes #3 again;
            that reopened #3, #5, #8 and #12 a second time when #221 was merged.
   release  Reads a release PR body on stdin and the open issue numbers as arguments, and fails if
@@ -34,11 +35,14 @@ REF_LINE = re.compile(r"^\W*((?:[A-Za-z][\w-]*[: ]+)?)#(\d+)\W*$")
 # "closes [#5](url)", or "closes [#5](url) [#6](url)" for two references on one commit.
 # GitHub's closing keywords before an issue: `#5`, `owner/repo#5` or an issue URL.
 KEYWORD_REF = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+"
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s*"
     r"(?:[\w.-]+/[\w.-]+#\d+|#\d+|https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+)",
     re.IGNORECASE)
-# What may stand before an allowed closing phrase: a list marker, a comma or "and".
-LEAD = re.compile(r"^\W*(?:and\s+)?$", re.IGNORECASE)
+# An allowed closing phrase starts a paragraph or a list item (`- `, `* `, `1. `, `- [x] `);
+# a second one may follow it after a comma or "and" (`Closes #5, Closes #6`).
+LEAD = re.compile(r"^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?$")
+NEXT = re.compile(r"^[\s,;]*(?:and\s+)?$", re.IGNORECASE)
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 CLOSES = re.compile(r"closes((?:[ ,]*\[#\d+\](?:\([^)]*\))?)+)")
 ISSUE = re.compile(r"\[#(\d+)\]")
 
@@ -58,19 +62,26 @@ def footer_refs(message):
 
 
 def stray_closing(text):
-    """Return the closing phrases in `text` that do not start their line.
+    """Return the closing phrases in `text` that do not start a paragraph or a list item.
 
-    `Closes #5`, `- Fixes #5 (the rest ...)` and `Closes #5, Closes #6` are deliberate and allowed;
-    "... which closed #3" in a sentence is not.
+    `Closes #5`, `- Fixes #5 (the rest ...)` and `Closes #5, Closes #6` are deliberate and allowed.
+    "... which closed #3" in a sentence is not, nor the same words wrapped onto the next line of
+    the sentence ("Merging the release PRs\nclosed #3"), nor a quoted line ("> closed #3").
     """
     bad = []
+    prev_blank = True
     for line in text.splitlines():
-        end = 0
+        starts = prev_blank or bool(LIST_ITEM.match(line))
+        prev_blank = not line.strip()
+        end = None
         for m in KEYWORD_REF.finditer(line):
-            if end is not None and LEAD.match(line[end:m.start()]):
+            if end is None and starts and LEAD.match(line[:m.start()]):
                 end = m.end()
                 continue
-            end = None
+            if end is not None and NEXT.match(line[end:m.start()]):
+                end = m.end()
+                continue
+            end = -1
             bad.append(m.group(0))
     return bad
 

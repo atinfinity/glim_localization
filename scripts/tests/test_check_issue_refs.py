@@ -66,13 +66,15 @@ def test_main_release(monkeypatch, capsys):
 
 @pytest.mark.parametrize("text", [
     "The description said closed #3, #5 and #8.", "This fixes #12 too.", "It was resolved: #4 earlier",
-    "Done. This closed #3", "see closes https://github.com/a/b/issues/9 here", "This fixed a/b#7 later"])
+    "Done. This closed #3", "This Fixed #3", "It fixes:#4 now", "Merging the release PRs\nclosed #3 by mistake.",
+    "> closed #3 earlier", "Closes #5 but this closed #6", "see closes https://github.com/a/b/issues/9 here", "This fixed a/b#7 later"])
 def test_closing_keyword_in_a_sentence_is_flagged(text):
     assert cir.stray_closing(text)
 
 
 @pytest.mark.parametrize("text", [
-    "Closes #189", "Fixes: #12", "- Closes #3", "Closes #170, Closes #203", "Closes #5 and #6",
+    "Closes #189", "Fixes: #12", "- Closes #3", "Closes #170, Closes #203", "Closes #5 and #6", "Closes #5 and fixes #6", "1. Closes #5", "- [x] Closes #5",
+    "Summary.\n\nCloses #5", "Intro:\n- Closes #5",
     "Closes #146 (the outcome is recorded).", "Part of #210", "closed by mistake (#3)",
     "Reopened #3 after it was closed", "the fix in #221"])
 def test_closing_line_or_no_keyword_is_allowed(text):

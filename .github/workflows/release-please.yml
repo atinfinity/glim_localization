@@ -30,10 +30,11 @@ jobs:
     if: github.repository == 'atinfinity/glim_localization' && vars.RELEASE_PLEASE_APP_CLIENT_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    permissions: {}
+    permissions:
+      contents: read
     steps:
-      # The repository is public, so the checkout needs no contents permission. The App token is
-      # created after the install, so the write token does not exist yet while npm runs.
+      # `contents: read` is for the checkout only; releases and the release PR use the App token,
+      # which is created after the install, so the write token does not exist yet while npm runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
