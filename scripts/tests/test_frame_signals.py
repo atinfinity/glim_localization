@@ -13,15 +13,15 @@ N = 120  # frames per run, 10 Hz; the reference moves along x at 1 m/s with the 
 
 
 def write_run(path, frame, code=0, log="", n=N, shift=0.0, dropped=0, summary=None):
-    """frame(i) -> (offset along y [m], yaw [deg], state, inlier_ratio, residual, map_conditioning); the first `dropped` rows have no pose."""
+    """frame(i) -> (offset along y [m], yaw [deg], state, inlier_ratio, residual, map_conditioning[, offset along x [m]]); the first `dropped` rows have no pose."""
     path.mkdir(parents=True)
     rows, poses = ["stamp_ns,result,state,inlier_ratio,residual,map_conditioning"], []
     for i in range(n):
-        (dy, yaw, state, ratio, res, cond), t = frame(i), i / 10 + shift
+        (dy, yaw, state, ratio, res, cond, *dx), t = frame(i), i / 10 + shift
         rows.append(f"{round(t * 1e9)},{'dropped' if i < dropped else 'estimated'},{state},{ratio},{res},{cond}")
         if i < dropped:
             continue
-        poses.append(f"{t:.9f} {i / 10} {dy} 0 0 0 {math.sin(math.radians(yaw) / 2)} {math.cos(math.radians(yaw) / 2)}")
+        poses.append(f"{t:.9f} {i / 10 + sum(dx)} {dy} 0 0 0 {math.sin(math.radians(yaw) / 2)} {math.cos(math.radians(yaw) / 2)}")
     for name, text in (("frames.csv", "\n".join(rows) + "\n"), ("traj_localization.txt", "\n".join(poses) + "\n"), ("exit_code", f"{code}\n"), ("replay.log", log)):
         (path / name).write_text(text)
     if summary:
@@ -179,3 +179,64 @@ def test_default_report_is_unchanged(tmp_path, capsys):
     _, out = report(tmp_path, capsys, [("exact_nosearch", RIGHT), ("near_nosearch", near), ("t4_nosearch", OFF), ("b10", ten),
                                        ("exact_search", cond), ("yaw180_nosearch", FLIP), ("rej", RIGHT, 1, "initial pose search (g) at 1 s rejected the given pose\n", 0)])
     assert hashlib.sha256(out.replace(str(tmp_path), "TMP").encode()).hexdigest() == GOLDEN_SHA256, out
+
+
+TUNNEL = ("--tunnel", "6", "11.9", "--gate-run", "exact_nosearch@out", "--gate-from", "0", "--right-pos", "1.0", "--gate-ate", "0.6")
+
+
+def test_heading_is_the_direction_of_travel():
+    ref = [(i / 10, i / 10 * 0.6, i / 10 * 0.8, 0, 0, 0, 0, 1) for i in range(30)]
+    assert fs.heading(ref, [p[0] for p in ref], 1.0) == pytest.approx((0.6, 0.8))
+    still = [(i / 10, 1.0 + i * 1e-3, 0, 0, 0, 0, 0, 1) for i in range(30)]  # 0.01 m in 1 s: no heading
+    assert fs.heading(still, [p[0] for p in still], 1.0) is None
+
+
+@pytest.mark.parametrize("extra", [("--right-pos", "1.0"), ("--gate-from", "0"), ("--tunnel", "1", "2"), ("--tunnel", "1", "2", "--gate-from", "0", "--tail-frames", "3")])
+def test_tunnel_options(tmp_path, capsys, extra):
+    with pytest.raises(SystemExit) as exit_info:
+        report(tmp_path, capsys, [("exact_nosearch", RIGHT)], extra)
+    assert exit_info.value.code == 2
+
+
+def test_tunnel_report(tmp_path, capsys):
+    near = lambda i: (0.7, 1.0, "TRACKING", 0.92, 0.02, 0.1)  # noqa: E731  right below 1.0 m, between below 0.5 m
+    along = lambda i: (0.5, 0.0, "TRACKING", 0.5, 0.01, 0.01, 3.0) if i >= 60 else RIGHT(i)  # noqa: E731  3 m ahead in the tunnel
+    status, out = report(tmp_path, capsys, [("exact_nosearch@out", RIGHT), ("near_nosearch@out", near), ("s4_nosearch@in", along),
+                                            ("exact_search@in", RIGHT, 1, "initial pose search (g) at 6 s rejected the given pose\n", 0)], TUNNEL)
+    assert status == 0, out
+    assert "Gate E: passes: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0 s, right 60 of 60 (100.0 %), ATE rmse 0.0000 m" in out
+    assert "near_nosearch@out: first estimated frame inlier_ratio 0.92\n  inside: estimated 60 (TRACKING 60, DEGRADED 0, LOST 0); right 60, between 0, wrong 0" in out
+    assert ("s4_nosearch@in: first estimated frame inlier_ratio 0.9\n  inside: estimated 60 (TRACKING 60, DEGRADED 0, LOST 0); right 0, between 0, wrong 60, "
+            "unpaired 0; along-track median 3.000 m, max 3.000 m; cross-track median 0.500 m, max 0.500 m (0 paired without a heading)") in out
+    assert "  outside: estimated 60 (TRACKING 60, DEGRADED 0, LOST 0); right 60, between 0, wrong 0, unpaired 0; along-track median 0.000 m" in out
+    assert "exact_search@in: first estimated frame inlier_ratio nan" in out and "A1" not in out and "position-only" not in out
+    assert "CRITERION S: undetermined (1 blind runs < 2; 60 blind frames < 100)" in out  # 300 right TRACKING frames meet the guard
+    inside = out.split("## Inside the tunnel")[1]
+    assert "right TRACKING frames 120, blind frames 60, blind runs 1: s4_nosearch@in" in inside
+    assert "CRITERION S_in: undetermined (1 blind runs < 2; 60 blind frames < 100)\n" in out
+    assert "interquartile" not in out
+    assert "right TRACKING frames 180, blind frames 0" in out.split("## Outside the tunnel")[1]
+    assert "exact_nosearch@out inside: estimated frames 60, nan 0, below 0.03: 0 of 60" in out
+    assert "exact_nosearch@out outside: estimated frames 60" in out and "near_nosearch@out inside" not in out
+    # The right-frame guard inside is its own option
+    (tmp_path / "b").mkdir()
+    _, out = report(tmp_path / "b", capsys, [("exact_nosearch@out", RIGHT), ("s4_nosearch@in", along)], TUNNEL + ("--min-right-in", "61"))
+    assert "CRITERION S_in: undetermined (1 blind runs < 2; 60 blind frames < 100; 60 right TRACKING frames < 61)" in out
+
+
+@pytest.mark.parametrize("exact, extra, gate", [
+    ((RIGHT, 0, "", N, 0.0, 5), ("--gate-from", "0.5"), "passes: exact_nosearch@out estimated 55 of 55 rows from 0.5 s"),
+    ((RIGHT, 0, "", N, 0.0, 5), (), "VOID: exact_nosearch@out estimated 55 of 60 rows from 0.0 s"),
+    (lambda i: (1.5 if i < 3 else 0.0, 0.0, "TRACKING", 0.9, 0.01, 0.2), (), "passes: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0 s, right 57 of 60 (95.0 %)"),
+    (lambda i: (1.5 if i < 4 else 0.0, 0.0, "TRACKING", 0.9, 0.01, 0.2), (), "VOID: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0 s, right 56 of 60 (93.3 %)"),
+    (lambda i: (0.59, 0.0, "TRACKING", 0.9, 0.01, 0.2), (), "passes"),
+    (lambda i: (0.61, 0.0, "TRACKING", 0.9, 0.01, 0.2), (), "VOID: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0 s, right 60 of 60 (100.0 %), ATE rmse 0.6100 m"),
+    ((RIGHT, 134), (), "VOID: exact_nosearch@out estimated 60 of 60"),
+    (None, (), "VOID: exact_nosearch@out is missing"),
+])
+def test_tunnel_gate(tmp_path, capsys, exact, extra, gate):
+    runs = [("s4_nosearch@in", OFF)] + ([] if exact is None else [("exact_nosearch@out", *(exact if isinstance(exact, tuple) else (exact,)))])
+    status, out = report(tmp_path, capsys, runs, TUNNEL + extra)  # the last --gate-from wins
+    assert "Gate E: " + gate in out, out
+    assert status == (0 if "passes" in gate else 1)
+    assert ("s4_nosearch@in" in out) == (status == 0)  # a void gate shows no other run
