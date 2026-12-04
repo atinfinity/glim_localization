@@ -1175,6 +1175,7 @@ void OdometryEstimationLocalization::update_status(const glim::EstimationFrame::
     status_.num_map_factors = static_cast<int>(current_map_factors_.factors.size());
     status_.inlier_ratio = quality.inlier_ratio;
     status_.residual = quality.residual;
+    status_.map_conditioning = quality.conditioning;
     status_.processing_time = processing_time;
     snapshot = status_;
   }

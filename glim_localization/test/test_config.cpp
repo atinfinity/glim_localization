@@ -99,7 +99,8 @@ TEST(ConfigTest, GpuConfigSharesCommonKeysWithCpu) {
   const json cpu = read_config("config_odometry_localization_cpu.json").at("odometry_estimation");
   const json gpu = read_config("config_odometry_localization_gpu.json").at("odometry_estimation");
   const std::vector<std::string> cpu_only = {
-    "so_name", "max_iterations", "lru_thresh", "target_downsampling_rate", "vgicp_resolution", "vgicp_voxelmap_levels", "vgicp_voxelmap_scaling_factor"};
+    "so_name", "max_iterations", "lru_thresh", "target_downsampling_rate", "vgicp_resolution", "vgicp_voxelmap_levels", "vgicp_voxelmap_scaling_factor",
+    "record_map_conditioning"};
   for (const auto& [key, value] : cpu.items()) {
     if (std::count(cpu_only.begin(), cpu_only.end(), key)) {
       continue;

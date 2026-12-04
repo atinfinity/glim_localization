@@ -20,6 +20,7 @@
 
 #include <glim_localization/map/map_manager.hpp>
 #include <glim_localization/odometry/localization_backend.hpp>
+#include <glim_localization/odometry/odometry_estimation_localization_cpu.hpp>
 #include <glim_localization/replay/replay_runner.hpp>
 
 namespace fs = std::filesystem;
@@ -329,7 +330,9 @@ int main(int argc, char** argv) {
       options.initial_reset = reset;
     }
 
-    ReplayOutputWriter writer(args.out);
+    // The CPU module only (#205): the GPU module does not read the key
+    const auto* cpu_params = dynamic_cast<const OdometryEstimationLocalizationCPU::Params*>(&params);
+    ReplayOutputWriter writer(args.out, cpu_params && cpu_params->record_map_conditioning);
     {
       nlohmann::json json;
       json["argv"] = std::vector<std::string>(argv, argv + argc);

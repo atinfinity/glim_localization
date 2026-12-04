@@ -1,6 +1,8 @@
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -13,6 +15,7 @@
 
 #include <gtsam_points/features/covariance_estimation.hpp>
 #include <gtsam_points/optimizers/levenberg_marquardt_ext.hpp>
+#include <gtsam_points/types/gaussian_voxelmap_cpu.hpp>
 #include <gtsam_points/types/point_cloud_cpu.hpp>
 
 #include <glim_localization/map/map_manager.hpp>
@@ -169,6 +172,104 @@ TEST_F(MapFactorTest, InlierRatioReadsAFixedLevel) {
   const double at_03 = ratio({0.3});
   EXPECT_DOUBLE_EQ(ratio({0.2, 0.3}), at_03);
   EXPECT_LT(ratio({0.2}), at_03 - 0.01);
+}
+
+namespace {
+
+/// A cloud with covariances, sampled every 0.1 m on the axis-aligned faces given by (axis, offset) of a square of
+/// half size `half` centred on the origin
+gtsam_points::PointCloud::ConstPtr faces(const std::vector<std::pair<int, double>>& planes, double half) {
+  std::vector<Eigen::Vector4d> points;
+  for (const auto& [axis, offset] : planes) {
+    for (double u = -half; u <= half + 1e-9; u += 0.1) {
+      for (double v = -half; v <= half + 1e-9; v += 0.1) {
+        Eigen::Vector4d p(0.0, 0.0, 0.0, 1.0);
+        p[axis] = offset;
+        p[(axis + 1) % 3] = u;
+        p[(axis + 2) % 3] = v;
+        points.push_back(p);
+      }
+    }
+  }
+  auto cloud = std::make_shared<gtsam_points::PointCloudCPU>(points);
+  cloud->add_covs(gtsam_points::estimate_covariances(cloud->points, cloud->size()));
+  return cloud;
+}
+
+/// One tile at the origin with the 0.5 / 1.0 / 2.0 m levels of the default config
+MapTile::ConstPtr tile_of(const gtsam_points::PointCloud::ConstPtr& cloud) {
+  auto tile = std::make_shared<MapTile>();
+  tile->id = 0;
+  tile->points = cloud;
+  for (const double resolution : {0.5, 1.0, 2.0}) {
+    auto voxelmap = std::make_shared<gtsam_points::GaussianVoxelMapCPU>(resolution);
+    voxelmap->insert(*cloud);
+    tile->voxelmaps.push_back(voxelmap);
+  }
+  return tile;
+}
+
+}  // namespace
+
+// A plane holds only the translation along its normal; the six faces of a box hold every direction alike (#205).
+TEST(MapConditioningTest, PlaneIsNearZeroAndBoxIsNearOne) {
+  const auto plane = faces({{2, 0.0}}, 10.0);
+  const double plane_ratio = map_conditioning_ratio({tile_of(plane)}, plane, Eigen::Isometry3d::Identity());
+  EXPECT_GE(plane_ratio, 0.0);
+  EXPECT_LT(plane_ratio, 0.01);
+
+  const auto box = faces({{0, -5.0}, {0, 5.0}, {1, -5.0}, {1, 5.0}, {2, -5.0}, {2, 5.0}}, 5.0);
+  const auto box_tile = tile_of(box);
+  const double box_ratio = map_conditioning_ratio({box_tile}, box, Eigen::Isometry3d::Identity());
+  EXPECT_GT(box_ratio, 0.8);
+  EXPECT_LE(box_ratio, 1.0);
+}
+
+// A corridor (two walls and a floor) holds every rotation but not the translation along it: the translation
+// block reads near 0 where the rotation block would not.
+TEST(MapConditioningTest, CorridorIsNearZero) {
+  const auto corridor = faces({{1, -5.0}, {1, 5.0}, {2, 0.0}}, 10.0);
+  EXPECT_LT(map_conditioning_ratio({tile_of(corridor)}, corridor, Eigen::Isometry3d::Identity()), 0.01);
+}
+
+// The box split over two tiles (floor and ceiling in one, the walls in the other): every tile counts.
+TEST(MapConditioningTest, BoxOverTwoTilesIsNearOne) {
+  const auto box = faces({{0, -5.0}, {0, 5.0}, {1, -5.0}, {1, 5.0}, {2, -5.0}, {2, 5.0}}, 5.0);
+  const double ratio = map_conditioning_ratio(
+    {tile_of(faces({{2, -5.0}, {2, 5.0}}, 5.0)), tile_of(faces({{0, -5.0}, {0, 5.0}, {1, -5.0}, {1, 5.0}}, 5.0))}, box,
+    Eigen::Isometry3d::Identity());
+  EXPECT_GT(ratio, 0.8);
+  EXPECT_LE(ratio, 1.0);
+}
+
+// A lopsided scene (a corridor closed at one end) seen from a pose turned by 30 deg about z: the frame cloud is
+// given in that pose's frame, so the ratio must match the one at the identity, and it must use the given pose.
+TEST(MapConditioningTest, LopsidedSceneAtATurnedPose) {
+  // Shifted off the voxel boundaries, so that rounding in the turn cannot move a point to the next voxel.
+  Eigen::Isometry3d T_shift = Eigen::Isometry3d::Identity();
+  T_shift.translation() = Eigen::Vector3d(0.033, 0.021, 0.017);
+  const auto scene = gtsam_points::transform(faces({{0, 5.0}, {1, -5.0}, {1, 5.0}, {2, 0.0}}, 10.0), T_shift);
+  const auto tile = tile_of(scene);
+  const double ratio = map_conditioning_ratio({tile}, scene, Eigen::Isometry3d::Identity());
+  EXPECT_GT(ratio, 0.01);
+  EXPECT_LT(ratio, 0.8);
+
+  Eigen::Isometry3d T_turn = Eigen::Isometry3d::Identity();
+  T_turn.linear() = Eigen::AngleAxisd(M_PI / 6.0, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  T_turn.translation() = Eigen::Vector3d(1.0, 0.5, 0.0);
+  const auto frame = gtsam_points::transform(scene, T_turn.inverse());
+  const double turned = map_conditioning_ratio({tile}, frame, T_turn);
+  EXPECT_NEAR(turned, ratio, 0.02 * ratio);
+}
+
+TEST(MapConditioningTest, NanWithoutTilesOrPoints) {
+  const auto plane = faces({{2, 0.0}}, 2.0);
+  EXPECT_TRUE(std::isnan(map_conditioning_ratio({}, plane, Eigen::Isometry3d::Identity())));
+  EXPECT_TRUE(std::isnan(map_conditioning_ratio({tile_of(plane)}, nullptr, Eigen::Isometry3d::Identity())));
+  // No correspondence at all: no information
+  Eigen::Isometry3d T_far = Eigen::Isometry3d::Identity();
+  T_far.translation() = Eigen::Vector3d(100.0, 0.0, 0.0);
+  EXPECT_TRUE(std::isnan(map_conditioning_ratio({tile_of(plane)}, plane, T_far)));
 }
 
 TEST(WeightedFactorTest, RejectsInvalidArguments) {

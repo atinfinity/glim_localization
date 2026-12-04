@@ -1,8 +1,15 @@
 #include <glim_localization/odometry/map_factor_builder.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
 
+#include <Eigen/Eigenvalues>
+
 #include <gtsam/geometry/Pose3.h>
+#include <gtsam/linear/GaussianFactor.h>
+#include <gtsam/nonlinear/Values.h>
 
 #include <gtsam_points/factors/integrated_vgicp_factor.hpp>
 #include <gtsam_points/types/gaussian_voxelmap.hpp>
@@ -98,6 +105,40 @@ double map_inlier_ratio(
     return 0.0;
   }
   return gtsam_points::overlap(voxelmaps, frame, transforms);
+}
+
+double map_conditioning_ratio(
+  const std::vector<MapTile::ConstPtr>& tiles,
+  const gtsam_points::PointCloud::ConstPtr& frame,
+  const Eigen::Isometry3d& T_world_imu,
+  int num_threads) {
+  constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+  if (tiles.empty() || !frame || frame->size() == 0) {
+    return kNaN;
+  }
+
+  const gtsam::Key key = 0;
+  gtsam::Values values;
+  values.insert(key, gtsam::Pose3(T_world_imu.matrix()));
+  Eigen::Matrix<double, 6, 6> H = Eigen::Matrix<double, 6, 6>::Zero();
+  for (const auto& tile : tiles) {
+    const gtsam::Pose3 T_world_origin(tile->T_world_origin.matrix());
+    for (const auto& voxelmap : tile->voxelmaps) {
+      // Fresh factors: those in the smoother keep the correspondences of their last linearization.
+      gtsam_points::IntegratedVGICPFactor factor(T_world_origin, key, voxelmap, frame);
+      factor.set_num_threads(num_threads);
+      H += factor.linearize(values)->augmentedInformation().topLeftCorner<6, 6>();
+    }
+  }
+
+  // Pose3 tangent order is rotation, then translation. The eigenvalues of the block do not depend on the frame it is
+  // expressed in.
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(H.block<3, 3>(3, 3), Eigen::EigenvaluesOnly);
+  const Eigen::Vector3d eigenvalues = solver.eigenvalues();  // Ascending
+  if (solver.info() != Eigen::Success || !eigenvalues.allFinite() || !(eigenvalues(2) > 0.0)) {
+    return kNaN;
+  }
+  return std::max(eigenvalues(0), 0.0) / eigenvalues(2);
 }
 
 }  // namespace glim_localization

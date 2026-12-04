@@ -37,6 +37,7 @@ OdometryEstimationLocalizationCPUParams::OdometryEstimationLocalizationCPUParams
   vgicp_resolution = config.param<double>(section, "vgicp_resolution", 0.5);
   vgicp_voxelmap_levels = config.param<int>(section, "vgicp_voxelmap_levels", 1);
   vgicp_voxelmap_scaling_factor = config.param<double>(section, "vgicp_voxelmap_scaling_factor", 2.0);
+  record_map_conditioning = config.param<bool>(section, "record_map_conditioning", false);
 }
 
 OdometryEstimationLocalizationCPUParams::~OdometryEstimationLocalizationCPUParams() {}
@@ -76,6 +77,10 @@ OdometryEstimationLocalization::MapQuality OdometryEstimationLocalizationCPU::ev
     num_inliers += factor.num_inliers();
   }
   quality.residual = num_inliers > 0 ? residual / num_inliers : 0.0;
+  if (cpu_params().record_map_conditioning) {
+    // At the estimate, like the two values above, not at the IMU prediction where the map factors were made.
+    quality.conditioning = map_conditioning_ratio(current_map_factors_.tiles, frame->frame, frame->T_world_imu, cpu_params().map_factors.num_threads);
+  }
   return quality;
 }
 

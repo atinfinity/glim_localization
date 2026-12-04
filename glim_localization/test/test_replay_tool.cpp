@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -251,6 +252,47 @@ TEST_F(ReplayToolTest, ConfiguredVelocityNeedsAPose) {
   EXPECT_EQ(run("--max-frames 5", fs::path(), config), 2);
   // With the pose from the command line, the configured velocity goes with it
   EXPECT_EQ(run(init_pose_args() + " --max-frames 5", fs::path(), config), 0);
+}
+
+// record_map_conditioning adds one frames.csv column and changes no estimate (#205)
+TEST_F(ReplayToolTest, MapConditioningColumnOnlyWhenEnabled) {
+  // One thread each, so that the two runs can be compared byte for byte
+  const auto config_with = [&](const std::string& name, bool record) {
+    const fs::path config = *root_ / name;
+    fs::remove_all(config);
+    fs::copy(GLIM_LOCALIZATION_CONFIG_DIR, config, fs::copy_options::recursive);
+    const auto path = config / "config_odometry_localization_cpu.json";
+    std::stringstream buffer;
+    buffer << std::ifstream(path).rdbuf();
+    std::string text = buffer.str();
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"\"num_threads\": 2", "\"num_threads\": 1"},
+                                   {"\"record_map_conditioning\": false", record ? "\"record_map_conditioning\": true" : "\"record_map_conditioning\": false"}}) {
+      const auto pos = text.find(from);
+      EXPECT_NE(pos, std::string::npos) << from;
+      if (pos != std::string::npos) {
+        text.replace(pos, from.size(), to);
+      }
+    }
+    std::ofstream(path, std::ios::trunc) << text;
+    return config;
+  };
+
+  ASSERT_EQ(run(init_pose_args() + " --max-frames 10", fs::path(), config_with("config_conditioning_off", false)), 0);
+  const auto frames_off = read_lines(out_ / "frames.csv");
+  const auto traj_off = read_lines(out_ / "traj_localization.txt");
+  ASSERT_EQ(frames_off.size(), 11u);
+  EXPECT_EQ(frames_off[0].substr(frames_off[0].size() - 6), ",wheel");
+
+  ASSERT_EQ(run(init_pose_args() + " --max-frames 10", fs::path(), config_with("config_conditioning_on", true)), 0);
+  const auto frames_on = read_lines(out_ / "frames.csv");
+  ASSERT_EQ(frames_on.size(), 11u);
+  EXPECT_EQ(frames_on[0], frames_off[0] + ",map_conditioning");
+  for (size_t i = 1; i < frames_on.size(); i++) {
+    const double ratio = std::stod(frames_on[i].substr(frames_on[i].rfind(',') + 1));
+    EXPECT_GT(ratio, 0.0) << frames_on[i];
+    EXPECT_LE(ratio, 1.0) << frames_on[i];
+  }
+  EXPECT_EQ(read_lines(out_ / "traj_localization.txt"), traj_off);
 }
 
 // The map is built with map_voxel_resolutions from the config, as the module and the R2 node build it (#189)

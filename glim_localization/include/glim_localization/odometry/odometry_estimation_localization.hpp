@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -80,6 +81,9 @@ struct LocalizationStatus {
   double inlier_ratio = 0.0;  ///< Fraction of points in the voxels of the used tiles (map_inlier_ratio)
   double residual = 0.0;      ///< Finest-level error per inlier point. Reported only
   double processing_time = 0.0;  ///< Wall-clock seconds spent in insert_frame for this frame; 0 on a reset
+  /// map_conditioning_ratio at the estimate (record_map_conditioning, CPU module only). NaN when it is not recorded or
+  /// there is no map factor. Reported only
+  double map_conditioning = std::numeric_limits<double>::quiet_NaN();
   ResetReason last_reset_reason = ResetReason::NONE;  ///< NONE while reset_count is 0
 
   // Yaw search of the current run (init_yaw_search). Cleared by a reset, set when the search runs on the first frame.
@@ -314,6 +318,7 @@ protected:
   struct MapQuality {
     double inlier_ratio = 0.0;  ///< Fraction of points in the voxels of current_map_factors_.tiles (map_inlier_ratio)
     double residual = 0.0;      ///< Finest-level error per inlier point
+    double conditioning = std::numeric_limits<double>::quiet_NaN();  ///< map_conditioning_ratio, if recorded
   };
   /// Map quality of an estimated frame, with fresh factors at the estimate: those in the smoother keep the
   /// correspondences of their last linearization.

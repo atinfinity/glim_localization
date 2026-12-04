@@ -294,6 +294,7 @@ ReplaySummary ReplayRunner::run(const std::function<void(const ReplayFrameRecord
       record.residual = status.residual;
       record.num_map_factors = status.num_map_factors;
       record.num_tiles = status.num_tiles;
+      record.map_conditioning = status.map_conditioning;
       summary.estimated_by_state[to_string(record.state)]++;
     }
     summary.frames_by_result[to_string(record.result)]++;
@@ -311,7 +312,8 @@ ReplaySummary ReplayRunner::run(const std::function<void(const ReplayFrameRecord
   return summary;
 }
 
-ReplayOutputWriter::ReplayOutputWriter(const std::string& out_dir) : out_dir_(out_dir) {
+ReplayOutputWriter::ReplayOutputWriter(const std::string& out_dir, bool map_conditioning)
+: out_dir_(out_dir), map_conditioning_(map_conditioning) {
   std::error_code ec;
   std::filesystem::create_directories(out_dir, ec);
   if (ec) {
@@ -327,17 +329,24 @@ ReplayOutputWriter::ReplayOutputWriter(const std::string& out_dir) : out_dir_(ou
     throw std::runtime_error("cannot create output files in " + out_dir);
   }
   frames_ << "stamp_ns,result,frame_id,state,reset_count,num_points_raw,num_points_preprocessed,num_imu_fed,t_load_ms,t_preprocess_ms,t_odometry_ms,"
-             "inlier_ratio,residual,num_map_factors,num_tiles,num_wheel_fed,wheel\n";
+             "inlier_ratio,residual,num_map_factors,num_tiles,num_wheel_fed,wheel"
+          << (map_conditioning_ ? ",map_conditioning\n" : "\n");
   frames_.flush();
 }
 
 void ReplayOutputWriter::write(const ReplayFrameRecord& r) {
   char line[512];
   std::snprintf(
-    line, sizeof(line), "%" PRId64 ",%s,%d,%s,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.6g,%.6g,%d,%d,%d,%s\n", r.stamp_ns, to_string(r.result), r.frame_id,
+    line, sizeof(line), "%" PRId64 ",%s,%d,%s,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.6g,%.6g,%d,%d,%d,%s", r.stamp_ns, to_string(r.result), r.frame_id,
     to_string(r.state), r.reset_count, r.num_points_raw, r.num_points_preprocessed, r.num_imu_fed, r.t_load_ms, r.t_preprocess_ms, r.t_odometry_ms,
     r.inlier_ratio, r.residual, r.num_map_factors, r.num_tiles, r.num_wheel_fed, to_string(r.wheel));
   frames_ << line;
+  if (map_conditioning_) {
+    // nan when the frame was not estimated or had no map factor
+    std::snprintf(line, sizeof(line), ",%.6g", r.map_conditioning);
+    frames_ << line;
+  }
+  frames_ << '\n';
   frames_.flush();
 
   if (r.T_world_imu) {

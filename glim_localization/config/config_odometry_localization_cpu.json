@@ -55,6 +55,7 @@
     "vgicp_voxelmap_scaling_factor": 2.0,
     "validate_imu": true,
     "save_imu_rate_trajectory": false,
+    "record_map_conditioning": false,
     "num_threads": 2
   }
 }
