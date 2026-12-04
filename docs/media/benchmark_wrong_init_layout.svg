@@ -4,7 +4,8 @@
 <text x="16.0" y="24.0" font-size="15" font-weight="600" fill="#0b0b0b">Start poses of the wrong-initial-pose cases</text>
 <text x="16.0" y="42.0" font-size="12" fill="#52514e">The ground truth at the first frame, moved along world x and y and turned about z (sim/scripts/bench_init.py).</text>
 <text x="16.0" y="58.0" font-size="12" fill="#52514e">Left: the room with the path; right: the start area, enlarged. Arrows show the heading, 0.6 m long.</text>
-<line x1="16.0" y1="84.0" x2="30.0" y2="84.0" stroke="#0b0b0b" stroke-width="1.5"/>
+<line x1="16.0" y1="84.0" x2="23.0" y2="84.0" stroke="#0b0b0b" stroke-width="1.5" stroke-dasharray="3 2"/>
+<polygon points="33,84 24,79.5 24,88.5" fill="none" stroke="#0b0b0b" stroke-width="1.5"/>
 <text x="36.0" y="88.0" font-size="12" fill="#0b0b0b">true start (exact)</text>
 <line x1="172.8" y1="84.0" x2="186.8" y2="84.0" stroke="#6250d6" stroke-width="1.5"/>
 <text x="192.8" y="88.0" font-size="12" fill="#0b0b0b">start given to the method</text>
