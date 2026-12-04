@@ -18,6 +18,7 @@ NOISE_KEYS = ("imu_bias_noise_acc", "imu_bias_noise_gyro")  # config_sensors.jso
 NOISES = (1, 100, 1000)
 # The void lines of the frozen rule (#99): R1 range and frames, R10 repeat, R11/R12 against R1, imu.csv offset
 R1_ATE_RANGE, R1_FRAMES, REPEAT_TOL, BIAS_TOL, MEAN_TOL = (0.30, 0.36), 1911, 0.001, 0.005, 1e-6
+O_FRAMES = 302  # frames of the OS1 tail, all estimated in the rule's O runs
 
 
 def table(suite):
@@ -65,6 +66,31 @@ def replay_argv(base_args, data, config, out):
             raise ValueError(f"the base replay has {option} {argv.count(option)} times")
         argv[argv.index(option) + 1] = value
     return argv
+
+
+def strip_comments(text):
+    """JSON text without the // comment lines of the GLIM configs."""
+    return re.sub(r"(?m)^\s*//.*$", "", text)
+
+
+def base_inputs(base_dir):
+    """(data, config, map, sensors file name) of a base replay; paths must be absolute and exist."""
+    args = json.load(open(os.path.join(base_dir, "replay_args.json")))
+    argv = args["argv"]
+    paths = []
+    for key in ("data", "config", "map"):
+        values = [args[key]] + [argv[k + 1] for k, a in enumerate(argv[:-1]) if a == "--" + key]
+        relative = [v for v in values if not os.path.isabs(v)]
+        if relative:
+            raise ValueError(f"the base replay has a relative --{key} {relative[0]}; rerun it with absolute paths")
+        if not os.path.exists(args[key]):
+            raise ValueError(f"--{key} {args[key]} of the base replay does not exist")
+        paths.append(os.path.realpath(args[key]))
+    config = json.loads(strip_comments(open(os.path.join(paths[1], "config.json")).read()))
+    sensors = config.get("global", {}).get("config_sensors")
+    if not isinstance(sensors, str) or not os.path.isfile(os.path.join(paths[1], sensors)):
+        raise ValueError(f"config.json of {paths[1]} names no existing config_sensors file")
+    return paths + [sensors]
 
 
 def read_tum(path):
@@ -116,9 +142,22 @@ def channel_means(path):
     return [math.fsum(float(r[k]) for r in rows) / len(rows) for k in range(1, 7)]
 
 
+def read_status(path):
+    """{replay_exit, evaluate_exit} of a <run>.status file (None if missing or not run)."""
+    status = {"replay_exit": None, "evaluate_exit": None}
+    if os.path.isfile(path):
+        for line in open(path):
+            key, _, value = line.strip().partition(" ")
+            if key in status and value != "-":
+                status[key] = int(value)
+    return status
+
+
 def read_run(run_dir):
-    """Metrics of one run directory: eval.json, frames.csv counts and the last bias.csv row (None if missing)."""
-    result = {"ate_trans_rmse_m": None, "ate_rot_rmse_deg": None, "rpe_trans_rmse_m": None, "results": {}, "states": {}, "bias_end": None}
+    """Metrics of one run directory: exit codes (<run>.status), whether it finished (summary.json), eval.json,
+    frames.csv counts and the last bias.csv row (None if missing)."""
+    result = {**read_status(run_dir + ".status"), "complete": os.path.isfile(os.path.join(run_dir, "summary.json")),
+              "ate_trans_rmse_m": None, "ate_rot_rmse_deg": None, "rpe_trans_rmse_m": None, "results": {}, "states": {}, "bias_end": None}
     path = os.path.join(run_dir, "eval.json")
     if os.path.isfile(path):
         errors = json.load(open(path))["errors"]
@@ -159,12 +198,22 @@ def void_checks(runs, means):
         ("R1 in range", R1_ATE_RANGE[0] <= ate(r1) <= R1_ATE_RANGE[1] and r1["results"].get("estimated") == R1_FRAMES,
          f"ATE {ate(r1):.4f} m in {R1_ATE_RANGE}, estimated {r1['results'].get('estimated')} of {R1_FRAMES}"),
     ]
-    for offset, (source, derived) in sorted(means.items()):
-        want = offset_vector(offset)
+    for label, (source, derived) in sorted(means.items()):
+        want = offset_vector(label.split("_")[-1])
         diff = [b - a for a, b in zip(source, derived)]
-        checks.append((f"imu.csv {offset} offset", all(abs(d - w) <= MEAN_TOL for d, w in zip(diff, want)), "mean difference " + " ".join(f"{d:.3g}" for d in diff)))
+        checks.append((f"imu.csv {label} offset", all(abs(d - w) <= MEAN_TOL for d, w in zip(diff, want)), "mean difference " + " ".join(f"{d:.3g}" for d in diff)))
     for rid in ("R11", "R12"):
         checks.append((f"{rid} near R1", abs(ate(runs[rid]) - ate(r1)) <= BIAS_TOL, f"ATE {ate(runs[rid]):.4f} m against {ate(r1):.4f} m"))
+    return checks
+
+
+def void_checks_o(runs):
+    """[(check, ok, detail)] of suite O: every run estimates all O_FRAMES frames of the tail."""
+    checks = []
+    for rid, run in sorted(runs.items()):
+        total = sum(run["results"].values())
+        ok = run["results"].get("estimated") == O_FRAMES and total == O_FRAMES
+        checks.append((f"{rid} frames", ok, f"estimated {run['results'].get('estimated', 0)} of {total}, want {O_FRAMES} of {O_FRAMES}"))
     return checks
 
 
@@ -177,7 +226,7 @@ def summary(args):
     runs = {r[0]: read_run(os.path.join(args.out, "runs", r[0])) for r in rows}
     gt = read_tum(args.gt)
     share = shares(rows, runs)
-    lines = ["id\toffset\tnoise\timu_bias\tgaps\tate_m\tate_deg\trpe_m\testimated\tstates\tresults\tshare\tgap_max_err_m"]
+    lines = ["id\toffset\tnoise\timu_bias\tgaps\treplay_exit\tevaluate_exit\tcomplete\tate_m\tate_deg\trpe_m\testimated\tstates\tresults\tshare\tgap_max_err_m"]
     for rid, offset, noise, bias, gaps in rows:
         run = runs[rid]
         if gaps:
@@ -188,15 +237,23 @@ def summary(args):
             run["gap_max_err_m"] = gap_errors(removed, kept, read_tum(est_path) if os.path.isfile(est_path) else [], gt)
         run["share"] = share.get(rid)
         counts = lambda d: " ".join(f"{k}:{v}" for k, v in sorted(d.items()))  # noqa: E731
-        lines.append("\t".join([rid, offset, f"x{noise}", "yes" if bias else "no", "yes" if gaps else "no", fmt(run["ate_trans_rmse_m"]),
+        lines.append("\t".join([rid, offset, f"x{noise}", "yes" if bias else "no", "yes" if gaps else "no", fmt(run["replay_exit"], "d"),
+                                fmt(run["evaluate_exit"], "d"), "yes" if run["complete"] else "no", fmt(run["ate_trans_rmse_m"]),
                                 fmt(run["ate_rot_rmse_deg"]), fmt(run["rpe_trans_rmse_m"]), str(run["results"].get("estimated", 0)),
                                 counts(run["states"]), counts(run["results"]), fmt(run["share"], ".3f"),
                                 " ".join(fmt(e) for e in run.get("gap_max_err_m", [])) or "-"]))
     report = {"suite": args.suite, "runs": runs}
+    unfinished = [rid for rid, run in runs.items() if run["replay_exit"] != 0 or not run["complete"] or run["evaluate_exit"] != 0]
+    lines.append("runs not finished (replay exit, summary.json or evaluate): " + (" ".join(unfinished) or "none"))
     if args.suite == "R":
-        means = {o: (channel_means(os.path.join(args.base_data, "imu.csv")), channel_means(os.path.join(args.out, "data", o, "imu.csv"))) for o in OFFSETS}
-        report["void_checks"] = [{"check": c, "ok": ok, "detail": d} for c, ok, d in void_checks(runs, means)]
-        lines += [f"void check {c['check']}: {'ok' if c['ok'] else 'VOID'} ({c['detail']})" for c in report["void_checks"]]
+        data = lambda name: os.path.join(args.out, "data", name, "imu.csv")  # noqa: E731
+        means = {o: (channel_means(os.path.join(args.base_data, "imu.csv")), channel_means(data(o))) for o in OFFSETS}
+        means["gap_acc"] = (channel_means(data("gap_none")), channel_means(data("gap_acc")))
+        checks = void_checks(runs, means)
+    else:
+        checks = void_checks_o(runs)
+    report["void_checks"] = [{"check": c, "ok": ok, "detail": d} for c, ok, d in checks]
+    lines += [f"void check {c['check']}: {'ok' if c['ok'] else 'VOID'} ({c['detail']})" for c in report["void_checks"]]
     with open(os.path.join(args.out, "summary.json"), "w") as handle:
         json.dump(report, handle, indent=2)
     with open(os.path.join(args.out, "summary.tsv"), "w") as handle:
@@ -209,6 +266,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("table")
     p.add_argument("--suite", choices=("R", "O"), required=True)
+    p = sub.add_parser("base")
+    p.add_argument("--base", required=True)
     p = sub.add_parser("config")
     p.add_argument("--sensors", required=True)
     p.add_argument("--noise", type=float, required=True)
@@ -228,6 +287,8 @@ def main(argv=None):
             for rid, offset, noise, bias, gaps in table(args.suite):
                 spec = "%s=%r" % OFFSETS[offset] if offset in OFFSETS else "-"
                 print(rid, offset, noise, "bias" if bias else "-", "gaps" if gaps else "-", spec)
+        elif args.command == "base":
+            print("\n".join(base_inputs(args.base)))
         elif args.command == "config":
             text = edit_sensors(open(args.sensors).read(), args.noise, offset_vector(args.bias))
             open(args.sensors, "w").write(text)

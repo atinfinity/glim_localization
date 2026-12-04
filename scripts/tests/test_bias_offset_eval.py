@@ -46,6 +46,47 @@ def test_replay_argv():
         b.replay_argv({"argv": base["argv"] + ["--data", "x"]}, "D", "C", "O")
 
 
+def write_base(tmp_path, data, map_path="m", relative=None):
+    """A base replay dir with replay_args.json; relative: an option whose value is made relative."""
+    (tmp_path / "base").mkdir()
+    paths = {"data": str(data), "config": str(tmp_path / "config"), "map": str(tmp_path / map_path)}
+    if relative:
+        paths[relative] = os.path.relpath(paths[relative])
+    argv = ["replay", "--data", paths["data"], "--config", paths["config"], "--map", paths["map"], "--out", "o", "--init-pose", "1"]
+    (tmp_path / "base" / "replay_args.json").write_text(json.dumps({"argv": argv, **paths}))
+    return tmp_path / "base"
+
+
+def copy_config(tmp_path):
+    shutil.copytree(os.path.join(HERE, "..", "..", "glim_localization", "config"), tmp_path / "config", ignore=shutil.ignore_patterns("gpu", "mapping_cpu"))
+
+
+def test_base_inputs(tmp_path):
+    copy_config(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "m").mkdir()
+    base = write_base(tmp_path, tmp_path / "data")
+    assert b.base_inputs(base) == [str(tmp_path / "data"), str(tmp_path / "config"), str(tmp_path / "m"), "config_sensors.json"]
+    config = (tmp_path / "config" / "config.json").read_text()
+    (tmp_path / "config" / "sensors_b.json").write_text("{}")
+    (tmp_path / "config" / "config.json").write_text(config.replace('"config_sensors.json"', '"sensors_b.json"'))
+    assert b.base_inputs(base)[3] == "sensors_b.json"  # the name config.json gives, past its // comment line
+    (tmp_path / "config" / "config.json").write_text(config.replace('"config_sensors.json"', '"absent.json"'))
+    with pytest.raises(ValueError, match="config_sensors"):
+        b.base_inputs(base)
+    (tmp_path / "config" / "config.json").write_text(config)
+    (tmp_path / "m").rmdir()
+    with pytest.raises(ValueError, match="--map .* does not exist"):
+        b.base_inputs(base)
+    (tmp_path / "m").mkdir()
+    for key in ("data", "config", "map"):
+        shutil.rmtree(tmp_path / "base")
+        write_base(tmp_path, tmp_path / "data", relative=key)
+        with pytest.raises(ValueError, match=f"relative --{key}"):
+            b.base_inputs(base)
+    assert b.main(["base", "--base", str(base)]) == 2
+
+
 def line_traj(speeds, start=100.0, rate=10):
     """Positions along x with speed speeds[int(t)] m/s in second t."""
     traj, x = [], 0.0
@@ -81,7 +122,7 @@ def test_gap_errors():
 
 
 def run_result(ate=0.33, est=1911, bias=None, states=None):
-    return {"ate_trans_rmse_m": ate, "results": {"estimated": est}, "states": states or {"TRACKING": est}, "bias_end": bias}
+    return {"replay_exit": 0, "evaluate_exit": 0, "complete": True, "ate_trans_rmse_m": ate, "results": {"estimated": est}, "states": states or {"TRACKING": est}, "bias_end": bias}
 
 
 def test_shares():
@@ -120,9 +161,28 @@ def test_void_checks():
     assert failing() == ["imu.csv gyro offset"]
 
 
-def write_run(root, rid, ate, bias_x, states, tum_x=0.0):
+def test_void_checks_o():
+    runs = {"O1": run_result(est=302), "O2": run_result(est=302), "O3": {**run_result(est=301), "results": {"estimated": 301, "dropped": 1}}}
+    assert [(c, ok) for c, ok, _ in b.void_checks_o(runs)] == [("O1 frames", True), ("O2 frames", True), ("O3 frames", False)]
+    runs["O2"]["results"] = {"estimated": 302, "dropped": 1}  # 302 of 303
+    assert [c for c, ok, _ in b.void_checks_o(runs) if not ok] == ["O2 frames", "O3 frames"]
+
+
+def test_read_status(tmp_path):
+    assert b.read_status(str(tmp_path / "none.status")) == {"replay_exit": None, "evaluate_exit": None}
+    (tmp_path / "R1.status").write_text("replay_exit 1\nevaluate_exit -\n")
+    assert b.read_status(str(tmp_path / "R1.status")) == {"replay_exit": 1, "evaluate_exit": None}
+    (tmp_path / "R1").mkdir()
+    run = b.read_run(str(tmp_path / "R1"))
+    assert (run["replay_exit"], run["evaluate_exit"], run["complete"]) == (1, None, False)
+
+
+def write_run(root, rid, ate, bias_x, states, tum_x=0.0, replay_exit=0):
     run = root / "runs" / rid
     run.mkdir(parents=True)
+    (root / "runs" / f"{rid}.status").write_text(f"replay_exit {replay_exit}\nevaluate_exit 0\n")
+    if replay_exit == 0:
+        (run / "summary.json").write_text("{}")
     errors = {name: {"rmse": ate} for name in ("ate_trans_m", "ate_rot_deg", "rpe_trans_m")}
     (run / "eval.json").write_text(json.dumps({"errors": errors}))
     rows = ["stamp_ns,result,frame_id,state"] + [f"{k},estimated,{k},{s}" for k, s in enumerate(states)] + ["99,dropped,99,"]
@@ -134,15 +194,15 @@ def write_run(root, rid, ate, bias_x, states, tum_x=0.0):
 def test_summary(tmp_path, capsys):
     out = tmp_path / "out"
     for k, (rid, *_rest) in enumerate(b.table("R")):
-        write_run(out, rid, 0.33 if rid != "R11" else 0.4, 0.1 if rid in ("R4", "R11") else 0.0, ["TRACKING"] * 3, 0.5)
-    for name, x in (("base", 9.0), ("acc", 9.2), ("gyro", 9.0)):
+        write_run(out, rid, 0.33 if rid != "R11" else 0.4, 0.1 if rid in ("R4", "R11") else 0.0, ["TRACKING"] * 3, 0.5, 1 if rid == "R5" else 0)
+    for name, x in (("base", 9.0), ("acc", 9.2), ("gyro", 9.0), ("gap_none", 9.0), ("gap_acc", 9.2)):
         (tmp_path / name).mkdir(exist_ok=True)
         gyro = 0.02 if name == "gyro" else 0.0
         (tmp_path / name / "imu.csv").write_text(f"h\n1,{x},0,0,0,0,{gyro}\n2,{x},0,0,0,0,{gyro}\n")
         if name != "base":
             shutil.copytree(tmp_path / name, out / "data" / name)
     for name in ("gap_none", "gap_acc"):
-        (out / "data" / name / "points").mkdir(parents=True)
+        (out / "data" / name / "points").mkdir()
         for k in (0, 1, 2, 5):
             (out / "data" / name / "points" / f"{k * 100_000_000:019d}.bin").write_text("")
         (out / "data" / name / "meta.json").write_text(json.dumps({"drop": {"removed_frame_stamps_ns": [300_000_000, 400_000_000]}}))
@@ -153,34 +213,99 @@ def test_summary(tmp_path, capsys):
     assert report["runs"]["R1"]["share"] is None and report["runs"]["R13"]["gap_max_err_m"] == pytest.approx([0.5])
     assert report["runs"]["R1"]["results"] == {"estimated": 3, "dropped": 1} and report["runs"]["R1"]["bias_end"] == [0.0] * 6
     assert [c["check"] for c in report["void_checks"] if not c["ok"]] == ["R1 in range", "R11 near R1"]
+    assert "imu.csv gap_acc offset" in [c["check"] for c in report["void_checks"]]
+    assert (report["runs"]["R5"]["replay_exit"], report["runs"]["R5"]["complete"]) == (1, False)
+    assert (report["runs"]["R4"]["replay_exit"], report["runs"]["R4"]["evaluate_exit"], report["runs"]["R4"]["complete"]) == (0, 0, True)
     text = (out / "summary.tsv").read_text()
-    assert "R4\tacc\tx1\tno\tno\t0.3300\t0.3300\t0.3300\t3\tTRACKING:3\tdropped:1 estimated:3\t0.500\t-" in text
+    assert "R5\tacc\tx100\tno\tno\t1\t0\tno\t" in text and "runs not finished (replay exit, summary.json or evaluate): R5\n" in text
+    assert "R4\tacc\tx1\tno\tno\t0\t0\tyes\t0.3300\t0.3300\t0.3300\t3\tTRACKING:3\tdropped:1 estimated:3\t0.500\t-" in text
     assert "R13\tnone\tx1\tno\tyes\t" in text and "void check imu.csv acc offset: ok" in text and text in capsys.readouterr().out
 
 
-@pytest.mark.skipif(subprocess.run(["bash", "-c", "declare -A a && realpath -m /x/y"], capture_output=True).returncode != 0, reason="needs bash 4 and GNU realpath")
-def test_dry_run(tmp_path):
+BASH4 = pytest.mark.skipif(subprocess.run(["bash", "-c", "declare -A a && realpath -m /x/y"], capture_output=True).returncode != 0, reason="needs bash 4 and GNU realpath")
+
+
+def shell_setup(tmp_path, speed=3.0):
     data = tmp_path / "data"
     (data / "points").mkdir(parents=True)
     for k in range(200):
         (data / "points" / f"{(10 + k) * 10**9:019d}.bin").write_text("")
-    (tmp_path / "gt.txt").write_text("".join(f"{10 + t / 10} {3 * t / 10} 0 0 0 0 0 1\n" for t in range(2000)))
-    shutil.copytree(os.path.join(HERE, "..", "..", "glim_localization", "config"), tmp_path / "config", ignore=shutil.ignore_patterns("gpu", "mapping_cpu"))
-    (tmp_path / "base").mkdir()
-    argv = ["replay", "--data", str(data), "--config", str(tmp_path / "config"), "--map", "m", "--out", "o", "--init-pose", "1"]
-    (tmp_path / "base" / "replay_args.json").write_text(json.dumps({"argv": argv, "data": str(data), "config": str(tmp_path / "config")}))
+    (tmp_path / "gt.txt").write_text("".join(f"{10 + t / 10} {speed * t / 10} 0 0 0 0 0 1\n" for t in range(2000)))
+    copy_config(tmp_path)
+    (tmp_path / "m").mkdir()
+    base = write_base(tmp_path, data)
     env = {**os.environ, "GLIM_LOC_PYTHON": sys.executable, "DRY_RUN": "1", "GAP_TIMES": "60 100 140"}
-    command = ["bash", os.path.join(HERE, "..", "bias_offset_eval.sh"), "R", str(tmp_path / "base"), str(tmp_path / "gt.txt"), str(tmp_path / "out")]
+    return data, base, env
+
+
+def shell_command(suite, tmp_path, base):
+    return ["bash", os.path.join(HERE, "..", "bias_offset_eval.sh"), suite, str(base), str(tmp_path / "gt.txt"), str(tmp_path / "out")]
+
+
+@BASH4
+def test_dry_run(tmp_path):
+    data, base, env = shell_setup(tmp_path)
+    command = shell_command("R", tmp_path, base)
     result = subprocess.run(command, capture_output=True, text=True, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
-    replays = [line for line in result.stdout.splitlines() if line.startswith("+ ") and "--init-pose" in line]
+    lines = result.stdout.splitlines()
+    replays = [line for line in lines if line.startswith("+ ") and "--init-pose" in line]
     assert len(replays) == 18
-    assert f"--data {data} --config {tmp_path}/out/config_x1 --map m --out {tmp_path}/out/runs/R1 --init-pose 1" in replays[0]
+    m = tmp_path / "m"
+    assert f"--data {data} --config {tmp_path}/out/config_x1 --map {m} --out {tmp_path}/out/runs/R1 --init-pose 1" in replays[0]
     assert f"--data {tmp_path}/out/data/acc --config {tmp_path}/out/config_x1_bias_acc " in replays[10]
     assert f"--data {tmp_path}/out/data/gap_acc --config {tmp_path}/out/config_x1000 " in replays[17]
     assert "--offset acc_x=0.2" in result.stdout and "--offset gyro_z=0.02" in result.stdout
-    assert "gaps: --drop-frames 60:5 --drop-frames 100:10 --drop-frames 140:5" in result.stdout
+    gaps = "gaps: --drop-frames 60:5 --drop-frames 100:10 --drop-frames 140:5"
+    assert gaps in lines and lines.index(gaps) < lines.index(replays[0])  # every input before the first run
+    assert max(k for k, line in enumerate(lines) if "replay_imu_offset.py" in line or "replay_drop.py" in line) < lines.index(replays[0])
+    assert "settle 3" in lines
     sensors = (tmp_path / "out" / "config_x1_bias_gyro" / "config_sensors.json").read_text()
     assert '"imu_bias": [0.0, 0.0, 0.0, 0.0, 0.0, 0.02]' in sensors
     assert sorted(os.listdir(tmp_path / "out")) == ["config_x1", "config_x100", "config_x1000", "config_x1_bias_acc", "config_x1_bias_gyro", "data", "inputs.txt", "runs"]
+    assert sorted(os.listdir(tmp_path / "out" / "runs")) == sorted(f"R{k}.argv" for k in range(1, 19))
     assert subprocess.run(command, capture_output=True, env=env).returncode == 1  # the output exists
+
+
+@BASH4
+def test_failed_inputs_make_no_run(tmp_path):
+    _, base, env = shell_setup(tmp_path, speed=1.0)  # no gap time is fast enough
+    result = subprocess.run(shell_command("R", tmp_path, base), capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "no gap time with speed above" in result.stderr
+    assert "--init-pose" not in result.stdout and "== R1" not in result.stdout and "gaps:" not in result.stdout
+    shutil.rmtree(tmp_path / "out")
+    (tmp_path / "base" / "replay_args.json").write_text(json.dumps({"argv": ["replay", "--data", "/x", "--data", "/y"], "data": str(tmp_path / "data"),
+                                                                     "config": str(tmp_path / "config"), "map": str(tmp_path / "m")}))
+    result = subprocess.run(shell_command("O", tmp_path, base), capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "--data 2 times" in result.stderr and "== O1" not in result.stdout
+
+
+STUB = """#!/bin/bash
+# stub replay: O1 finishes, O2 stops (frames, no summary.json, exit 1), O3 fails before any frame (exit 2)
+while [ "$#" -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done
+mkdir -p "$out"
+case "$(basename "$out")" in
+  O1) printf 'stamp_ns,result,frame_id,state\n1,estimated,1,TRACKING\n' > "$out/frames.csv"; echo '{}' > "$out/summary.json"; exit 0 ;;
+  O2) printf 'stamp_ns,result,frame_id,state\n1,estimated,1,LOST\n' > "$out/frames.csv"; exit 1 ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+@BASH4
+def test_exit_codes_recorded(tmp_path):
+    _, base, env = shell_setup(tmp_path)
+    tool = tmp_path / "build" / "tools" / "glim_localization_replay"
+    tool.parent.mkdir(parents=True)
+    tool.write_text(STUB)
+    tool.chmod(0o755)
+    env = {**env, "DRY_RUN": "0", "BIAS_EVAL_BUILD_DIR": str(tmp_path / "build")}
+    result = subprocess.run(shell_command("O", tmp_path, base), capture_output=True, text=True, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    runs = json.load(open(tmp_path / "out" / "summary.json"))["runs"]
+    assert [(runs[r]["replay_exit"], runs[r]["complete"]) for r in ("O1", "O2", "O3")] == [(0, True), (1, False), (2, False)]
+    assert runs["O3"]["evaluate_exit"] is None and all(isinstance(runs[r]["evaluate_exit"], int) for r in ("O1", "O2"))
+    text = (tmp_path / "out" / "summary.tsv").read_text()
+    assert "\nO2\tnone\tx100\tno\tno\t1\t" in text and "\nO3\tnone\tx1000\tno\tno\t2\t-\tno\t" in text
+    assert "runs not finished (replay exit, summary.json or evaluate): " in text and "void check O1 frames: VOID" in text
+    assert "settle 0" in (tmp_path / "out" / "inputs.txt").read_text()
