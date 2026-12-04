@@ -5,10 +5,12 @@ Rule: https://github.com/atinfinity/glim_localization/issues/210#issuecomment-74
 SWEEP is the output of scripts/os1_128_pose_sweep.sh with SWEEP_STAMPS: one directory per start stamp holding the runs
 exact_nosearch, exact_search and yaw90_search. --reference is the earlier run tracked through the stamps (frames.csv,
 r_tracked), --data the replay dataset (imu.csv), --gt GLIM's traj_glim.txt. Each stamp is paired with the reference
-frame and GLIM pose nearest in time within 0.01 s; the scan is [that frame, the next reference frame). GLIM's speed is
-the central difference of its neighbouring poses. The search is summary.json's init_search, else the search line of
-replay.log (a rejected search ends LOST without summary.json; its log line has no runner-up for LOW_SCORE and
-TRUNCATED). Classes and ATE as frame_signals.py (rule on #5). Missing values print n/a. Pure Python, deterministic.
+frame and GLIM pose nearest in time within 0.01 s; the mean gyro norm is over the IMU samples of the reference frame
+interval [that frame, the next reference frame). GLIM's speed is the central difference of its neighbouring poses. The
+search is summary.json's init_search, else the search line of replay.log (a rejected search ends LOST without
+summary.json); for OUT_OF_RANGE, r_search is the score of the match beyond the bound and the runner-up the best within
+it. "accepted pose" classifies the tracker's frame-0 pose (traj_localization.txt) against GLIM. Classes and ATE as
+frame_signals.py (rule on #5). Missing values print n/a. Pure Python, deterministic.
 """
 import argparse
 import csv
@@ -29,9 +31,12 @@ MESSAGES = (
     ("NONE", rf"accepted a yaw correction of (?P<y>{N}) deg with inlier ratio (?P<s>{N}) \(runner-up (?P<r>{N})"),
     ("AMBIGUOUS", rf"ambiguous: inlier ratio (?P<s>{N}) at a yaw correction of (?P<y>{N}) deg and (?P<r>{N}) at"),
     ("OUT_OF_RANGE", rf"out of range: inlier ratio (?P<s>{N}) at a yaw correction of (?P<y>{N}) deg .*?\(best within (?P<r>{N});"),
-    ("LOW_SCORE", rf"best inlier ratio (?P<s>{N}) \(yaw correction (?P<y>{N}) deg\) is below"),
-    ("TRUNCATED", rf"ran out after .*?\(best inlier ratio (?P<s>{N}) at a yaw correction of (?P<y>{N}) deg"),
+    ("LOW_SCORE", rf"best inlier ratio (?P<s>{N}) \(yaw correction (?P<y>{N}) deg\) is below {N} \((?:[^)]*?runner-up (?P<r>{N}) at)?"),
+    ("TRUNCATED", rf"ran out after .*?\(best inlier ratio (?P<s>{N}) at a yaw correction of (?P<y>{N}) deg(?:, runner-up (?P<r>{N}) at)?"),
 )
+# The search line itself, not other lines that name the search (the sparse-frame warning); as frame_signals.load_run
+SEARCH_LINE = r"initial pose search \(.*?\) at \S+ s(: | rejected the given pose: )"
+
 
 
 def fmt(v, digits=3):
@@ -53,7 +58,7 @@ def search_of(path):
         return {"result": s["result"], "reason": s["reason"], "score": s["score"], "yaw": s["yaw_offset_deg"],
                 "runner_up": s["runner_up_score"], "candidates": f"{s['candidates']} of {s['candidates_total']}", "seconds": s["seconds"]}
     log = open(os.path.join(path, "replay.log"), errors="replace").read() if os.path.isfile(os.path.join(path, "replay.log")) else ""
-    line = next((l for l in log.splitlines() if "initial pose search (" in l and (" s: " in l or "rejected the given pose:" in l)), None)
+    line = next((l for l in log.splitlines() if re.search(SEARCH_LINE, l)), None)
     if line is None:
         return None
     counts = re.search(COUNTS, line)
