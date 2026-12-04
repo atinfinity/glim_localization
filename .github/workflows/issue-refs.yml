@@ -1,10 +1,12 @@
 name: Issue references
 
 # Keeps release PRs from closing open issues by mistake (scripts/check_issue_refs.py).
-# release-please up to 17.10.3 (bundled in release-please-action v5.0.0; 17.10.4 writes "refs")
-# turns a commit footer such as `Refs #5` into "closes [#5]" in the release PR,
-# and GitHub closes the issue when the release PR is merged.
-# - On a normal PR: fail on such a footer in the PR's commits.
+# release-please up to 17.10.3 (17.6.0 was bundled in release-please-action v5.0.0) turns a commit
+# footer such as `Refs #5` into "closes [#5]" in the release PR, and GitHub closes the issue when
+# the release PR is merged. The release workflow now runs the CLI at 17.12.0, which writes "refs";
+# the check stays as a guard (a `Closes #N` footer still closes, and the release body check is cheap).
+# - On a normal PR: fail on such a footer in the PR's commits, and on a closing keyword in a
+#   sentence of the commits or the PR body ("closed #3" closes #3 on merge; this hit #221).
 # - On the release PR: fail if its body would close an issue that is still open.
 on:
   pull_request:
@@ -47,4 +49,6 @@ jobs:
             gh api --paginate "repos/${REPO}/pulls/${PR}/commits?per_page=100" \
               --jq '.[].commit.message | @json' \
               | python3 -I scripts/check_issue_refs.py commits
+            gh api "repos/${REPO}/pulls/${PR}" --jq '.body // ""' \
+              | python3 -I scripts/check_issue_refs.py body
           fi

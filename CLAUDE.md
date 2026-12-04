@@ -14,7 +14,8 @@ Design is in `docs/DESIGN.md`, the implementation plan in `docs/IMPLEMENTATION_P
 - The GPU build is off by default (`BUILD_WITH_CUDA=OFF`).
 - Do not commit bags or maps. Tests use synthetic data.
 - Keep commits small and in English, using Conventional Commits with the area as scope (for example `feat(odometry): ...`, `fix(map): ...`, `docs: ...`, `ci: ...`). Do not force push.
-- Never end a commit message with an issue footer such as `Refs #5`: release-please 17.10.3 and older, as bundled in the release action, turns it into "closes #5" and the release PR then closes the issue. Write `Part of #N` instead, or mention the issue in a sentence or the PR body; `Closes #N` only when the commit finishes the issue.
+- Never end a commit message with an issue footer such as `Refs #5`: release-please 17.10.3 and older turns it into "closes #5" and the release PR then closes the issue; the workflow now runs 17.12.0, which writes "refs", and the rule stays as a guard. Write `Part of #N` instead, or mention the issue in a sentence or the PR body; `Closes #N` only when the commit finishes the issue.
+- In a PR body or commit message, never put a closing keyword (close/closes/closed, fix/fixes/fixed, resolve/resolves/resolved) right before an issue number in a sentence, even to describe the past ("this closed #3"): GitHub closes that issue on merge. Start a line with `Closes #N` only when the PR finishes it, and write `Part of #N` otherwise. The `Issue references` check fails on it.
 - Record verification results and design decisions as a new file `docs/progress/YYYY-MM-DD-<slug>.md` (see `docs/progress/README.md`). Do not append to `docs/PROGRESS.md`; it is frozen, and parallel appends conflict.
 
 ## Build

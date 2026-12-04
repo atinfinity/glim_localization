@@ -62,3 +62,33 @@ def test_main_release(monkeypatch, capsys):
     assert run(monkeypatch, capsys, ["x", "release"], "closes [#5](u)")[0] == 0
     assert run(monkeypatch, capsys, ["x", "release", ""], "closes [#5](u)")[0] == 0
     assert run(monkeypatch, capsys, ["x"], "")[0] == 2
+
+
+@pytest.mark.parametrize("text", [
+    "The description said closed #3, #5 and #8.", "This fixes #12 too.", "It was resolved: #4 earlier",
+    "Done. This closed #3", "This Fixed #3", "It fixes:#4 now", "Merging the release PRs\nclosed #3 by mistake.",
+    "> closed #3 earlier", "Closes #5 but this closed #6", "see closes https://github.com/a/b/issues/9 here", "This fixed a/b#7 later"])
+def test_closing_keyword_in_a_sentence_is_flagged(text):
+    assert cir.stray_closing(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Closes #189", "Fixes: #12", "- Closes #3", "Closes #170, Closes #203", "Closes #5 and #6", "Closes #5 and fixes #6", "1. Closes #5", "- [x] Closes #5",
+    "Summary.\n\nCloses #5", "Closes #5\nCloses #6", "Done.\n\nCloses #5\nFixes #6\n\nCo-Authored-By: x", "Intro:\n- Closes #5",
+    "Closes #146 (the outcome is recorded).", "Part of #210", "closed by mistake (#3)",
+    "Reopened #3 after it was closed", "the fix in #221"])
+def test_closing_line_or_no_keyword_is_allowed(text):
+    assert cir.stray_closing(text) == []
+
+
+def test_every_stray_phrase_is_reported():
+    assert cir.stray_closing("x closed #3, closed #5") == ["closed #3", "closed #5"]
+    assert cir.stray_closing("Closes #5 (done)\nclosed #6 too") == ["closed #6"]
+
+
+def test_main_body(monkeypatch, capsys):
+    code, out = run(monkeypatch, capsys, ["x", "body"], "Summary.\n\nThis closed #3 by mistake.\n\nCloses #9\n")
+    assert code == 1 and "closed #3" in out and "#9" not in out
+    assert run(monkeypatch, capsys, ["x", "body"], "Part of #5\n\nCloses #9\n")[0] == 0
+    code, out = run(monkeypatch, capsys, ["x", "commits"], json.dumps("fix: a\n\nIt fixes #4 too.\n") + "\n")
+    assert code == 1 and "fixes #4" in out
