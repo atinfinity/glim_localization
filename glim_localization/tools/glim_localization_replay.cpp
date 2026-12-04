@@ -54,7 +54,7 @@ void print_usage() {
                "  --data        replay dataset directory (meta.json, imu.csv, points/*.bin)\n"
                "  --config      GLIM-style config directory containing config.json\n"
                "  --map         GLIM dump or compiled map directory\n"
-               "  --out         output directory (traj_localization.txt, frames.csv, summary.json, replay_args.json)\n"
+               "  --out         output directory (traj_localization.txt, frames.csv, bias.csv, summary.json, replay_args.json)\n"
                "  --init-pose   T_world_imu at the start; required unless the config sets init_T_world_imu\n"
                "  --init-vel    initial world-frame velocity [m/s]\n"
                "  --init-stamp  frames before this stamp [s] are dropped and the pose is applied from here\n"
