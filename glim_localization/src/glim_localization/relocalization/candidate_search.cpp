@@ -250,22 +250,31 @@ CandidateSearchResult decide_candidates(
   const double runner_up_yaw = result.runner_up ? result.runner_up->yaw_offset * kToDeg : 0.0;
   char counts[96];
   std::snprintf(counts, sizeof(counts), "%d of %d candidates in %.3f s", result.num_evaluated, result.num_candidates, result.elapsed);
+  // For a rejection, so that the log also gives the gap to the best (the status and summary.json carry it too)
+  char runner_up[64];
+  if (result.runner_up) {
+    std::snprintf(runner_up, sizeof(runner_up), "runner-up %.3f at %.1f deg", runner_up_score, runner_up_yaw);
+  } else {
+    std::snprintf(runner_up, sizeof(runner_up), "no runner-up");
+  }
   char text[384];
   switch (result.outcome) {
     case CandidateSearchOutcome::NO_CANDIDATE:
       std::snprintf(text, sizeof(text), "no candidate to score");
       break;
     case CandidateSearchOutcome::TRUNCATED:
-      std::snprintf(text, sizeof(text), "the time budget of %.3f s ran out after %s (best inlier ratio %.3f at a yaw correction of %.1f deg)", params.time_budget, counts, best_score, best_yaw);
+      std::snprintf(
+        text, sizeof(text), "the time budget of %.3f s ran out after %s (best inlier ratio %.3f at a yaw correction of %.1f deg, %s)", params.time_budget, counts, best_score, best_yaw,
+        runner_up);
       break;
     case CandidateSearchOutcome::LOW_SCORE:
       if (result.out_of_range) {
         // Say what the bound excluded, so that a higher match beyond it is not hidden behind the low score
         std::snprintf(
-          text, sizeof(text), "best inlier ratio %.3f (yaw correction %.1f deg) is below %.3f (beyond %.2f m: %.3f at %.2f m; %s)", best_score, best_yaw, params.min_score,
-          params.max_translation, result.out_of_range->score, result.out_of_range->translation, counts);
+          text, sizeof(text), "best inlier ratio %.3f (yaw correction %.1f deg) is below %.3f (beyond %.2f m: %.3f at %.2f m; %s; %s)", best_score, best_yaw, params.min_score,
+          params.max_translation, result.out_of_range->score, result.out_of_range->translation, runner_up, counts);
       } else {
-        std::snprintf(text, sizeof(text), "best inlier ratio %.3f (yaw correction %.1f deg) is below %.3f (%s)", best_score, best_yaw, params.min_score, counts);
+        std::snprintf(text, sizeof(text), "best inlier ratio %.3f (yaw correction %.1f deg) is below %.3f (%s; %s)", best_score, best_yaw, params.min_score, runner_up, counts);
       }
       break;
     case CandidateSearchOutcome::AMBIGUOUS:

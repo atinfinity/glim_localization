@@ -213,6 +213,19 @@ TEST(DecideCandidates, MatchBeyondTheBoundBelowTheMinimumFallsThroughToLowScore)
   EXPECT_NE(nothing_within.message.find("(beyond 2.50 m: 0.600 at 5.00 m;"), std::string::npos) << nothing_within.message;
 }
 
+TEST(DecideCandidates, RejectionMessagesNameTheRunnerUp) {
+  // LOW_SCORE and TRUNCATED name the runner-up too, so that a rejected search in the log gives the gap (#210)
+  const Scores scores = {scored_at(0.6, 0.0, 0.0), scored_at(0.4, 90.0 * kDeg, 0.0)};
+  auto result = decide_candidates(scores, 2, bounded_params(2.5), 1.5);
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::LOW_SCORE);
+  EXPECT_EQ(result.message, "best inlier ratio 0.600 (yaw correction 0.0 deg) is below 0.700 (runner-up 0.400 at 90.0 deg; 2 of 2 candidates in 1.500 s)");
+  result = decide_candidates(scores, 3, bounded_params(2.5), 1.5);
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::TRUNCATED);
+  EXPECT_EQ(result.message, "the time budget of 10.000 s ran out after 2 of 3 candidates in 1.500 s (best inlier ratio 0.600 at a yaw correction of 0.0 deg, runner-up 0.400 at 90.0 deg)");
+  result = decide_candidates({scored_at(0.6, 0.0, 0.0)}, 1, bounded_params(2.5), 1.5);
+  EXPECT_EQ(result.message, "best inlier ratio 0.600 (yaw correction 0.0 deg) is below 0.700 (no runner-up; 1 of 1 candidates in 1.500 s)");
+}
+
 TEST(DecideCandidates, AmbiguityOnlyAmongPosesWithinTheBound) {
   auto result = decide_candidates({scored_at(0.95, 0.0, 0.0), scored_at(0.93, 180.0 * kDeg, 1.0)}, 2, bounded_params(2.5));
   EXPECT_EQ(result.outcome, CandidateSearchOutcome::AMBIGUOUS) << result.message;
