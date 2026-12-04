@@ -3,6 +3,14 @@ name: Release Please
 # Opens or updates the release PR from the Conventional Commits on main since the last release, and
 # creates the tag and the GitHub Release when the release PR is merged. The config is
 # release-please-config.json, the current version .release-please-manifest.json.
+#
+# It runs the release-please CLI pinned in .github/release-please/package.json (17.12.0, installed
+# from package-lock.json with integrity hashes), not googleapis/release-please-action: the action's
+# latest release, v5.0.0, bundles release-please 17.6.0, which (like every version up to 17.10.3)
+# lists a `Refs #N` commit footer as "closes [#N]" in the release PR; 17.10.4 and later write "refs". The two commands do
+# what the action does with this config: first `github-release` tags and releases a merged release
+# PR, then `release-pr` opens or updates the release PR. Both read the config and the manifest from
+# main through the API, so only .github/release-please is checked out.
 on:
   push:
     branches: [main]
@@ -24,6 +32,19 @@ jobs:
     timeout-minutes: 20
     permissions: {}
     steps:
+      # The repository is public, so the checkout needs no contents permission. The App token is
+      # created after the install, so the write token does not exist yet while npm runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/release-please
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install release-please
+        working-directory: .github/release-please
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Create a GitHub App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
@@ -35,8 +56,16 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7  # v5.0.0
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+      - name: Run release-please
+        working-directory: .github/release-please
+        env:
+          # The CLI reads the token only from --token, so it is passed from the environment.
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=(--token "${GH_TOKEN}" --repo-url "${REPO}" --target-branch main
+                --config-file release-please-config.json
+                --manifest-file .release-please-manifest.json)
+          node_modules/.bin/release-please github-release "${args[@]}"
+          node_modules/.bin/release-please release-pr "${args[@]}"

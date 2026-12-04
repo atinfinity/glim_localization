@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Keep release PRs from closing open issues by mistake.
 
-release-please up to 17.10.3 (the code bundled in release-please-action v5.0.0) lists an
-issue reference in a commit footer (for example `Refs #5`) as "closes [#5]" in the release PR, and GitHub closes those issues when the release PR is merged.
-This happened to #3, #5, #8, #12 and #25. Two checks:
+release-please up to 17.10.3 (release-please-action v5.0.0 bundles 17.6.0) lists an issue
+reference in a commit footer (for example `Refs #5`) as "closes [#5]" in the release PR, and GitHub
+closes those issues when the release PR is merged. This happened to #3, #5, #8, #12 and #25. The
+release workflow now runs the release-please CLI at 17.12.0, which writes "refs"; the checks stay
+as a guard (a `Closes #5` footer still closes the issue, and the release body check costs nothing).
+Two checks:
 
   commits  Reads commit messages on stdin, one JSON string per line, and fails on a line that is only
            one word and an issue number (`Refs #5`, `See: #5`), unless the word is a
