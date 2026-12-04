@@ -9,6 +9,10 @@
 # Output (the directory must be new): <case>_<nosearch|search>/ with the replay output, replay.log and exit_code; exit_codes.tsv;
 # sweep_meta.json with the git commit, whether the tree was dirty, and the key of the replay binary with its libraries and the
 # GLIM modules of the config (smoke_map_cache.py key; its components in replay_key.json).
+# Optional (rule on #210), both space separated: SWEEP_RUNS picks runs (<case>_<nosearch|search>, default all 14) and
+# SWEEP_STAMPS start stamps [s]. For a stamp, --start is the stamp minus 0.01 s and the initial pose before the case's
+# change is GLIM's pose nearest the stamp (within 0.01 s) in <cache>/map_full/traj_glim.txt; its runs go to <stamp>/<run>/,
+# named so in exit_codes.tsv. sweep_meta.json then also lists both.
 set -euo pipefail
 
 usage="usage: os1_128_pose_sweep.sh <smoke out dir> <smoke map cache dir> <new sweep out dir>"
@@ -39,25 +43,42 @@ for label in full prefix; do  # the cached maps must be the ones of that smoke r
 done
 
 # Start stamp, dataset and the 7 initial poses (x y z qx qy qz qw) from the smoke run's held-out replay
-plan="$(py - "${args_json}" "${cache}/map_prefix/compiled" "${cases}" <<'PY'
-import json, math, os, sys
+plan="$(py - "${args_json}" "${cache}/map_prefix/compiled" "${cases}" "${SWEEP_RUNS:-}" "${SWEEP_STAMPS:-}" "${cache}/map_full/traj_glim.txt" <<'PY'
+import decimal, json, math, os, re, sys
 args = json.load(open(sys.argv[1]))
 argv = args["argv"]
 if os.path.realpath(args["map"]) != os.path.realpath(sys.argv[2]):
     sys.exit(f"the smoke run localized on {args['map']}, not on {sys.argv[2]}")
-start = argv[argv.index("--start") + 1]
-i = argv.index("--init-pose")
-x, y, z, qx, qy, qz, qw = (float(v) for v in argv[i + 1:i + 8])
-print(start, args["data"])
-for line in sys.argv[3].split(";"):
-    name, d, yaw = line.split()
-    c, s = math.cos(math.radians(float(yaw)) / 2), math.sin(math.radians(float(yaw)) / 2)
-    # q_yaw(z) * q: turned about the map z axis; the IMU position stays, then moves by d along the map x axis
-    pose = (x + float(d), y, z, c * qx - s * qy, c * qy + s * qx, c * qz + s * qw, c * qw - s * qz)
-    print(name, d, yaw, " ".join("%.17g" % v for v in pose))
+cases = [line.split() for line in sys.argv[3].split(";")]
+names = [f"{c[0]}_{mode}" for c in cases for mode in ("nosearch", "search")]
+runs, stamps = sys.argv[4].split() or names, sys.argv[5].split()
+if not set(runs) <= set(names) or len(set(runs)) != len(runs):
+    sys.exit(f"SWEEP_RUNS '{sys.argv[4]}': unknown or repeated run (runs: {' '.join(names)})")
+if not all(re.fullmatch(r"[0-9]+(\.[0-9]+)?", s) for s in stamps) or len(set(stamps)) != len(stamps):
+    sys.exit(f"SWEEP_STAMPS '{sys.argv[5]}': not distinct decimal stamps")
+starts = []  # (run name prefix, --start, initial pose before the change of each case)
+if not stamps:
+    i = argv.index("--init-pose")
+    starts.append(("", argv[argv.index("--start") + 1], [float(v) for v in argv[i + 1:i + 8]]))
+else:
+    glim = [[float(v) for v in line.split()[:8]] for line in open(sys.argv[6]) if line.split() and not line.startswith("#")]
+for stamp in stamps:
+    pose = min(glim, key=lambda p: abs(p[0] - float(stamp)))
+    if abs(pose[0] - float(stamp)) > 0.01:
+        sys.exit(f"no pose of {sys.argv[6]} within 0.01 s of {stamp} s")
+    starts.append((f"{stamp}/", str(decimal.Decimal(stamp) - decimal.Decimal("0.01")), pose[1:8]))
+print(args["data"])
+for prefix, start, (x, y, z, qx, qy, qz, qw) in starts:
+    for name, d, yaw in cases:
+        c, s = math.cos(math.radians(float(yaw)) / 2), math.sin(math.radians(float(yaw)) / 2)
+        # q_yaw(z) * q: turned about the map z axis; the IMU position stays, then moves by d along the map x axis
+        pose = (x + float(d), y, z, c * qx - s * qy, c * qy + s * qx, c * qz + s * qw, c * qw - s * qz)
+        for mode, search in (("nosearch", "false"), ("search", "true")):
+            if f"{name}_{mode}" in runs:
+                print(f"{prefix}{name}_{mode}", start, search, d, yaw, " ".join("%.17g" % v for v in pose))
 PY
-)" || fail "cannot read the start and the initial pose from ${args_json}"
-read -r start data <<< "$(head -n 1 <<< "${plan}")"
+)" || fail "cannot plan the runs from ${args_json}"
+data="$(head -n 1 <<< "${plan}")"
 test -f "${data}/imu.csv" || fail "${data} is not a replay dataset"
 
 commit="$(git -C "${repo_root}" rev-parse HEAD 2> /dev/null)" || commit=unknown
@@ -87,11 +108,12 @@ open(out, "w").write(json.dumps(key, indent=2, sort_keys=True) + "\n")
 print(key["key"])
 PY
 )" || fail "cannot hash the replay binary and its modules"
-py - "${out}/sweep_meta.json" "${commit}" "${dirty}" "${replay}" "${key}" <<'PY'
+py - "${out}/sweep_meta.json" "${commit}" "${dirty}" "${replay}" "${key}" "${SWEEP_RUNS:-}" "${SWEEP_STAMPS:-}" <<'PY'
 import hashlib, json, sys
-path, commit, dirty, replay, key = sys.argv[1:6]
+path, commit, dirty, replay, key, runs, stamps = sys.argv[1:8]
 meta = {"commit": commit, "dirty": {"true": True, "false": False}.get(dirty, dirty), "replay": replay,
         "replay_sha256": hashlib.sha256(open(replay, "rb").read()).hexdigest(), "replay_key": key}
+meta.update({k: v.split() for k, v in (("runs", runs), ("stamps", stamps)) if v.split()})
 open(path, "w").write(json.dumps(meta, indent=2) + "\n")
 PY
 for search in false true; do
@@ -109,18 +131,16 @@ PY
 done
 
 printf 'run\td_m\tyaw_deg\tinit_yaw_search\texit\n' > "${out}/exit_codes.tsv"
-while read -r name d yaw pose; do
-  for search in false true; do
-    run="${name}_$([ "${search}" = true ] && echo search || echo nosearch)"
-    mkdir -- "${out}/${run}"
-    echo "== ${run}: d ${d} m, yaw ${yaw} deg, init_yaw_search ${search}"
-    status=0
-    # shellcheck disable=SC2086  # the pose is 7 numbers
-    "${replay}" --data "${data}" --config "${out}/config_search_${search}" --map "${cache}/map_prefix/compiled" --out "${out}/${run}" \
-      --start "${start}" --init-pose ${pose} < /dev/null > "${out}/${run}/replay.log" 2>&1 || status=$?
-    echo "${status}" > "${out}/${run}/exit_code"
-    printf '%s\t%s\t%s\t%s\t%s\n' "${run}" "${d}" "${yaw}" "${search}" "${status}" >> "${out}/exit_codes.tsv"
-    echo "   exit ${status}"
-  done
+while read -r run start search d yaw pose; do
+  mkdir -p -- "$(dirname -- "${out}/${run}")"
+  mkdir -- "${out}/${run}"
+  echo "== ${run}: d ${d} m, yaw ${yaw} deg, init_yaw_search ${search}"
+  status=0
+  # shellcheck disable=SC2086  # the pose is 7 numbers
+  "${replay}" --data "${data}" --config "${out}/config_search_${search}" --map "${cache}/map_prefix/compiled" --out "${out}/${run}" \
+    --start "${start}" --init-pose ${pose} < /dev/null > "${out}/${run}/replay.log" 2>&1 || status=$?
+  echo "${status}" > "${out}/${run}/exit_code"
+  printf '%s\t%s\t%s\t%s\t%s\n' "${run}" "${d}" "${yaw}" "${search}" "${status}" >> "${out}/exit_codes.tsv"
+  echo "   exit ${status}"
 done <<< "$(tail -n +2 <<< "${plan}")"
 echo "done: ${out} (reference ${cache}/map_full/traj_glim.txt)"
