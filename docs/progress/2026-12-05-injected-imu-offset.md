@@ -15,7 +15,7 @@
 - **Gaps** (R13 to R18): 5, 10 and 5 frames dropped at 60, 100 and 140 s from the first frame. All three times passed the 2 m/s ground-truth speed check and were kept (`gaps: --drop-frames 60:5 --drop-frames 100:10 --drop-frames 140:5`); 1891 of 1911 frames remain.
 - **Differences from earlier runs** (setup, not runs of the rule):
   - The Marketplace2 map was rebuilt at `147f800`. Its trajectory, rigidly fitted to the ground truth, is off by 0.337 m rmse (0.328 m in the earlier entry), and the base `replay_1` gives 0.3383 m ATE (0.331 m earlier). Both are inside the rule's R1 line (0.30 to 0.36 m), so the suite was started.
-  - Both Odyssey datasets were converted fresh from the archives (Marketplace2 2250 frames, Marketplace3 1911 frames).
+  - Both Odyssey datasets were converted fresh from the archives (Marketplace2 2250 frames, Marketplace3 1911 frames). The archive sizes and SHA-256 were checked against the earlier entry before the rule was posted and match.
   - The OS1-128 map cache was rebuilt (no cached map). The base held-out replay gives 302 of 302 frames and 0.0268 m ATE.
 
 ## Results
@@ -74,7 +74,7 @@ Harm at x1 (harm = not finished, ATE above the baseline + 0.02 m, worse counts, 
 | gyro | R7 vs R1 | 0.33841 vs 0.33825 | equal | | no |
 | gap | R16 vs R13 | 0.33824 vs 0.33833 | equal | 0.38448 vs 0.38467 (line 0.48467) | no |
 
-No channel shows harm, so the outcome is **D1**: no default change; DESIGN 5.3 keeps its advice; question 1 is recorded as not worth a patch; [#99](https://github.com/atinfinity/glim_localization/issues/99) is closed. "Removed at xN" has nothing to remove and is not used.
+No channel shows harm, so the outcome is **D1**: no default change; DESIGN 5.3 keeps its advice; question 1 is recorded as not worth a patch; [#99](https://github.com/atinfinity/glim_localization/issues/99) is closed by this change. "Removed at xN" has nothing to remove and is not used.
 
 "No loss" holds at both x100 and x1000. It is reported for completeness; D1 does not use it.
 
@@ -94,7 +94,7 @@ Shares from `bias.csv` against the scalar model of [the synthetic entry](2026-11
 
 Every cell is inside the agreement band of the rule (x1 within a factor 1.5: acc 0.048 to 0.107, gyro 0.215 to 0.485; x100 and x1000 within 0.15). So, as fixed by the rule, question 1 is written as **consistent with the B(0) term limiting the smoother (model agreement)**. That B(0) is the cause is not shown; it would need the patch the rule does not call for.
 
-The main reading: at x1 the smoother absorbs only 7 % of the accelerometer offset and 32 % of the gyro offset by the end of the drive, yet the ATE moves by less than 0.001 m (R4 -0.00013 m, R7 +0.00016 m against R1) and the gap error G by less than 0.001 m (R16 against R13). On this data the LiDAR factors carry the pose, and an unabsorbed constant offset of this size does not cost accuracy. R7 has a rotation rmse 0.008 deg above R1 (0.6090 against 0.6012 deg); no line covers rotation at x1 and this is a single run.
+The main reading: at x1 the smoother absorbs only 7 % of the accelerometer offset and 32 % of the gyro offset by the end of the drive, yet the ATE moves by less than 0.001 m (R4 -0.00013 m, R7 +0.00017 m against R1) and the gap error G by less than 0.001 m (R16 against R13). So on this drive an unabsorbed constant offset of this size leaves the metrics unchanged within the resolution of these runs (the rule cannot show differences below about 0.1 m against the reference). Why it does not matter, for example that the LiDAR factors carry the pose, is not tested. R7 has a rotation rmse 0.008 deg above R1 (0.6090 against 0.6012 deg); no line covers rotation at x1 and this is a single run.
 
 R11 and R12 are within 0.005 m of R1 (above), so "setting `imu_bias` removes the effect" is stated for ATE only: there was no effect on ATE to remove.
 
@@ -104,7 +104,7 @@ R11 and R12 are within 0.005 m of R1 (above), so "setting `imu_bias` removes the
 | --- | --- |
 | Shares agree with the model | hit, all six cells |
 | ATE of R4 within 0.005 m of R1 | hit (0.00013 m) |
-| ATE of R7 within 0.005 m of R1 | hit (0.00016 m) |
+| ATE of R7 within 0.005 m of R1 | hit (0.00017 m) |
 | G(R16) < G(R13) + 0.10 m | hit (0.38448 < 0.48467) |
 | Outcome D1 | hit |
 
