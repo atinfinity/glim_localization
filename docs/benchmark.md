@@ -105,12 +105,12 @@ The map's own error is reported apart: the mapper's trajectory against the groun
 | dump_pcd | NDT, no IMU | 3 pass | 0.990 (0.988 to 0.993) | 17.6 | 37.3 (37.3 to 38.3) | 0.113 (0.113 to 0.118) | 25.8 (25.7 to 26.0) | 31.0 (30.7 to 31.0) | 38.3 (38.3 to 39.1) | 189.3 (188.5 to 192.1) | 95 (93 to 95) | n/a | n/a | n/a |
 | dump | glim_localization | 1 pass, 2 incomplete: transport loss | 0.898 (0.874 to 0.912) | not given | not given | not given | 62.1 (60.6 to 63.2) | 77.0 (76.5 to 79.0) | 89.1 (89.0 to 93.6) | 149.0 (148.7 to 153.8) | 1164 (1156 to 1189) | n/a | 62 (53 to 74) | 0 |
 | dump | glim_localization (GPU) | 3 pass | 0.995 (0.988 to 0.997) | 13.8 | 30.6 (30.4 to 30.6) | 0.125 | 25.8 (25.6 to 26.0) | 30.2 (30.0 to 30.9) | 102.3 (72.5 to 103.9) | 105.4 (105.4 to 105.8) | 508 (504 to 509) | 286 (254 to 286) | 4 (3 to 8) | 0 |
-| dump | NDT (IMU, default) and no IMU | not run: as dump_pcd | - | - | - | - | - | - | - | - | - | - | - | - |
+| dump | NDT (IMU, default) and no IMU | not run: NDT reads a PCD map; the same points are the dump_pcd rows | - | - | - | - | - | - | - | - | - | - | - | - |
 
-![ATE and latency per map and method on the control and the maps built by GLIM](media/benchmark_glim_map.svg)
+![ATE and latency per map and method on the control and the maps built by GLIM; the outlined bar of glim_localization on dump is from another session](media/benchmark_glim_map.svg)
 
 > [!WARNING]
-> **glim_localization with the CPU odometry on `dump` is 1 `pass` and 2 `incomplete: transport loss`, so this cell has no accuracy number** (the accuracy of a cell is given only when every run of it tracked). The node got no cloud for 74, 53 and 62 of the 601 scans; every scan it received got a pose (0 without). The tracked share is 0.874, 0.912 and 0.898 (the limit of a complete run is 0.90 of the scans answered).
+> **glim_localization with the CPU odometry on `dump` is 1 `pass` and 2 `incomplete: transport loss`, so this cell has no accuracy number** (the accuracy of a cell is given only when every run of it tracked). The node got no cloud for 74, 53 and 62 of the 601 scans; every scan it received got a pose (0 without). The tracked share is 0.874, 0.912 and 0.898 (the limit of a complete run is 0.90 of the scans answered). A later session on the same host and maps, arm S of the [scan loss arms](#scan-loss-arms) (the shipped settings), had 3 `pass` on `dump` with 13.9 mm (13.8 to 13.9); the chart shows that value as an outlined bar, marked as another session.
 
 What it shows:
 - **glim_localization on a map built by GLIM** passes 9 of 9 runs of the GPU odometry and 7 of 9 of the CPU odometry over the three maps; the two that do not are the `dump` runs of the warning. No run of any method is `diverged`, `stopped` or `inaccurate`.
