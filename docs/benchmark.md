@@ -59,6 +59,8 @@ The same four methods on maps that differ from the scene ([#111](https://github.
 | walls_only_two | NDT (IMU, default) | 3 inaccurate | 0.974 (0.974 to 0.979) | 36.6 (36.4 to 36.7) | 2.76 | 140.1 (138.6 to 140.1) | n/a | n/a |
 | walls_only_two | NDT, no IMU | 3 inaccurate | 0.969 (0.964 to 0.969) | 57.2 (54.2 to 57.2) | 4.35 | 336.0 (334.7 to 336.0) | n/a | n/a |
 
+![ATE per map and method on the changed maps, NDT inaccurate on walls_only_two](media/benchmark_changed_maps.svg)
+
 What it shows:
 - **glim_localization, with either odometry, passes on all four maps:** the largest error of any run is 17 mm, and the ATE RMSE is 0.9 to 1.3 times its value on `same`.
 - **The NDT baseline passes on three maps, and is `inaccurate` on `walls_only_two` in 3 of 3 runs, with and without the IMU.** It breaks the 0.1 m limit, not the 1 deg one (at most 0.31 deg): 9 or 10 poses with the IMU (18.8 to 19.7 s, up to 0.140 m), and 16 to 18 without it (18.4 to 19.9 s and 23.1 to 23.2 s, up to 0.336 m), of about 580. It is not lost: the last bad pose is at 19.7 s (23.2 s without the IMU), and the rest are within the limits (the largest after it is 0.094 m).
@@ -98,6 +100,8 @@ The map's own error is reported apart: the mapper's trajectory against the groun
 | dump | glim_localization | 1 pass, 2 incomplete: transport loss | 0.898 (0.874 to 0.912) | not given | not given | not given | 62.1 (60.6 to 63.2) | 77.0 (76.5 to 79.0) | 89.1 (89.0 to 93.6) | 149.0 (148.7 to 153.8) | 1164 (1156 to 1189) | n/a | 62 (53 to 74) | 0 |
 | dump | glim_localization (GPU) | 3 pass | 0.995 (0.988 to 0.997) | 13.8 | 30.6 (30.4 to 30.6) | 0.125 | 25.8 (25.6 to 26.0) | 30.2 (30.0 to 30.9) | 102.3 (72.5 to 103.9) | 105.4 (105.4 to 105.8) | 508 (504 to 509) | 286 (254 to 286) | 4 (3 to 8) | 0 |
 | dump | NDT (IMU, default) and no IMU | not run: as dump_pcd | - | - | - | - | - | - | - | - | - | - | - | - |
+
+![ATE and latency per map and method on the maps built by GLIM](media/benchmark_glim_map.svg)
 
 > [!WARNING]
 > **glim_localization with the CPU odometry on `dump` is 1 `pass` and 2 `incomplete: transport loss`, so this cell has no accuracy number** (the accuracy of a cell is given only when every run of it tracked). The node got no cloud for 74, 53 and 62 of the 601 scans; every scan it received got a pose (0 without). The tracked share is 0.874, 0.912 and 0.898 (the limit of a complete run is 0.90 of the scans answered).
@@ -149,6 +153,8 @@ The four methods of the first table, each started from a [wrong initial pose](#w
 | `cross_x0p5_yaw10` | NDT (IMU, default) | 3 recovered | 0.1 | 0.1 | 0.01 (0.01 to 0.02) | 0.997 (0.993 to 0.998) |
 | `cross_x0p5_yaw10` | NDT, no IMU | 3 recovered | 0.1 (0.1 to 0.6) | 0.1 (0.1 to 0.4) | 0.01 | 0.985 (0.981 to 1.000) |
 
+![Recovered runs of 3 per wrong initial pose and method](media/benchmark_wrong_init.svg)
+
 What it shows:
 - **No method recovers in every case.** Over the five cases with an offset: glim_localization 11 of 15 runs, with the GPU 12 of 15, NDT with IMU 10 of 15, without 9 of 15 (counts of this set of cases, which was chosen; not a success rate).
 - **Small offsets** (`x_0p5`, `cross_x0p5_yaw10`) and `exact`: 36 of 36 runs recover.
@@ -181,6 +187,8 @@ Median over the runs, range in brackets when they differ. "Pose share of B" is t
 | control | glim_localization (GPU) | 3 diverged | 0.272 (0.268 to 0.275) | 57.0 (31.8 to 75.8) | 63.4 (40.9 to 130.9) | 0.984 (0.970 to 0.993) | 0 of 3 |
 | control | NDT (IMU, default) | 3 inaccurate, ATE 31.6 mm | 0.993 (0.991 to 0.994) | 0.099 | 0.029 | 0.995 (0.992 to 0.997) | 3 of 3 |
 | control | NDT, no IMU | 3 inaccurate, ATE 45.5 mm | 0.970 (0.958 to 0.975) | 0.448 (0.448 to 0.450) | 0.052 (0.044 to 0.052) | 0.985 (0.984 to 0.998) | 3 of 3 |
+
+![Max |e_x| in phase B per world and method, log scale, with the 0.5 m line of rule v1](media/benchmark_corridor.svg)
 
 What it shows:
 - **Every method drifts silently in the plain corridor** (rule v1 "drifts" in 12 of 12 runs, cross errors at most 0.005 m and 0.04 deg, at least 0.970 of the B clouds with a pose), and none recovers in C. NDT with the IMU has the lowest median (14.7 m; range 14.1 to 23.3 m, which overlaps the GPU row's 21.3 to 22.8 m), and publishes no pose after 106 to 112 s; NDT without the IMU stops at x = 50.1 m and stays there.
@@ -228,6 +236,8 @@ The [option](maps.md#map-voxel-resolutions) `map_voxel_resolutions` [0.25, 0.5, 
 | corridor | glim_localization (GPU), X2, option | 0 of 5 | 13.8 (7.4 to 14.6) | 5 diverged | 254 (250 to 330) |
 | corridor | NDT (IMU, default) | 0 of 5 | 14.5 (10.9 to 28.4) | 5 diverged | n/a |
 
+![K_B of 10 in replay and max |e_x| in B of the node, shipped levels and the X2 option](media/benchmark_voxel_option.svg)
+
 What it shows:
 - **In the control, X2 passes the lines of the issue on the CPU odometry in replay and in the node** (K_B 10 of 10 at both thread counts, spread at most 0.007 m, 0.98x to 1.03x the time; 5 of 5 shipped-QoS and 3 of 3 reliable node runs). On the GPU odometry it passes in replay (1.06x and 1.07x the time; the GPU map tiles peak at 1.20x the memory, the device at about the same) and meets the shipped-QoS half in the node.
 - **The shipped levels fail the control on the GPU replay too** (K_B 0 of 10 at both thread counts), as on the CPU.
@@ -255,6 +265,8 @@ Median over the runs, range in brackets when they differ. The step 4 burst max i
 | glim_localization (GPU) | 3 pass | none, none, none | 3 of 3 | yes | 0.0055 / 0.023 | every step, 3 of 3 runs | 13 (8 to 24) |
 | NDT (IMU, default) | 3 pass | none, none, none | 3 of 3 | yes | 0.0168 / 0.110 | every step, 3 of 3 runs | n/a |
 | NDT, no IMU | 3 diverged | 2, 2, 2 (in the shake) | 3 of 3 | yes | after a break | steps 1 and 2 only, 3 of 3 runs | n/a |
+
+![First break per run and the step 4 burst max per method on the fast rotation world](media/benchmark_fast_rotation.svg)
 
 What it shows:
 - **glim_localization (CPU and GPU) and NDT with the IMU keep the pose at every rate**: no burst error above 0.021 m and 0.13 deg in any step of any run.

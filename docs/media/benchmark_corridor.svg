@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="368" viewBox="0 0 760 368" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Drift along the corridor in phase B">
+<rect width="760" height="368" fill="#fcfcfb"/>
+<text x="16.0" y="24.0" font-size="15" font-weight="600" fill="#0b0b0b">Drift along the corridor in phase B</text>
+<text x="16.0" y="42.0" font-size="12" fill="#52514e">Median max |e_x| over phase B of 3 runs, whisker over the range. Plain corridor and the control with pillars.</text>
+<text x="16.0" y="58.0" font-size="12" fill="#52514e">Log scale. The dashed line is the 0.5 m of rule v1.</text>
+<circle cx="22.0" cy="82.0" r="5" fill="#2a78d6"/>
+<text x="36.0" y="86.0" font-size="12" fill="#0b0b0b">glim_localization</text>
+<circle cx="172.2" cy="82.0" r="5" fill="#8ab4ea"/>
+<text x="186.2" y="86.0" font-size="12" fill="#0b0b0b">glim_localization (GPU)</text>
+<circle cx="362.0" cy="82.0" r="5" fill="#eb6834"/>
+<text x="376.0" y="86.0" font-size="12" fill="#0b0b0b">NDT (IMU, default)</text>
+<circle cx="518.8" cy="82.0" r="5" fill="#f2a57f"/>
+<text x="532.8" y="86.0" font-size="12" fill="#0b0b0b">NDT, no IMU</text>
+<line x1="241.1" y1="108.0" x2="241.1" y2="320.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="241.1" y="336.0" font-size="11" fill="#52514e" text-anchor="middle">0.1</text>
+<line x1="344.3" y1="108.0" x2="344.3" y2="320.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="344.3" y="336.0" font-size="11" fill="#52514e" text-anchor="middle">1</text>
+<line x1="447.5" y1="108.0" x2="447.5" y2="320.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="447.5" y="336.0" font-size="11" fill="#52514e" text-anchor="middle">10</text>
+<line x1="550.7" y1="108.0" x2="550.7" y2="320.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="550.7" y="336.0" font-size="11" fill="#52514e" text-anchor="middle">100</text>
+<text x="405.0" y="354.0" font-size="12" fill="#52514e" text-anchor="middle">max |e_x| in phase B [m], log scale</text>
+<line x1="313.2" y1="108.0" x2="313.2" y2="320.0" stroke="#52514e" stroke-width="1" stroke-dasharray="4 3"><title>rule v1: max |e_x| over B &lt;= 0.5 m</title></line>
+<text x="317.2" y="120.0" font-size="11" fill="#52514e">0.5 m (rule v1)</text>
+<text x="16.0" y="125.0" font-size="12" font-weight="600" fill="#0b0b0b">corridor</text>
+<text x="190.0" y="143.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<line x1="494.5" y1="139.0" x2="532.9" y2="139.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="494.5" y1="135.0" x2="494.5" y2="143.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="532.9" y1="135.0" x2="532.9" y2="143.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="500.6" cy="139.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>corridor | glim_localization | max |e_x| in B [m]: 32.7 (28.5 to 67.1); Outcomes: 3 diverged</title></circle>
+<text x="539.9" y="143.0" font-size="11" fill="#52514e">32.7 (28.5 to 67.1)</text>
+<text x="190.0" y="163.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<line x1="481.4" y1="159.0" x2="484.5" y2="159.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="481.4" y1="155.0" x2="481.4" y2="163.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="484.5" y1="155.0" x2="484.5" y2="163.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="483.5" cy="159.0" r="5" fill="#8ab4ea" stroke="#fcfcfb" stroke-width="1.5"><title>corridor | glim_localization (GPU) | max |e_x| in B [m]: 22.3 (21.3 to 22.8); Outcomes: 3 diverged</title></circle>
+<text x="495.5" y="163.0" font-size="11" fill="#52514e">22.3 (21.3 to 22.8)</text>
+<text x="190.0" y="183.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<line x1="462.9" y1="179.0" x2="485.4" y2="179.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="462.9" y1="175.0" x2="462.9" y2="183.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="485.4" y1="175.0" x2="485.4" y2="183.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="464.8" cy="179.0" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5"><title>corridor | NDT (IMU, default) | max |e_x| in B [m]: 14.7 (14.1 to 23.3); Outcomes: 3 diverged</title></circle>
+<text x="492.4" y="183.0" font-size="11" fill="#52514e">14.7 (14.1 to 23.3)</text>
+<text x="190.0" y="203.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<circle cx="562.4" cy="199.0" r="5" fill="#f2a57f" stroke="#fcfcfb" stroke-width="1.5"><title>corridor | NDT, no IMU | max |e_x| in B [m]: 129.7; Outcomes: 3 diverged</title></circle>
+<text x="574.4" y="203.0" font-size="11" fill="#52514e">129.7</text>
+<text x="16.0" y="233.0" font-size="12" font-weight="600" fill="#0b0b0b">control</text>
+<text x="190.0" y="251.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<line x1="446.2" y1="247.0" x2="499.2" y2="247.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="446.2" y1="243.0" x2="446.2" y2="251.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="499.2" y1="243.0" x2="499.2" y2="251.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="499.0" cy="247.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="1.5"><title>control | glim_localization | max |e_x| in B [m]: 31.5 (9.7 to 31.7); Outcomes: 3 diverged</title></circle>
+<text x="511.0" y="251.0" font-size="11" fill="#52514e">31.5 (9.7 to 31.7)</text>
+<text x="190.0" y="271.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<line x1="499.4" y1="267.0" x2="538.3" y2="267.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="499.4" y1="263.0" x2="499.4" y2="271.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="538.3" y1="263.0" x2="538.3" y2="271.0" stroke="#0b0b0b" stroke-width="1"/>
+<circle cx="525.5" cy="267.0" r="5" fill="#8ab4ea" stroke="#fcfcfb" stroke-width="1.5"><title>control | glim_localization (GPU) | max |e_x| in B [m]: 57.0 (31.8 to 75.8); Outcomes: 3 diverged</title></circle>
+<text x="545.3" y="271.0" font-size="11" fill="#52514e">57.0 (31.8 to 75.8)</text>
+<text x="190.0" y="291.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<circle cx="240.6" cy="287.0" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="1.5"><title>control | NDT (IMU, default) | max |e_x| in B [m]: 0.099; Outcomes: 3 inaccurate, ATE 31.6 mm</title></circle>
+<text x="252.6" y="291.0" font-size="11" fill="#52514e">0.099</text>
+<text x="190.0" y="311.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<circle cx="308.3" cy="307.0" r="5" fill="#f2a57f" stroke="#fcfcfb" stroke-width="1.5"><title>control | NDT, no IMU | max |e_x| in B [m]: 0.448 (0.448 to 0.450); Outcomes: 3 inaccurate, ATE 45.5 mm</title></circle>
+<text x="320.3" y="311.0" font-size="11" fill="#52514e">0.448 (0.448 to 0.450)</text>
+<line x1="210.0" y1="108.0" x2="210.0" y2="320.0" stroke="#52514e" stroke-width="1"/>
+</svg>

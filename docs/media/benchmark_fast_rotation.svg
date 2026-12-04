@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="314" viewBox="0 0 760 314" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Fast rotation: first break and step 4 burst">
+<rect width="760" height="314" fill="#fcfcfb"/>
+<text x="16.0" y="24.0" font-size="15" font-weight="600" fill="#0b0b0b">Fast rotation: first break and step 4 burst</text>
+<text x="16.0" y="42.0" font-size="12" fill="#52514e">Ladder of peak yaw rates 0.5, 1, 2, 3 rad/s (spin and shake per step), 3 runs per method.</text>
+<text x="16.0" y="58.0" font-size="12" fill="#52514e">Left: the first rate a run does not hold. Right: the largest burst error in step 4 (3 rad/s) over the runs.</text>
+<circle cx="22.0" cy="82.0" r="5" fill="#52514e"/>
+<text x="36.0" y="86.0" font-size="12" fill="#0b0b0b">holds every step</text>
+<circle cx="165.6" cy="82.0" r="4.5" fill="#fcfcfb" stroke="#52514e" stroke-width="1.25"/>
+<text x="179.6" y="86.0" font-size="12" fill="#0b0b0b">breaks at this rate [rad/s]</text>
+<text x="16.0" y="120.0" font-size="12" font-weight="600" fill="#0b0b0b">First break per run</text>
+<text x="210.0" y="138.0" font-size="11" fill="#52514e" text-anchor="middle">run 1</text>
+<text x="288.0" y="138.0" font-size="11" fill="#52514e" text-anchor="middle">run 2</text>
+<text x="366.0" y="138.0" font-size="11" fill="#52514e" text-anchor="middle">run 3</text>
+<text x="450.0" y="120.0" font-size="12" font-weight="600" fill="#0b0b0b">Step 4 burst max, translation [m]</text>
+<line x1="450.0" y1="146.0" x2="450.0" y2="266.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="450.0" y="282.0" font-size="11" fill="#52514e" text-anchor="middle">0</text>
+<line x1="497.5" y1="146.0" x2="497.5" y2="266.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="497.5" y="282.0" font-size="11" fill="#52514e" text-anchor="middle">0.005</text>
+<line x1="545.0" y1="146.0" x2="545.0" y2="266.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="545.0" y="282.0" font-size="11" fill="#52514e" text-anchor="middle">0.01</text>
+<line x1="592.5" y1="146.0" x2="592.5" y2="266.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="592.5" y="282.0" font-size="11" fill="#52514e" text-anchor="middle">0.015</text>
+<line x1="640.0" y1="146.0" x2="640.0" y2="266.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="640.0" y="282.0" font-size="11" fill="#52514e" text-anchor="middle">0.02</text>
+<text x="545.0" y="300.0" font-size="12" fill="#52514e" text-anchor="middle">burst error [m] (rotation in the label)</text>
+<rect x="16.0" y="155.0" width="12.0" height="10.0" rx="2" fill="#2a78d6"/>
+<text x="182.0" y="165.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<g><title>glim_localization | First break per run [rad/s]: none, 0.5, none; Outcomes: 3 pass</title>
+<circle cx="210.0" cy="161.0" r="5" fill="#2a78d6"/>
+<circle cx="288.0" cy="161.0" r="4.5" fill="#fcfcfb" stroke="#52514e" stroke-width="1.25"/>
+<text x="297.0" y="165.0" font-size="11" font-weight="600" fill="#0b0b0b">0.5</text>
+<circle cx="366.0" cy="161.0" r="5" fill="#2a78d6"/>
+</g>
+<rect x="450.0" y="154.0" width="47.5" height="14.0" rx="3" fill="#2a78d6"><title>glim_localization | Step 4 burst max [m / deg]: 0.0050 / 0.025; Outcomes: 3 pass</title></rect>
+<text x="503.5" y="165.0" font-size="11" fill="#52514e">0.0050 m / 0.025 deg</text>
+<rect x="16.0" y="185.0" width="12.0" height="10.0" rx="2" fill="#8ab4ea"/>
+<text x="182.0" y="195.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<g><title>glim_localization (GPU) | First break per run [rad/s]: none, none, none; Outcomes: 3 pass</title>
+<circle cx="210.0" cy="191.0" r="5" fill="#8ab4ea"/>
+<circle cx="288.0" cy="191.0" r="5" fill="#8ab4ea"/>
+<circle cx="366.0" cy="191.0" r="5" fill="#8ab4ea"/>
+</g>
+<rect x="450.0" y="184.0" width="52.2" height="14.0" rx="3" fill="#8ab4ea"><title>glim_localization (GPU) | Step 4 burst max [m / deg]: 0.0055 / 0.023; Outcomes: 3 pass</title></rect>
+<text x="508.2" y="195.0" font-size="11" fill="#52514e">0.0055 m / 0.023 deg</text>
+<rect x="16.0" y="215.0" width="12.0" height="10.0" rx="2" fill="#eb6834"/>
+<text x="182.0" y="225.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<g><title>NDT (IMU, default) | First break per run [rad/s]: none, none, none; Outcomes: 3 pass</title>
+<circle cx="210.0" cy="221.0" r="5" fill="#eb6834"/>
+<circle cx="288.0" cy="221.0" r="5" fill="#eb6834"/>
+<circle cx="366.0" cy="221.0" r="5" fill="#eb6834"/>
+</g>
+<rect x="450.0" y="214.0" width="159.6" height="14.0" rx="3" fill="#eb6834"><title>NDT (IMU, default) | Step 4 burst max [m / deg]: 0.0168 / 0.110; Outcomes: 3 pass</title></rect>
+<text x="615.6" y="225.0" font-size="11" fill="#52514e">0.0168 m / 0.110 deg</text>
+<rect x="16.0" y="245.0" width="12.0" height="10.0" rx="2" fill="#f2a57f"/>
+<text x="182.0" y="255.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<g><title>NDT, no IMU | First break per run [rad/s]: 2, 2, 2 (in the shake); Outcomes: 3 diverged</title>
+<circle cx="210.0" cy="251.0" r="4.5" fill="#fcfcfb" stroke="#52514e" stroke-width="1.25"/>
+<text x="219.0" y="255.0" font-size="11" font-weight="600" fill="#0b0b0b">2 (shake)</text>
+<circle cx="288.0" cy="251.0" r="4.5" fill="#fcfcfb" stroke="#52514e" stroke-width="1.25"/>
+<text x="297.0" y="255.0" font-size="11" font-weight="600" fill="#0b0b0b">2 (shake)</text>
+<circle cx="366.0" cy="251.0" r="4.5" fill="#fcfcfb" stroke="#52514e" stroke-width="1.25"/>
+<text x="375.0" y="255.0" font-size="11" font-weight="600" fill="#0b0b0b">2 (shake)</text>
+</g>
+<text x="456.0" y="255.0" font-size="11" fill="#52514e"><title>NDT, no IMU | Step 4 burst max [m / deg]: after a break; Outcomes: 3 diverged</title>no value: after a break at 2 rad/s</text>
+<line x1="450.0" y1="146.0" x2="450.0" y2="266.0" stroke="#52514e" stroke-width="1"/>
+</svg>

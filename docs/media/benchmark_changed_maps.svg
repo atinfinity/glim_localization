@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="546" viewBox="0 0 760 546" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="ATE on changed maps">
+<defs><pattern id="h-ndt" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#fcfcfb"/><rect width="2.5" height="5" fill="#eb6834"/></pattern><pattern id="h-ndt0" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#fcfcfb"/><rect width="2.5" height="5" fill="#f2a57f"/></pattern></defs>
+<rect width="760" height="546" fill="#fcfcfb"/>
+<text x="16.0" y="24.0" font-size="15" font-weight="600" fill="#0b0b0b">ATE on changed maps</text>
+<text x="16.0" y="42.0" font-size="12" fill="#52514e">Median ATE translation RMSE over 3 runs, whisker over the range. Same recording, only the map changes.</text>
+<rect x="16.0" y="61.0" width="14.0" height="10.0" rx="2" fill="#2a78d6"/>
+<text x="36.0" y="70.0" font-size="12" fill="#0b0b0b">glim_localization</text>
+<rect x="166.2" y="61.0" width="14.0" height="10.0" rx="2" fill="#8ab4ea"/>
+<text x="186.2" y="70.0" font-size="12" fill="#0b0b0b">glim_localization (GPU)</text>
+<rect x="356.0" y="61.0" width="14.0" height="10.0" rx="2" fill="#eb6834"/>
+<text x="376.0" y="70.0" font-size="12" fill="#0b0b0b">NDT (IMU, default)</text>
+<rect x="512.8" y="61.0" width="14.0" height="10.0" rx="2" fill="#f2a57f"/>
+<text x="532.8" y="70.0" font-size="12" fill="#0b0b0b">NDT, no IMU</text>
+<rect x="16.0" y="81.0" width="14.0" height="10.0" rx="2" fill="url(#h-ndt0)"/>
+<text x="36.0" y="90.0" font-size="12" fill="#0b0b0b">hatched: outcome inaccurate (3 of 3 runs)</text>
+<line x1="200.0" y1="106.0" x2="200.0" y2="498.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="200.0" y="514.0" font-size="11" fill="#52514e" text-anchor="middle">0</text>
+<line x1="265.0" y1="106.0" x2="265.0" y2="498.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="265.0" y="514.0" font-size="11" fill="#52514e" text-anchor="middle">10</text>
+<line x1="330.0" y1="106.0" x2="330.0" y2="498.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="330.0" y="514.0" font-size="11" fill="#52514e" text-anchor="middle">20</text>
+<line x1="395.0" y1="106.0" x2="395.0" y2="498.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="395.0" y="514.0" font-size="11" fill="#52514e" text-anchor="middle">30</text>
+<line x1="460.0" y1="106.0" x2="460.0" y2="498.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="460.0" y="514.0" font-size="11" fill="#52514e" text-anchor="middle">40</text>
+<line x1="525.0" y1="106.0" x2="525.0" y2="498.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="525.0" y="514.0" font-size="11" fill="#52514e" text-anchor="middle">50</text>
+<line x1="590.0" y1="106.0" x2="590.0" y2="498.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="590.0" y="514.0" font-size="11" fill="#52514e" text-anchor="middle">60</text>
+<text x="395.0" y="532.0" font-size="12" fill="#52514e" text-anchor="middle">ATE translation RMSE [mm]</text>
+<text x="16.0" y="119.0" font-size="12" font-weight="600" fill="#0b0b0b">same</text>
+<text x="190.0" y="137.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<rect x="200.0" y="126.0" width="22.8" height="14.0" rx="3" fill="#2a78d6"><title>same | glim_localization | ATE trans RMSE [mm]: 3.5; Outcomes: 3 pass</title></rect>
+<text x="228.8" y="137.0" font-size="11" fill="#52514e">3.5</text>
+<text x="190.0" y="155.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<rect x="200.0" y="144.0" width="22.1" height="14.0" rx="3" fill="#8ab4ea"><title>same | glim_localization (GPU) | ATE trans RMSE [mm]: 3.4 (3.4 to 3.5); Outcomes: 3 pass</title></rect>
+<line x1="222.1" y1="151.0" x2="222.8" y2="151.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="222.1" y1="147.0" x2="222.1" y2="155.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="222.8" y1="147.0" x2="222.8" y2="155.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="228.8" y="155.0" font-size="11" fill="#52514e">3.4 (3.4 to 3.5)</text>
+<text x="190.0" y="173.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<rect x="200.0" y="162.0" width="86.4" height="14.0" rx="3" fill="#eb6834"><title>same | NDT (IMU, default) | ATE trans RMSE [mm]: 13.3 (13.2 to 13.3); Outcomes: 3 pass</title></rect>
+<line x1="285.8" y1="169.0" x2="286.4" y2="169.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="285.8" y1="165.0" x2="285.8" y2="173.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="286.4" y1="165.0" x2="286.4" y2="173.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="292.4" y="173.0" font-size="11" fill="#52514e">13.3 (13.2 to 13.3)</text>
+<text x="190.0" y="191.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<rect x="200.0" y="180.0" width="85.8" height="14.0" rx="3" fill="#f2a57f"><title>same | NDT, no IMU | ATE trans RMSE [mm]: 13.2 (13.1 to 13.2); Outcomes: 3 pass</title></rect>
+<line x1="285.1" y1="187.0" x2="285.8" y2="187.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="285.1" y1="183.0" x2="285.1" y2="191.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="285.8" y1="183.0" x2="285.8" y2="191.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="291.8" y="191.0" font-size="11" fill="#52514e">13.2 (13.1 to 13.2)</text>
+<text x="16.0" y="219.0" font-size="12" font-weight="600" fill="#0b0b0b">added6</text>
+<text x="190.0" y="237.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<rect x="200.0" y="226.0" width="24.7" height="14.0" rx="3" fill="#2a78d6"><title>added6 | glim_localization | ATE trans RMSE [mm]: 3.8 (3.8 to 3.9); Outcomes: 3 pass</title></rect>
+<line x1="224.7" y1="233.0" x2="225.3" y2="233.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="224.7" y1="229.0" x2="224.7" y2="237.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="225.3" y1="229.0" x2="225.3" y2="237.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="231.3" y="237.0" font-size="11" fill="#52514e">3.8 (3.8 to 3.9)</text>
+<text x="190.0" y="255.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<rect x="200.0" y="244.0" width="24.7" height="14.0" rx="3" fill="#8ab4ea"><title>added6 | glim_localization (GPU) | ATE trans RMSE [mm]: 3.8; Outcomes: 3 pass</title></rect>
+<text x="230.7" y="255.0" font-size="11" fill="#52514e">3.8</text>
+<text x="190.0" y="273.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<rect x="200.0" y="262.0" width="83.9" height="14.0" rx="3" fill="#eb6834"><title>added6 | NDT (IMU, default) | ATE trans RMSE [mm]: 12.9; Outcomes: 3 pass</title></rect>
+<text x="289.9" y="273.0" font-size="11" fill="#52514e">12.9</text>
+<text x="190.0" y="291.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<rect x="200.0" y="280.0" width="81.9" height="14.0" rx="3" fill="#f2a57f"><title>added6 | NDT, no IMU | ATE trans RMSE [mm]: 12.6 (12.5 to 12.6); Outcomes: 3 pass</title></rect>
+<line x1="281.2" y1="287.0" x2="281.9" y2="287.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="281.2" y1="283.0" x2="281.2" y2="291.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="281.9" y1="283.0" x2="281.9" y2="291.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="287.9" y="291.0" font-size="11" fill="#52514e">12.6 (12.5 to 12.6)</text>
+<text x="16.0" y="319.0" font-size="12" font-weight="600" fill="#0b0b0b">no_objects_added6</text>
+<text x="190.0" y="337.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<rect x="200.0" y="326.0" width="28.6" height="14.0" rx="3" fill="#2a78d6"><title>no_objects_added6 | glim_localization | ATE trans RMSE [mm]: 4.4 (4.3 to 4.5); Outcomes: 3 pass</title></rect>
+<line x1="227.9" y1="333.0" x2="229.2" y2="333.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="227.9" y1="329.0" x2="227.9" y2="337.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="229.2" y1="329.0" x2="229.2" y2="337.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="235.2" y="337.0" font-size="11" fill="#52514e">4.4 (4.3 to 4.5)</text>
+<text x="190.0" y="355.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<rect x="200.0" y="344.0" width="29.2" height="14.0" rx="3" fill="#8ab4ea"><title>no_objects_added6 | glim_localization (GPU) | ATE trans RMSE [mm]: 4.5; Outcomes: 3 pass</title></rect>
+<text x="235.2" y="355.0" font-size="11" fill="#52514e">4.5</text>
+<text x="190.0" y="373.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<rect x="200.0" y="362.0" width="135.9" height="14.0" rx="3" fill="#eb6834"><title>no_objects_added6 | NDT (IMU, default) | ATE trans RMSE [mm]: 20.9 (20.9 to 21.0); Outcomes: 3 pass</title></rect>
+<line x1="335.9" y1="369.0" x2="336.5" y2="369.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="335.9" y1="365.0" x2="335.9" y2="373.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="336.5" y1="365.0" x2="336.5" y2="373.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="342.5" y="373.0" font-size="11" fill="#52514e">20.9 (20.9 to 21.0)</text>
+<text x="190.0" y="391.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<rect x="200.0" y="380.0" width="134.6" height="14.0" rx="3" fill="#f2a57f"><title>no_objects_added6 | NDT, no IMU | ATE trans RMSE [mm]: 20.7; Outcomes: 3 pass</title></rect>
+<text x="340.6" y="391.0" font-size="11" fill="#52514e">20.7</text>
+<text x="16.0" y="419.0" font-size="12" font-weight="600" fill="#0b0b0b">walls_only_two</text>
+<text x="190.0" y="437.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<rect x="200.0" y="426.0" width="20.2" height="14.0" rx="3" fill="#2a78d6"><title>walls_only_two | glim_localization | ATE trans RMSE [mm]: 3.1 (3.1 to 3.2); Outcomes: 3 pass</title></rect>
+<line x1="220.2" y1="433.0" x2="220.8" y2="433.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="220.2" y1="429.0" x2="220.2" y2="437.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="220.8" y1="429.0" x2="220.8" y2="437.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="226.8" y="437.0" font-size="11" fill="#52514e">3.1 (3.1 to 3.2)</text>
+<text x="190.0" y="455.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<rect x="200.0" y="444.0" width="20.8" height="14.0" rx="3" fill="#8ab4ea"><title>walls_only_two | glim_localization (GPU) | ATE trans RMSE [mm]: 3.2; Outcomes: 3 pass</title></rect>
+<text x="226.8" y="455.0" font-size="11" fill="#52514e">3.2</text>
+<text x="190.0" y="473.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<rect x="200.0" y="462.0" width="237.9" height="14.0" rx="3" fill="url(#h-ndt)"><title>walls_only_two | NDT (IMU, default) | ATE trans RMSE [mm]: 36.6 (36.4 to 36.7); Outcomes: 3 inaccurate</title></rect>
+<line x1="436.6" y1="469.0" x2="438.6" y2="469.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="436.6" y1="465.0" x2="436.6" y2="473.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="438.6" y1="465.0" x2="438.6" y2="473.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="444.6" y="473.0" font-size="11" fill="#52514e">36.6 (36.4 to 36.7), inaccurate</text>
+<text x="190.0" y="491.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<rect x="200.0" y="480.0" width="371.8" height="14.0" rx="3" fill="url(#h-ndt0)"><title>walls_only_two | NDT, no IMU | ATE trans RMSE [mm]: 57.2 (54.2 to 57.2); Outcomes: 3 inaccurate</title></rect>
+<line x1="552.3" y1="487.0" x2="571.8" y2="487.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="552.3" y1="483.0" x2="552.3" y2="491.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="571.8" y1="483.0" x2="571.8" y2="491.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="577.8" y="491.0" font-size="11" fill="#52514e">57.2 (54.2 to 57.2), inaccurate</text>
+<line x1="200.0" y1="106.0" x2="200.0" y2="498.0" stroke="#52514e" stroke-width="1"/>
+</svg>
