@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Classify replay frames against a reference trajectory and evaluate criterion S of a frozen rule.
+
+Implements sections B, C and D of the rule (read it for the definitions) for the runs of scripts/os1_128_pose_sweep.sh:
+https://github.com/atinfinity/glim_localization/issues/5#issuecomment-7411776114. The reference is GLIM's own trajectory, not ground truth.
+
+Each RUN is LABEL=DIR or DIR (labelled by its base name, <case>_<nosearch|search>). DIR holds frames.csv,
+traj_localization.txt and exit_code, and replay.log and summary.json if present. Every estimated frame is
+paired with the reference pose nearest in time within 0.01 s (no alignment, no settle window; an unpaired
+frame gets no class); the rotation error is the angle of the relative rotation. NaN signal values are left
+out of the statistics and never flag; percentiles interpolate linearly (numpy's default).
+
+Outcome: rejected (the log holds the initial pose search rejection, for which the replay exits 1),
+completed (exit 0), lost or low_tracking (exit 1 with that log line), else exit<N>. A run is void, and left
+out of every class, on an exit code other than 0 and 1 that is not a rejection. Pure Python, deterministic.
+"""
+import argparse
+import csv
+import json
+import math
+import os
+import sys
+
+MAX_DIFF_S = 0.01
+RIGHT_POS_M, RIGHT_ROT_DEG = 0.5, 5.0
+WRONG_POS_M, WRONG_ROT_DEG = 2.0, 30.0
+BLIND_RUN_FRAMES = 10
+SETTLE_S = 3.0
+S_MIN_BLIND_RUNS, S_MIN_BLIND_FRAMES, S_MIN_RIGHT = 2, 100, 200
+ITEM3_LOW, ITEM3_CASE = 0.03, "exact"
+SIGNALS = ("inlier_ratio", "residual", "map_conditioning")
+PCTS = (("min", 0), ("p1", 1), ("p5", 5), ("median", 50), ("p95", 95), ("p99", 99), ("max", 100))
+
+
+def percentile(values, q):
+    v = sorted(values)
+    pos = (len(v) - 1) * q / 100.0
+    lo = math.floor(pos)
+    return v[lo] + (v[min(lo + 1, len(v) - 1)] - v[lo]) * (pos - lo)
+
+
+def classify(pos, rot, rotation=True):
+    if rotation:
+        right, wrong = pos < RIGHT_POS_M and rot < RIGHT_ROT_DEG, pos > WRONG_POS_M or rot > WRONG_ROT_DEG
+    else:
+        right, wrong = pos < RIGHT_POS_M, pos > WRONG_POS_M
+    return "right" if right else "wrong" if wrong else "between"
+
+
+def rot_deg(qa, qb):
+    dot = abs(sum(a * b for a, b in zip(qa, qb))) / (math.hypot(*qa) * math.hypot(*qb))
+    return math.degrees(2.0 * math.acos(min(1.0, dot)))
+
+
+def read_tum(path):
+    with open(path) as f:
+        return sorted(tuple(float(v) for v in line.split()[:8]) for line in f if line.split() and not line.startswith("#"))
+
+
+def nearest(ts, t):
+    lo, hi = 0, len(ts)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        lo, hi = (mid + 1, hi) if ts[mid] < t else (lo, mid)
+    return min((i for i in (lo - 1, lo) if 0 <= i < len(ts)), key=lambda i: abs(ts[i] - t), default=None)
+
+
+def number(text):
+    return float(text) if text else float("nan")  # a missing map_conditioning column reads nan
+
+
+def load_run(label, path, ref, ref_ts):
+    def text(name):
+        p = os.path.join(path, name)
+        return open(p, errors="replace").read() if os.path.isfile(p) else ""
+    code, log = int(text("exit_code")), text("replay.log")  # exit_code is required
+    rejected = next((line.strip() for line in log.splitlines() if "initial pose search" in line and "rejected the given pose" in line), None)
+    outcome = ("rejected" if rejected else "completed" if code == 0 else "lost" if code == 1 and "is LOST" in log
+               else "low_tracking" if code == 1 and "below --min-tracking-ratio" in log else f"exit{code}")
+    search = json.loads(text("summary.json") or "{}").get("init_search")
+    search = f"{search['result']} score {search['score']:.4f}" if search else rejected or "none"
+    rows = list(csv.DictReader(open(os.path.join(path, "frames.csv")))) if os.path.isfile(os.path.join(path, "frames.csv")) else []
+    est = [r for r in rows if r["result"] == "estimated"]
+    traj = read_tum(os.path.join(path, "traj_localization.txt")) if est else []
+    if len(est) != len(traj):
+        sys.exit(f"{path}: {len(est)} estimated rows but {len(traj)} poses")
+    start = int(rows[0]["stamp_ns"]) * 1e-9 if rows else 0.0
+    frames = []
+    for r, p in zip(est, traj):
+        if abs(int(r["stamp_ns"]) * 1e-9 - p[0]) > 1e-6:
+            sys.exit(f"{path}: frame stamp {r['stamp_ns']} != pose stamp {p[0]}")
+        g = nearest(ref_ts, p[0])
+        paired = g is not None and abs(ref_ts[g] - p[0]) <= MAX_DIFF_S
+        fr = {"t": p[0] - start, "state": r["state"], "pos": math.dist(p[1:4], ref[g][1:4]) if paired else None,
+              "rot": rot_deg(p[4:8], ref[g][4:8]) if paired else None}
+        fr.update({s: number(r.get(s)) for s in SIGNALS})
+        frames.append(fr)
+    return {"label": label, "exit": code, "outcome": outcome, "search": search, "frames": frames, "rows": len(rows),
+            "void": code not in (0, 1) and not rejected}
+
+
+def fmt_share(k, n):
+    return f"{k} of {n} ({100.0 * k / n:.1f} %)" if n else "0 of 0"
+
+
+def stats(frames, signal):
+    v = [f[signal] for f in frames if math.isfinite(f[signal])]
+    head = f"{signal} n={len(v)} nan={len(frames) - len(v)}"
+    return head + (": " + ", ".join(f"{k} {percentile(v, q):.6g}" for k, q in PCTS) if v else "")
+
+
+def section(title, runs, rotation=True, settle=False, verdict=False):
+    """Classes, statistics and zero-flag shares under one definition; returns the S verdict if asked."""
+    print(f"\n## {title}\n")
+    right, blind = {}, {}
+    for r in runs:
+        cls = [classify(f["pos"], f["rot"], rotation) if f["pos"] is not None else None for f in r["frames"]]
+        right[r["label"]] = [f for f, c in zip(r["frames"], cls) if c == "right" and f["state"] == "TRACKING"
+                             and (not settle or f["t"] >= SETTLE_S)]
+        blind[r["label"]] = [f for f, c in zip(r["frames"], cls) if c == "wrong" and f["state"] == "TRACKING"]
+        print(f"{r['label']}: " + ", ".join(f"{c} {cls.count(c)}" for c in ("right", "between", "wrong")) + f", unpaired {cls.count(None)}; blind frames {len(blind[r['label']])}"
+              + (" (blind run)" if len(blind[r["label"]]) >= BLIND_RUN_FRAMES else ""))
+    blind_runs = [label for label in sorted(blind) if len(blind[label]) >= BLIND_RUN_FRAMES]
+    pool_right = [f for label in sorted(right) for f in right[label]]
+    pool_blind = [f for label in sorted(blind) for f in blind[label]]
+    print(f"\nright TRACKING frames {len(pool_right)}, blind frames {len(pool_blind)}, blind runs {len(blind_runs)}: {' '.join(blind_runs)}")
+    for name, group in (("right TRACKING", right), ("blind", blind)):
+        print(f"\n{name} frames, pooled:")
+        for s in SIGNALS:
+            print("    " + stats([f for label in sorted(group) for f in group[label]], s))
+        for label, s in ((label, s) for label in sorted(group) for s in SIGNALS):
+            print(f"  {label}: " + stats(group[label], s))
+    bound = {s: [f[s] for f in pool_right if math.isfinite(f[s])] for s in SIGNALS}
+    ratio_min, residual_max, cond_min = (f(bound[k], default=None) for f, k in ((min, "inlier_ratio"), (max, "residual"), (min, "map_conditioning")))
+    if verdict:  # prediction 5 compares interquartile ranges, which the percentiles above do not give
+        iqr = [(n, v) for n, v in (("right TRACKING", bound["map_conditioning"]), ("blind", [f["map_conditioning"] for f in pool_blind if math.isfinite(f["map_conditioning"])])) if v]
+        print("\nmap_conditioning interquartile range (prediction 5): " + "; ".join(f"{n} {percentile(v, 25):.6g} to {percentile(v, 75):.6g}" for n, v in iqr))
+    flags = {
+        "ratio": lambda f: ratio_min is not None and f["inlier_ratio"] < ratio_min,
+        "residual": lambda f: residual_max is not None and f["residual"] > residual_max,
+        "ratio OR residual": lambda f: flags["ratio"](f) or flags["residual"](f),
+        "map_conditioning (descriptive)": lambda f: cond_min is not None and f["map_conditioning"] < cond_min,
+    }
+    print(f"\nzero-flag thresholds: inlier_ratio < {ratio_min}, residual > {residual_max}, map_conditioning < {cond_min}")
+    holds = {}
+    for name, flag in flags.items():
+        pooled = sum(1 for f in pool_blind if flag(f))
+        per_run = [(label, sum(1 for f in blind[label] if flag(f)), len(blind[label])) for label in blind_runs]
+        print(f"  {name}: pooled {fmt_share(pooled, len(pool_blind))}; per blind run "
+              + "; ".join(f"{label} {fmt_share(k, n)}" for label, k, n in per_run))
+        runs_half = sum(1 for _, k, n in per_run if 2 * k >= n)
+        holds[name] = 2 * pooled >= len(pool_blind) > 0 and 2 * runs_half >= len(per_run)
+    if not verdict:
+        return None
+    short = [f"{n} {what} < {least}" for n, least, what in ((len(blind_runs), S_MIN_BLIND_RUNS, "blind runs"),
+             (len(pool_blind), S_MIN_BLIND_FRAMES, "blind frames"), (len(pool_right), S_MIN_RIGHT, "right TRACKING frames")) if n < least]
+    if short:
+        result = "undetermined (" + "; ".join(short) + ")"
+    else:
+        by = [name for name in ("ratio", "residual", "ratio OR residual") if holds[name]]
+        result = f"holds (by {', '.join(by)})" if by else "does not hold"
+    print(f"\nCRITERION S: {result}")
+    return result
+
+
+def item3(run, plot_dir):
+    v = [f["map_conditioning"] for f in run["frames"]]
+    finite = [x for x in v if math.isfinite(x)]
+    low = sum(1 for x in finite if x < ITEM3_LOW)
+    print(f"{run['label']}: estimated frames {len(v)}, nan {len(v) - len(finite)}, below {ITEM3_LOW}: "
+          f"{fmt_share(low, len(v))} of the estimated frames, {fmt_share(low, len(finite))} of the finite values")
+    print("    " + stats(run["frames"], "map_conditioning"))
+    if plot_dir and finite:  # SVG: time from the first frame of the run on x, map_conditioning 0 to 1 on y, a gray line at 0.03
+        pts = [(f["t"], min(max(f["map_conditioning"], 0.0), 1.0)) for f in run["frames"] if math.isfinite(f["map_conditioning"])]
+        t1, y = max(max(t for t, _ in pts), 1e-9), lambda x: 220 - 200 * x
+        os.makedirs(plot_dir, exist_ok=True)
+        with open(os.path.join(plot_dir, f"map_conditioning_{run['label']}.svg"), "w") as out:
+            out.write(f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="250"><rect width="640" height="250" fill="white"/><text x="40" y="15">'
+                      f'map_conditioning, {run["label"]}, 0 to {t1:.1f} s</text><line x1="40" x2="600" y1="{y(ITEM3_LOW)}" y2="{y(ITEM3_LOW)}" stroke="gray"/>'
+                      f'<polyline fill="none" stroke="black" points="{" ".join(f"{40 + 560 * t / t1:.1f},{y(x):.1f}" for t, x in pts)}"/></svg>\n')
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("runs", nargs="+", metavar="RUN", help="LABEL=DIR or DIR")
+    ap.add_argument("--gt", required=True, help="reference trajectory (TUM, T_world_imu): GLIM's traj_glim.txt")
+    ap.add_argument("--plot-dir", help="write the item 3 plots (SVG) here")
+    args = ap.parse_args(argv)
+    ref = read_tum(args.gt)
+    ref_ts = [p[0] for p in ref]
+    specs = [s.split("=", 1) if "=" in s else (os.path.basename(os.path.normpath(s)), s) for s in args.runs]
+    if len({label for label, _ in specs}) != len(specs):
+        sys.exit("run labels must be unique")
+    runs = [load_run(label, path, ref, ref_ts) for label, path in sorted(specs)]
+    print(f"# frame_signals.py\n\nreference: {args.gt} ({len(ref)} poses)\n\n## Runs\n")
+    for r in runs:
+        fr = r["frames"]
+        states = ", ".join(f"{s} {sum(1 for f in fr if f['state'] == s)}" for s in ("TRACKING", "DEGRADED", "LOST"))
+        err = [f["pos"] for f in fr if f["pos"] is not None]
+        ate = f"{math.sqrt(sum(e * e for e in err) / len(err)):.4f} m over {len(err)} paired" if err else "n/a"
+        print(f"{r['label']}: outcome {r['outcome']}{' (VOID)' if r['void'] else ''}, exit {r['exit']}, search {r['search']}; "
+              f"estimated {len(fr)} of {r['rows']} rows ({states}); ATE rmse {ate}")
+    valid = [r for r in runs if not r["void"]]
+    result = section("Rule classes (B, C, D)", valid, verdict=True)
+    section(f"Secondary, descriptive: right frames at or after {SETTLE_S:g} s from the first frame of the run", valid, settle=True)
+    section("Secondary, descriptive: position-only classes (#203)", valid, rotation=False)
+    print(f"\n## Item 3: map_conditioning, case {ITEM3_CASE}\n")
+    for r in valid:
+        if r["label"].split("_")[0] == ITEM3_CASE:
+            item3(r, args.plot_dir)
+    return 0 if result else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
