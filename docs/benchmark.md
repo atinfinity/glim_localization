@@ -123,6 +123,8 @@ What it does not show:
 - **A ranking, or real maps:** one yard, one recording, one map, the exact initial pose, 3 runs, almost noise-free scans, the defaults of both packages. Nothing is said about maps of real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)), the quality of GLIM's mapping, or a map with a larger frame offset than this one (26.4 m, tilt 0.18 deg, yaw about 0: a wrong yaw is not exercised). NDT's IMU gravity is fixed in the map frame ([entry](progress/2026-12-01-bench-reference-per-map.md)), so the tilt can affect its IMU row; the effect was not measured.
 - **"Not received" and "Tracked share"** as in [the warning above](#results-gazebo-bag): no advantage of an odometry is read from them, [#129](https://github.com/atinfinity/glim_localization/issues/129).
 
+Which form of a map built by GLIM to load at run time, with these results and their limits, is in [What to load at run time](getting_started.md#what-to-load-at-run-time).
+
 ## Results (wrong initial pose)
 
 The four methods of the first table, each started from a [wrong initial pose](#wrong-initial-poses) ([#145](https://github.com/atinfinity/glim_localization/issues/145)): one session (2026-12-02, 06:33 to 08:37 JST, commit `dfd0832`, the host of the first table), the room recording and map of the [first table](#results-gazebo-bag), 6 cases, 3 runs per cell, 72 runs, valid by the [rule fixed before it](#session-validity). Nothing was tuned: the yaw search of glim_localization is off, as shipped, and the defaults of the baseline have no search. The predictions made before the session and every run are in the [progress entry](progress/2026-12-02-bench-init-offset-results.md).
