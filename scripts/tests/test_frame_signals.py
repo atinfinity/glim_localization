@@ -102,6 +102,7 @@ def test_blind_run_pairing_nan_and_outcomes(tmp_path, capsys):
         ("exact_search", cond), ("late", RIGHT, 0, "", N, 0.0095), ("later", RIGHT, 0, "", N, 0.0105), ("edge", RIGHT, 0, "", N, 0.01),
         ("rej", RIGHT, 1, rejected, 0), ("rej3", RIGHT, 3, rejected, 0), ("crash", OFF, 134), ("nanr", nan_ratio, 0, "", 5),
         ("lost", RIGHT, 1, accepted.format("0.512") + "the localization is LOST at frame"), ("diverged", OFF, 1, "the estimate diverged at frame 40"),
+        ("crash_lost", RIGHT, 134, "the localization is LOST at frame"), ("exact_void", RIGHT, 134),
     ])
     assert "a9: right 111, between 0, wrong 9, unpaired 0; blind frames 9\n" in out
     assert "b10: right 110, between 0, wrong 10, unpaired 0; blind frames 10 (blind run)" in out
@@ -115,6 +116,8 @@ def test_blind_run_pairing_nan_and_outcomes(tmp_path, capsys):
     assert "rej3: outcome rejected, exit 3, search [error] initial pose search" in out
     assert "crash: outcome exit134 (VOID), exit 134" in out and "crash: right" not in out
     assert "diverged: outcome exit1 (VOID), exit 1" in out and "diverged: right" not in out
+    assert "crash_lost: outcome exit134 (VOID), exit 134" in out
+    assert "exact_void: estimated frames" not in out  # item 3 covers valid runs only
     assert "lost: outcome lost, exit 1, search accepted score 0.512 (replay.log);" in out
     assert "b10: outcome completed, exit 0, search accepted score 0.6123;" in out
     assert "  ratio: pooled 19 of 24 (79.2 %)" in out  # a NaN ratio never flags
@@ -148,10 +151,17 @@ def test_map_conditioning_does_not_decide_s(tmp_path, capsys):
     (RIGHT, ("--tail-frames", "121"), "A1 VOID: exact_nosearch estimated 120 of 121 tail frames (120 rows; tail from --tail-frames), ATE rmse 0.0000 m"),
     ((RIGHT, 0, "", N, 0.0, 1), (), "A1 VOID: exact_nosearch estimated 119 of 120 tail frames"),
     ((RIGHT, 1, "the estimate diverged"), (), "A1 VOID: exact_nosearch estimated 120 of 120"),
+    ((lambda i: (0.05, 0.0, "TRACKING", 0.95, 0.01, 0.2), 0, "", 1), ("--tail-frames", "1"), "A1 VOID: exact_nosearch estimated 1 of 1 tail frames (1 rows; tail from --tail-frames), ATE rmse 0.0500 m"),
     (None, (), "A1 VOID: exact_nosearch is missing"),
 ])
 def test_a1_gate(tmp_path, capsys, exact, extra, gate):
     runs = [("near_nosearch", RIGHT)] + ([] if exact is None else [("exact_nosearch", *(exact if isinstance(exact, tuple) else (exact,)))])
     status, out = report(tmp_path, capsys, runs, extra)
     assert gate in out
-    assert (status == 0 and "CRITERION S: undetermined" in out) if "passes" in gate else (status == 1 and "CRITERION S" not in out)
+    if "passes" in gate:
+        assert status == 0 and "CRITERION S: undetermined" in out
+    else:  # rule E: nothing of the other runs, only exact_nosearch's line and the gate line
+        lines = out.splitlines()
+        assert status == 1 and lines[-1].startswith(gate) and len(lines) == (1 if exact is None else 2), out
+        assert exact is None or lines[0].startswith("exact_nosearch: outcome ")
+        assert not (tmp_path / "plots").exists()
