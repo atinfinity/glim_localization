@@ -1,0 +1,54 @@
+name: Issue references
+
+# Keeps release PRs from closing open issues by mistake (scripts/check_issue_refs.py).
+# release-please up to 17.10.3 (17.6.0 was bundled in release-please-action v5.0.0) turns a commit
+# footer such as `Refs #5` into "closes [#5]" in the release PR, and GitHub closes the issue when
+# the release PR is merged. The release workflow now runs the CLI at 17.12.0, which writes "refs";
+# the check stays as a guard (a `Closes #N` footer still closes, and the release body check is cheap).
+# - On a normal PR: fail on such a footer in the PR's commits, and on a closing keyword in a
+#   sentence of the commits or the PR body ("closed #3" closes #3 on merge; this hit #221).
+# - On the release PR: fail if its body would close an issue that is still open.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  issue-refs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check_issue_refs.py
+          sparse-checkout-cone-mode: false
+      - name: Check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${HEAD_REF}" == release-please--* && "${HEAD_REPO}" == "${REPO}" ]]; then
+            # Open issues only (not PRs); the body is read from the API, not from the event text.
+            # A plain assignment, so a failing gh call stops the step (it would not inside < <(...)).
+            issues=$(gh api --paginate "repos/${REPO}/issues?state=open&per_page=100" \
+              --jq '.[] | select(.pull_request == null) | .number')
+            mapfile -t open <<< "${issues}"
+            gh api "repos/${REPO}/pulls/${PR}" --jq '.body // ""' \
+              | python3 -I scripts/check_issue_refs.py release "${open[@]}"
+          else
+            gh api --paginate "repos/${REPO}/pulls/${PR}/commits?per_page=100" \
+              --jq '.[].commit.message | @json' \
+              | python3 -I scripts/check_issue_refs.py commits
+            gh api "repos/${REPO}/pulls/${PR}" --jq '.body // ""' \
+              | python3 -I scripts/check_issue_refs.py body
+          fi

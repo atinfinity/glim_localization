@@ -250,6 +250,7 @@ ReplaySummary ReplayRunner::run(const std::function<void(const ReplayFrameRecord
           record.result = ReplayResult::ESTIMATED;
           last_pose_stamp = preprocessed->stamp;
           record.T_world_imu = estimate->T_world_imu;
+          record.imu_bias = estimate->imu_bias;
         }
       }
     }
@@ -325,13 +326,16 @@ ReplayOutputWriter::ReplayOutputWriter(const std::string& out_dir, bool map_cond
   }
   traj_.open(out_dir + "/traj_localization.txt", std::ios::trunc);
   frames_.open(out_dir + "/frames.csv", std::ios::trunc);
-  if (!traj_ || !frames_) {
+  bias_.open(out_dir + "/bias.csv", std::ios::trunc);
+  if (!traj_ || !frames_ || !bias_) {
     throw std::runtime_error("cannot create output files in " + out_dir);
   }
   frames_ << "stamp_ns,result,frame_id,state,reset_count,num_points_raw,num_points_preprocessed,num_imu_fed,t_load_ms,t_preprocess_ms,t_odometry_ms,"
              "inlier_ratio,residual,num_map_factors,num_tiles,num_wheel_fed,wheel"
           << (map_conditioning_ ? ",map_conditioning\n" : "\n");
   frames_.flush();
+  bias_ << "stamp_ns,acc_x,acc_y,acc_z,gyro_x,gyro_y,gyro_z\n";
+  bias_.flush();
 }
 
 void ReplayOutputWriter::write(const ReplayFrameRecord& r) {
@@ -358,7 +362,13 @@ void ReplayOutputWriter::write(const ReplayFrameRecord& r) {
     traj_.flush();
     num_poses_++;
   }
-  if (!traj_ || !frames_) {
+  if (r.imu_bias) {
+    const auto& b = *r.imu_bias;
+    std::snprintf(line, sizeof(line), "%" PRId64 ",%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", r.stamp_ns, b[0], b[1], b[2], b[3], b[4], b[5]);
+    bias_ << line;
+    bias_.flush();
+  }
+  if (!traj_ || !frames_ || !bias_) {
     throw std::runtime_error("write failure in " + out_dir_);
   }
 }

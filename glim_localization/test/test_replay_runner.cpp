@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -718,6 +719,12 @@ TEST_F(ReplayRunnerTest, WritesOutputsIncrementally) {
       lines++;
     }
     EXPECT_EQ(lines, 1 + writer.num_poses());
+    std::ifstream bias(out / "bias.csv");
+    lines = 0;
+    while (std::getline(bias, line)) {
+      lines++;
+    }
+    EXPECT_EQ(lines, 1 + writer.num_poses());  // Every frame here is estimated
   });
   EXPECT_FALSE(fs::exists(out / "summary.json"));
   writer.write_summary(summary, 0.5);
@@ -728,6 +735,65 @@ TEST_F(ReplayRunnerTest, WritesOutputsIncrementally) {
   std::string first_line;
   std::getline(traj, first_line);
   EXPECT_EQ(first_line.substr(0, 12), "0.000000000 ");
+}
+
+// bias.csv has a row per estimated frame with the bias of its record, exactly as printed; frames.csv keeps its columns
+TEST_F(ReplayRunnerTest, WriterWritesTheBiasOfEstimatedFrames) {
+  const fs::path out = *dir_ / "bias_csv";
+  ReplayOutputWriter writer(out.string());
+  ReplayFrameRecord dropped;
+  dropped.stamp_ns = 1000000000;
+  writer.write(dropped);
+  ReplayFrameRecord estimated;
+  estimated.stamp_ns = 1100000000;
+  estimated.result = ReplayResult::ESTIMATED;
+  estimated.T_world_imu = Eigen::Isometry3d::Identity();
+  estimated.imu_bias = Eigen::Matrix<double, 6, 1>();
+  *estimated.imu_bias << 0.1, -0.25, 1.0 / 3.0, 1e-5, -2e-4, 0.03;
+  writer.write(estimated);
+
+  std::ifstream bias(out / "bias.csv");
+  std::vector<std::string> lines;
+  for (std::string line; std::getline(bias, line);) {
+    lines.push_back(line);
+  }
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(lines[0], "stamp_ns,acc_x,acc_y,acc_z,gyro_x,gyro_y,gyro_z");
+  std::stringstream row(lines[1]);
+  std::string field;
+  std::getline(row, field, ',');
+  EXPECT_EQ(field, "1100000000");
+  for (int k = 0; k < 6; k++) {
+    ASSERT_TRUE(static_cast<bool>(std::getline(row, field, ','))) << "column " << k;
+    EXPECT_EQ(std::stod(field), (*estimated.imu_bias)[k]) << "column " << k;  // %.17g reads back exactly
+  }
+  EXPECT_FALSE(static_cast<bool>(std::getline(row, field, ',')));
+
+  std::ifstream frames(out / "frames.csv");
+  std::string header;
+  std::getline(frames, header);
+  EXPECT_EQ(
+    header,
+    "stamp_ns,result,frame_id,state,reset_count,num_points_raw,num_points_preprocessed,num_imu_fed,t_load_ms,t_preprocess_ms,t_odometry_ms,"
+    "inlier_ratio,residual,num_map_factors,num_tiles,num_wheel_fed,wheel");
+}
+
+// The record carries the bias of the estimate in GLIM's order (acc, then gyro): at the first frame it is still the configured one
+TEST_F(ReplayRunnerTest, RecordsTheBiasOfTheEstimate) {
+  auto params = perturbed_start_params();
+  params.imu_bias << 0.1, -0.2, 0.3, 0.01, -0.02, 0.03;
+  ReplayOptions options;
+  options.max_frames = 2;
+  const auto output = run(*dataset_, params, options);
+  ASSERT_EQ(output.records.size(), 2u);
+  for (const auto& record : output.records) {
+    ASSERT_EQ(record.result, ReplayResult::ESTIMATED);
+    ASSERT_TRUE(record.imu_bias);
+    EXPECT_TRUE(record.imu_bias->allFinite());
+  }
+  for (int k = 0; k < 6; k++) {
+    EXPECT_NEAR((*output.records.front().imu_bias)[k], params.imu_bias[k], 5e-3) << "column " << k;
+  }
 }
 
 TEST_F(ReplayRunnerTest, WriterReportsTheInitSearch) {

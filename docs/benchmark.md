@@ -12,6 +12,8 @@ Three runs per method, `ros2 bag play` at 1x, one run at a time, all four method
 > [!NOTE]
 > **The hardware differs between the rows.** Host: Intel i7-9800X (8 cores, 16 threads), Docker, amd64, and one NVIDIA RTX 2080 Ti for the `(GPU)` row only. NDT and the first row run on the CPU. The CPU rows use the CPU images and the GPU row uses the CUDA image, each as a user of that build would run it; the images were not equalised. A desktop daemon stayed on the GPU (allowed, 158 MiB), and one GPU model is not a statement about others. Session conditions, every run, and the recording (that of the earlier session, reused) are in the [progress entry](progress/2026-12-01-benchmark-with-cache.md).
 
+![Top view of the room of the Gazebo bag with the path](media/benchmark_gazebo_layout.svg)
+
 | Method | Runs | Outcomes | Tracked share | ATE trans RMSE [mm] | ATE rot RMSE [deg] | RPE trans RMSE [mm/m] | RPE rot RMSE [deg/m] | Latency median [ms] | Latency p95 [ms] | Latency max [ms] | CPU per scan [ms] | CPU [% of a core] | Peak RSS [MiB] | Scans with a pose | Not received | Received, no pose | Peak GPU memory [MiB] |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | glim_localization | 3 | 3 pass | 0.971 (0.960 to 0.991) | 3.5 (3.4 to 3.5) | 0.038 | 2.0 (2.0 to 2.1) | 0.027 (0.025 to 0.027) | 40.3 (39.9 to 40.5) | 44.2 (43.5 to 44.6) | 49.0 (48.1 to 51.1) | 124.3 (123.1 to 126.6) | 124 (123 to 127) | 805 (804 to 815) | 0.970 (0.960 to 0.990) | 18 (6 to 24) | 0 | n/a |
@@ -40,6 +42,8 @@ The same four methods on maps that differ from the scene ([#111](https://github.
 > [!NOTE]
 > **Measured before [#142](https://github.com/atinfinity/glim_localization/pull/142)** (note of 2026-12-01). This table was not measured again. It is about outcomes and accuracy, and the trajectories of the offline replay with one thread are byte-identical with and without the cache ([entry](progress/2026-12-01-cpu-factor-cache.md)). The CPU rows ran with the shipped two threads, where the results can differ in the last bits.
 
+![Top views of the four changed maps: same, added6, no_objects_added6, walls_only_two](media/benchmark_changed_maps_layout.svg)
+
 | Map | Method | Outcomes | Tracked share | ATE trans RMSE [mm] | x `same` | ATE max [mm] | Not received | Received, no pose |
 |---|---|---|---|---|---|---|---|---|
 | same | glim_localization | 3 pass | 0.959 (0.947 to 0.971) | 3.5 | 1.00 | 8.6 (8.1 to 9.0) | 34 (18 to 38) | 0 |
@@ -58,6 +62,8 @@ The same four methods on maps that differ from the scene ([#111](https://github.
 | walls_only_two | glim_localization (GPU) | 3 pass | 0.995 (0.991 to 0.995) | 3.2 | 0.92 | 11.7 (11.4 to 12.2) | 5 (4 to 6) | 0 |
 | walls_only_two | NDT (IMU, default) | 3 inaccurate | 0.974 (0.974 to 0.979) | 36.6 (36.4 to 36.7) | 2.76 | 140.1 (138.6 to 140.1) | n/a | n/a |
 | walls_only_two | NDT, no IMU | 3 inaccurate | 0.969 (0.964 to 0.969) | 57.2 (54.2 to 57.2) | 4.35 | 336.0 (334.7 to 336.0) | n/a | n/a |
+
+![ATE per map and method on the changed maps, NDT inaccurate on walls_only_two](media/benchmark_changed_maps.svg)
 
 What it shows:
 - **glim_localization, with either odometry, passes on all four maps:** the largest error of any run is 17 mm, and the ATE RMSE is 0.9 to 1.3 times its value on `same`.
@@ -80,6 +86,8 @@ The same four methods in the Gazebo yard, on a map that GLIM itself built ([#147
 | `dump_pcd` | the cloud exported from `dump`, compiled, frame `map` | 6 | 158085 | 1 to 4, 2 |
 | `dump` | the map directory as GLIM wrote it, frame `map` | 10 | 194691 | 5 to 5, 5 |
 
+![Top-view point density of the sdf, dump_pcd and dump maps, ground left out](media/benchmark_glim_map_layout.svg)
+
 The map's own error is reported apart: the mapper's trajectory against the ground truth of its recording, after the fit of the frame, is 23.4 mm RMSE and 69.6 mm at most (2019 of 2019 poses). It is the error of that trajectory, not of every map point, and it is not subtracted from the ATE below. The map of this table is the **third** mapping recording; the first two failed the same gate of the fit ([entry](progress/2026-12-01-sim-dump-map.md)). Every run and the predictions made before are in the [progress entry](progress/2026-12-02-bench-glim-map.md).
 
 > [!NOTE]
@@ -97,10 +105,12 @@ The map's own error is reported apart: the mapper's trajectory against the groun
 | dump_pcd | NDT, no IMU | 3 pass | 0.990 (0.988 to 0.993) | 17.6 | 37.3 (37.3 to 38.3) | 0.113 (0.113 to 0.118) | 25.8 (25.7 to 26.0) | 31.0 (30.7 to 31.0) | 38.3 (38.3 to 39.1) | 189.3 (188.5 to 192.1) | 95 (93 to 95) | n/a | n/a | n/a |
 | dump | glim_localization | 1 pass, 2 incomplete: transport loss | 0.898 (0.874 to 0.912) | not given | not given | not given | 62.1 (60.6 to 63.2) | 77.0 (76.5 to 79.0) | 89.1 (89.0 to 93.6) | 149.0 (148.7 to 153.8) | 1164 (1156 to 1189) | n/a | 62 (53 to 74) | 0 |
 | dump | glim_localization (GPU) | 3 pass | 0.995 (0.988 to 0.997) | 13.8 | 30.6 (30.4 to 30.6) | 0.125 | 25.8 (25.6 to 26.0) | 30.2 (30.0 to 30.9) | 102.3 (72.5 to 103.9) | 105.4 (105.4 to 105.8) | 508 (504 to 509) | 286 (254 to 286) | 4 (3 to 8) | 0 |
-| dump | NDT (IMU, default) and no IMU | not run: as dump_pcd | - | - | - | - | - | - | - | - | - | - | - | - |
+| dump | NDT (IMU, default) and no IMU | not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled | - | - | - | - | - | - | - | - | - | - | - | - |
+
+![ATE and latency per map and method on the control and the maps built by GLIM; the outlined bar of glim_localization on dump is from another session; NDT was not run on dump](media/benchmark_glim_map.svg)
 
 > [!WARNING]
-> **glim_localization with the CPU odometry on `dump` is 1 `pass` and 2 `incomplete: transport loss`, so this cell has no accuracy number** (the accuracy of a cell is given only when every run of it tracked). The node got no cloud for 74, 53 and 62 of the 601 scans; every scan it received got a pose (0 without). The tracked share is 0.874, 0.912 and 0.898 (the limit of a complete run is 0.90 of the scans answered).
+> **glim_localization with the CPU odometry on `dump` is 1 `pass` and 2 `incomplete: transport loss`, so this cell has no accuracy number** (the accuracy of a cell is given only when every run of it tracked). The node got no cloud for 74, 53 and 62 of the 601 scans; every scan it received got a pose (0 without). The tracked share is 0.874, 0.912 and 0.898 (the limit of a complete run is 0.90 of the scans answered). A later session on the same host and maps (commit `485552e`, this one `eeef24a`), arm S of the [scan loss arms](#scan-loss-arms) (the shipped settings), had 3 `pass` on `dump` with 13.9 mm (13.8 to 13.9); the chart shows that value as an outlined bar, marked as another session.
 
 What it shows:
 - **glim_localization on a map built by GLIM** passes 9 of 9 runs of the GPU odometry and 7 of 9 of the CPU odometry over the three maps; the two that do not are the `dump` runs of the warning. No run of any method is `diverged`, `stopped` or `inaccurate`.
@@ -113,12 +123,16 @@ What it does not show:
 - **A ranking, or real maps:** one yard, one recording, one map, the exact initial pose, 3 runs, almost noise-free scans, the defaults of both packages. Nothing is said about maps of real data ([#5](https://github.com/atinfinity/glim_localization/issues/5)), the quality of GLIM's mapping, or a map with a larger frame offset than this one (26.4 m, tilt 0.18 deg, yaw about 0: a wrong yaw is not exercised). NDT's IMU gravity is fixed in the map frame ([entry](progress/2026-12-01-bench-reference-per-map.md)), so the tilt can affect its IMU row; the effect was not measured.
 - **"Not received" and "Tracked share"** as in [the warning above](#results-gazebo-bag): no advantage of an odometry is read from them, [#129](https://github.com/atinfinity/glim_localization/issues/129).
 
+Which form of a map built by GLIM to load at run time, with these results and their limits, is in [What to load at run time](getting_started.md#what-to-load-at-run-time).
+
 ## Results (wrong initial pose)
 
 The four methods of the first table, each started from a [wrong initial pose](#wrong-initial-poses) ([#145](https://github.com/atinfinity/glim_localization/issues/145)): one session (2026-12-02, 06:33 to 08:37 JST, commit `dfd0832`, the host of the first table), the room recording and map of the [first table](#results-gazebo-bag), 6 cases, 3 runs per cell, 72 runs, valid by the [rule fixed before it](#session-validity). Nothing was tuned: the yaw search of glim_localization is off, as shipped, and the defaults of the baseline have no search. The predictions made before the session and every run are in the [progress entry](progress/2026-12-02-bench-init-offset-results.md).
 
 > [!WARNING]
 > **With the initial pose 1 m off in y, glim_localization is `wrong` in all 6 runs (CPU and GPU), where both NDT rows recover in 3 of 3.** All 6 runs end 2.51 m off in y with the rotation right to 0.1 deg, and no pose of any of them is within 0.1 m. With 2 m off in x it is the other way round: glim_localization recovers in 6 of 6 runs and NDT is `wrong` in 6 of 6.
+
+![The room with the path and the start pose of each wrong-initial-pose case](media/benchmark_wrong_init_layout.svg)
 
 "Recovery" counts the runs by outcome ([definition](#wrong-initial-poses)): 0.1 m and 1 deg, at most 25 s to settle, to the end of the bag. Median over the runs, with the range in brackets when the runs differ; "Settled at" is of the recovered runs only. "Final error" is the error of the last published pose, whenever that was.
 
@@ -149,6 +163,8 @@ The four methods of the first table, each started from a [wrong initial pose](#w
 | `cross_x0p5_yaw10` | NDT (IMU, default) | 3 recovered | 0.1 | 0.1 | 0.01 (0.01 to 0.02) | 0.997 (0.993 to 0.998) |
 | `cross_x0p5_yaw10` | NDT, no IMU | 3 recovered | 0.1 (0.1 to 0.6) | 0.1 (0.1 to 0.4) | 0.01 | 0.985 (0.981 to 1.000) |
 
+![Recovered runs of 3 per wrong initial pose and method](media/benchmark_wrong_init.svg)
+
 What it shows:
 - **No method recovers in every case.** Over the five cases with an offset: glim_localization 11 of 15 runs, with the GPU 12 of 15, NDT with IMU 10 of 15, without 9 of 15 (counts of this set of cases, which was chosen; not a success rate).
 - **Small offsets** (`x_0p5`, `cross_x0p5_yaw10`) and `exact`: 36 of 36 runs recover.
@@ -169,6 +185,8 @@ The four methods in the [corridor world and its control](sim_eval.md#corridor) (
 > [!WARNING]
 > **glim_localization diverges in the control too, where both NDT rows hold.** With pillars on the walls, all 6 glim_localization runs (CPU and GPU) are `diverged`, 9.7 to 75.8 m off along the corridor in phase B, and none recovers in C; NDT stays within 0.45 m (rule v1: holds, 3 of 3 each) and is `inaccurate` only by the 0.1 m limit of `pass`. Up to x = 92 to 95 m (74 m in 2 GPU runs) the node follows the offline replay of the first look, which recovers; then it does not. That recovery is one favourable draw of the random grid sampler: redrawn one-thread replays recover in 2 of 10 and leave the first look at x 73 to 75 m or 92 to 95 m, the same places as the node runs ([#181](https://github.com/atinfinity/glim_localization/issues/181), [#183](https://github.com/atinfinity/glim_localization/issues/183)).
 
+![Top views of the plain corridor and its control with phases A, B, C and the 50 m LiDAR range](media/benchmark_corridor_layout.svg)
+
 Median over the runs, range in brackets when they differ. "Pose share of B" is the share of the clouds of phase B with a pose; it is the node's "silent" reading, which sees LOST (no pose) but not DEGRADED.
 
 | World | Method | Outcomes | Tracked share | max \|e_x\| in B [m] | max \|e_x\| last 5 s [m] | Pose share of B | Recovers in C |
@@ -181,6 +199,8 @@ Median over the runs, range in brackets when they differ. "Pose share of B" is t
 | control | glim_localization (GPU) | 3 diverged | 0.272 (0.268 to 0.275) | 57.0 (31.8 to 75.8) | 63.4 (40.9 to 130.9) | 0.984 (0.970 to 0.993) | 0 of 3 |
 | control | NDT (IMU, default) | 3 inaccurate, ATE 31.6 mm | 0.993 (0.991 to 0.994) | 0.099 | 0.029 | 0.995 (0.992 to 0.997) | 3 of 3 |
 | control | NDT, no IMU | 3 inaccurate, ATE 45.5 mm | 0.970 (0.958 to 0.975) | 0.448 (0.448 to 0.450) | 0.052 (0.044 to 0.052) | 0.985 (0.984 to 0.998) | 3 of 3 |
+
+![Max |e_x| in phase B per world and method, log scale, with the 0.5 m line of rule v1](media/benchmark_corridor.svg)
 
 What it shows:
 - **Every method drifts silently in the plain corridor** (rule v1 "drifts" in 12 of 12 runs, cross errors at most 0.005 m and 0.04 deg, at least 0.970 of the B clouds with a pose), and none recovers in C. NDT with the IMU has the lowest median (14.7 m; range 14.1 to 23.3 m, which overlaps the GPU row's 21.3 to 22.8 m), and publishes no pose after 106 to 112 s; NDT without the IMU stops at x = 50.1 m and stays there.
@@ -228,6 +248,8 @@ The [option](maps.md#map-voxel-resolutions) `map_voxel_resolutions` [0.25, 0.5, 
 | corridor | glim_localization (GPU), X2, option | 0 of 5 | 13.8 (7.4 to 14.6) | 5 diverged | 254 (250 to 330) |
 | corridor | NDT (IMU, default) | 0 of 5 | 14.5 (10.9 to 28.4) | 5 diverged | n/a |
 
+![K_B of 10 in replay with the shipped levels and X2, and max |e_x| in B of the node with X2](media/benchmark_voxel_option.svg)
+
 What it shows:
 - **In the control, X2 passes the lines of the issue on the CPU odometry in replay and in the node** (K_B 10 of 10 at both thread counts, spread at most 0.007 m, 0.98x to 1.03x the time; 5 of 5 shipped-QoS and 3 of 3 reliable node runs). On the GPU odometry it passes in replay (1.06x and 1.07x the time; the GPU map tiles peak at 1.20x the memory, the device at about the same) and meets the shipped-QoS half in the node.
 - **The shipped levels fail the control on the GPU replay too** (K_B 0 of 10 at both thread counts), as on the CPU.
@@ -247,6 +269,8 @@ The four methods on the [fast rotation world](sim_eval.md#fast-rotation) ([#145]
 > [!NOTE]
 > **Not deskewing.** The scans are instantaneous, so there is no motion distortion: this case tests large rotations between scans (up to about 17 deg per scan at 3 rad/s), rate reversals and the initial guess of each method. The IMU has no bias, so the methods that use it get an almost perfect gyro.
 
+![The yard of the fast rotation runs with the path, where each step happens, and the yaw rate over time](media/benchmark_fast_rotation_layout.svg)
+
 Median over the runs, range in brackets when they differ. The step 4 burst max is the maximum over the runs.
 
 | Method | Outcomes | First break per run [rad/s] | Step 1 holds | Attributed | Step 4 burst max [m / deg] | Steps that recover | Not received |
@@ -255,6 +279,8 @@ Median over the runs, range in brackets when they differ. The step 4 burst max i
 | glim_localization (GPU) | 3 pass | none, none, none | 3 of 3 | yes | 0.0055 / 0.023 | every step, 3 of 3 runs | 13 (8 to 24) |
 | NDT (IMU, default) | 3 pass | none, none, none | 3 of 3 | yes | 0.0168 / 0.110 | every step, 3 of 3 runs | n/a |
 | NDT, no IMU | 3 diverged | 2, 2, 2 (in the shake) | 3 of 3 | yes | after a break | steps 1 and 2 only, 3 of 3 runs | n/a |
+
+![First break per run and the step 4 burst max per method on the fast rotation world](media/benchmark_fast_rotation.svg)
 
 What it shows:
 - **glim_localization (CPU and GPU) and NDT with the IMU keep the pose at every rate**: no burst error above 0.021 m and 0.13 deg in any step of any run.

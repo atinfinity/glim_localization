@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="516" viewBox="0 0 760 516" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Accuracy and latency on a map built by GLIM">
+<rect width="760" height="516" fill="#fcfcfb"/>
+<text x="16.0" y="24.0" font-size="15" font-weight="600" fill="#0b0b0b">Accuracy and latency on a map built by GLIM</text>
+<text x="16.0" y="42.0" font-size="12" fill="#52514e">Gazebo yard, 3 maps, 3 runs per cell (NDT not run on dump). Median over the runs; read the rows only against each other.</text>
+<rect x="16.0" y="61.0" width="14.0" height="10.0" rx="2" fill="#2a78d6"/>
+<text x="36.0" y="70.0" font-size="12" fill="#0b0b0b">glim_localization</text>
+<rect x="166.2" y="61.0" width="14.0" height="10.0" rx="2" fill="#8ab4ea"/>
+<text x="186.2" y="70.0" font-size="12" fill="#0b0b0b">glim_localization (GPU)</text>
+<rect x="356.0" y="61.0" width="14.0" height="10.0" rx="2" fill="#eb6834"/>
+<text x="376.0" y="70.0" font-size="12" fill="#0b0b0b">NDT (IMU, default)</text>
+<rect x="512.8" y="61.0" width="14.0" height="10.0" rx="2" fill="#f2a57f"/>
+<text x="532.8" y="70.0" font-size="12" fill="#0b0b0b">NDT, no IMU</text>
+<text x="200.0" y="106.0" font-size="12" font-weight="600" fill="#0b0b0b">ATE trans RMSE [mm], range</text>
+<text x="490.0" y="106.0" font-size="12" font-weight="600" fill="#0b0b0b">Latency [ms]: median, whisker to p95</text>
+<line x1="200.0" y1="116.0" x2="200.0" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="200.0" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">0</text>
+<line x1="242.5" y1="116.0" x2="242.5" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="242.5" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">5</text>
+<line x1="285.0" y1="116.0" x2="285.0" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="285.0" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">10</text>
+<line x1="327.5" y1="116.0" x2="327.5" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="327.5" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">15</text>
+<line x1="370.0" y1="116.0" x2="370.0" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="370.0" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">20</text>
+<text x="285.0" y="462.0" font-size="12" fill="#52514e" text-anchor="middle">ATE [mm]</text>
+<line x1="490.0" y1="116.0" x2="490.0" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="490.0" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">0</text>
+<line x1="530.0" y1="116.0" x2="530.0" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="530.0" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">20</text>
+<line x1="570.0" y1="116.0" x2="570.0" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="570.0" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">40</text>
+<line x1="610.0" y1="116.0" x2="610.0" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="610.0" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">60</text>
+<line x1="650.0" y1="116.0" x2="650.0" y2="428.0" stroke="#e4e3df" stroke-width="1"/>
+<text x="650.0" y="444.0" font-size="11" fill="#52514e" text-anchor="middle">80</text>
+<text x="570.0" y="462.0" font-size="12" fill="#52514e" text-anchor="middle">latency [ms]</text>
+<text x="16.0" y="133.0" font-size="12" font-weight="600" fill="#0b0b0b">sdf</text>
+<text x="190.0" y="151.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<rect x="200.0" y="140.0" width="32.3" height="14.0" rx="3" fill="#2a78d6"><title>sdf | glim_localization | ATE trans RMSE [mm]: 3.8; Outcomes: 3 pass</title></rect>
+<text x="238.3" y="151.0" font-size="11" fill="#52514e">3.8</text>
+<rect x="490.0" y="140.0" width="80.0" height="14.0" rx="3" fill="#2a78d6"><title>sdf | glim_localization | Latency median [ms]: 40.0 (39.6 to 40.1); Latency p95 [ms]: 45.4 (44.4 to 46.4)</title></rect>
+<line x1="570.0" y1="147.0" x2="580.8" y2="147.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="580.8" y1="142.0" x2="580.8" y2="152.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="586.8" y="151.0" font-size="11" fill="#52514e">40.0 (p95 45.4)</text>
+<text x="190.0" y="169.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<rect x="200.0" y="158.0" width="32.3" height="14.0" rx="3" fill="#8ab4ea"><title>sdf | glim_localization (GPU) | ATE trans RMSE [mm]: 3.8; Outcomes: 3 pass</title></rect>
+<text x="238.3" y="169.0" font-size="11" fill="#52514e">3.8</text>
+<rect x="490.0" y="158.0" width="48.0" height="14.0" rx="3" fill="#8ab4ea"><title>sdf | glim_localization (GPU) | Latency median [ms]: 24.0 (24.0 to 24.1); Latency p95 [ms]: 29.0 (28.4 to 29.0)</title></rect>
+<line x1="538.0" y1="165.0" x2="548.0" y2="165.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="548.0" y1="160.0" x2="548.0" y2="170.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="554.0" y="169.0" font-size="11" fill="#52514e">24.0 (p95 29.0)</text>
+<text x="190.0" y="187.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<rect x="200.0" y="176.0" width="122.4" height="14.0" rx="3" fill="#eb6834"><title>sdf | NDT (IMU, default) | ATE trans RMSE [mm]: 14.4 (14.3 to 14.5); Outcomes: 3 pass</title></rect>
+<line x1="321.6" y1="183.0" x2="323.2" y2="183.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="321.6" y1="179.0" x2="321.6" y2="187.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="323.2" y1="179.0" x2="323.2" y2="187.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="329.2" y="187.0" font-size="11" fill="#52514e">14.4 (14.3 to 14.5)</text>
+<rect x="490.0" y="176.0" width="58.6" height="14.0" rx="3" fill="#eb6834"><title>sdf | NDT (IMU, default) | Latency median [ms]: 29.3 (29.1 to 30.3); Latency p95 [ms]: 33.8 (33.8 to 34.3)</title></rect>
+<line x1="548.6" y1="183.0" x2="557.6" y2="183.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="557.6" y1="178.0" x2="557.6" y2="188.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="563.6" y="187.0" font-size="11" fill="#52514e">29.3 (p95 33.8)</text>
+<text x="190.0" y="205.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<rect x="200.0" y="194.0" width="117.3" height="14.0" rx="3" fill="#f2a57f"><title>sdf | NDT, no IMU | ATE trans RMSE [mm]: 13.8 (13.8 to 13.9); Outcomes: 3 pass</title></rect>
+<line x1="317.3" y1="201.0" x2="318.1" y2="201.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="317.3" y1="197.0" x2="317.3" y2="205.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="318.1" y1="197.0" x2="318.1" y2="205.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="324.1" y="205.0" font-size="11" fill="#52514e">13.8 (13.8 to 13.9)</text>
+<rect x="490.0" y="194.0" width="56.4" height="14.0" rx="3" fill="#f2a57f"><title>sdf | NDT, no IMU | Latency median [ms]: 28.2 (27.9 to 28.3); Latency p95 [ms]: 34.4 (34.2 to 34.5)</title></rect>
+<line x1="546.4" y1="201.0" x2="558.8" y2="201.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="558.8" y1="196.0" x2="558.8" y2="206.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="564.8" y="205.0" font-size="11" fill="#52514e">28.2 (p95 34.4)</text>
+<text x="16.0" y="233.0" font-size="12" font-weight="600" fill="#0b0b0b">dump_pcd</text>
+<text x="190.0" y="251.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<rect x="200.0" y="240.0" width="99.4" height="14.0" rx="3" fill="#2a78d6"><title>dump_pcd | glim_localization | ATE trans RMSE [mm]: 11.7; Outcomes: 3 pass</title></rect>
+<text x="305.4" y="251.0" font-size="11" fill="#52514e">11.7</text>
+<rect x="490.0" y="240.0" width="75.4" height="14.0" rx="3" fill="#2a78d6"><title>dump_pcd | glim_localization | Latency median [ms]: 37.7 (37.5 to 37.8); Latency p95 [ms]: 43.7 (42.9 to 44.0)</title></rect>
+<line x1="565.4" y1="247.0" x2="577.4" y2="247.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="577.4" y1="242.0" x2="577.4" y2="252.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="583.4" y="251.0" font-size="11" fill="#52514e">37.7 (p95 43.7)</text>
+<text x="190.0" y="269.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<rect x="200.0" y="258.0" width="100.3" height="14.0" rx="3" fill="#8ab4ea"><title>dump_pcd | glim_localization (GPU) | ATE trans RMSE [mm]: 11.8 (11.7 to 11.8); Outcomes: 3 pass</title></rect>
+<line x1="299.4" y1="265.0" x2="300.3" y2="265.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="299.4" y1="261.0" x2="299.4" y2="269.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="300.3" y1="261.0" x2="300.3" y2="269.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="306.3" y="269.0" font-size="11" fill="#52514e">11.8 (11.7 to 11.8)</text>
+<rect x="490.0" y="258.0" width="49.0" height="14.0" rx="3" fill="#8ab4ea"><title>dump_pcd | glim_localization (GPU) | Latency median [ms]: 24.5 (24.5 to 24.7); Latency p95 [ms]: 29.3 (28.9 to 29.6)</title></rect>
+<line x1="539.0" y1="265.0" x2="548.6" y2="265.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="548.6" y1="260.0" x2="548.6" y2="270.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="554.6" y="269.0" font-size="11" fill="#52514e">24.5 (p95 29.3)</text>
+<text x="190.0" y="287.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<rect x="200.0" y="276.0" width="151.3" height="14.0" rx="3" fill="#eb6834"><title>dump_pcd | NDT (IMU, default) | ATE trans RMSE [mm]: 17.8 (17.7 to 17.8); Outcomes: 3 pass</title></rect>
+<line x1="350.4" y1="283.0" x2="351.3" y2="283.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="350.4" y1="279.0" x2="350.4" y2="287.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="351.3" y1="279.0" x2="351.3" y2="287.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="357.3" y="287.0" font-size="11" fill="#52514e">17.8 (17.7 to 17.8)</text>
+<rect x="490.0" y="276.0" width="55.2" height="14.0" rx="3" fill="#eb6834"><title>dump_pcd | NDT (IMU, default) | Latency median [ms]: 27.6 (27.3 to 27.9); Latency p95 [ms]: 30.8 (30.5 to 31.4)</title></rect>
+<line x1="545.2" y1="283.0" x2="551.6" y2="283.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="551.6" y1="278.0" x2="551.6" y2="288.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="557.6" y="287.0" font-size="11" fill="#52514e">27.6 (p95 30.8)</text>
+<text x="190.0" y="305.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<rect x="200.0" y="294.0" width="149.6" height="14.0" rx="3" fill="#f2a57f"><title>dump_pcd | NDT, no IMU | ATE trans RMSE [mm]: 17.6; Outcomes: 3 pass</title></rect>
+<text x="355.6" y="305.0" font-size="11" fill="#52514e">17.6</text>
+<rect x="490.0" y="294.0" width="51.6" height="14.0" rx="3" fill="#f2a57f"><title>dump_pcd | NDT, no IMU | Latency median [ms]: 25.8 (25.7 to 26.0); Latency p95 [ms]: 31.0 (30.7 to 31.0)</title></rect>
+<line x1="541.6" y1="301.0" x2="552.0" y2="301.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="552.0" y1="296.0" x2="552.0" y2="306.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="558.0" y="305.0" font-size="11" fill="#52514e">25.8 (p95 31.0)</text>
+<text x="16.0" y="333.0" font-size="12" font-weight="600" fill="#0b0b0b">dump</text>
+<text x="190.0" y="351.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
+<rect x="200.8" y="340.8" width="116.6" height="12.5" rx="2" fill="#fcfcfb" stroke="#2a78d6" stroke-width="1.5" stroke-dasharray="3 2"><title>dump | S (glim) | ATE trans RMSE [mm]: 13.9 (13.8 to 13.9); Outcomes: 3 pass</title></rect>
+<line x1="317.3" y1="347.0" x2="318.1" y2="347.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="317.3" y1="343.0" x2="317.3" y2="351.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="318.1" y1="343.0" x2="318.1" y2="351.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="324.1" y="351.0" font-size="11" fill="#52514e">13.9: another session *</text>
+<text x="206.0" y="368.0" font-size="11" fill="#52514e"><title>dump | glim_localization | ATE trans RMSE [mm]: not given; Outcomes: 1 pass, 2 incomplete: transport loss</title>this session: 2 of 3 incomplete, no value</text>
+<rect x="490.0" y="340.0" width="124.2" height="14.0" rx="3" fill="#2a78d6"><title>dump | glim_localization | Latency median [ms]: 62.1 (60.6 to 63.2); Latency p95 [ms]: 77.0 (76.5 to 79.0)</title></rect>
+<line x1="614.2" y1="347.0" x2="644.0" y2="347.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="644.0" y1="342.0" x2="644.0" y2="352.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="650.0" y="351.0" font-size="11" fill="#52514e">62.1 (p95 77.0)</text>
+<text x="190.0" y="385.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization (GPU)</text>
+<rect x="200.0" y="374.0" width="117.3" height="14.0" rx="3" fill="#8ab4ea"><title>dump | glim_localization (GPU) | ATE trans RMSE [mm]: 13.8; Outcomes: 3 pass</title></rect>
+<text x="323.3" y="385.0" font-size="11" fill="#52514e">13.8</text>
+<rect x="490.0" y="374.0" width="51.6" height="14.0" rx="3" fill="#8ab4ea"><title>dump | glim_localization (GPU) | Latency median [ms]: 25.8 (25.6 to 26.0); Latency p95 [ms]: 30.2 (30.0 to 30.9)</title></rect>
+<line x1="541.6" y1="381.0" x2="550.4" y2="381.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="550.4" y1="376.0" x2="550.4" y2="386.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="556.4" y="385.0" font-size="11" fill="#52514e">25.8 (p95 30.2)</text>
+<text x="190.0" y="403.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT (IMU, default)</text>
+<text x="206.0" y="403.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled</title>not run: NDT takes one cloud (= dump_pcd)</text>
+<text x="496.0" y="403.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled</title>not run</text>
+<text x="190.0" y="421.0" font-size="12" fill="#0b0b0b" text-anchor="end">NDT, no IMU</text>
+<text x="206.0" y="421.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled</title>not run: NDT takes one cloud (= dump_pcd)</text>
+<text x="496.0" y="421.0" font-size="11" fill="#52514e"><title>dump | NDT (IMU, default) and no IMU | Outcomes: not run: NDT takes one point cloud, not a GLIM map directory; the dump_pcd rows are its cloud, exported and compiled</title>not run</text>
+<line x1="200.0" y1="116.0" x2="200.0" y2="428.0" stroke="#52514e" stroke-width="1"/>
+<line x1="490.0" y1="116.0" x2="490.0" y2="428.0" stroke="#52514e" stroke-width="1"/>
+<text x="16.0" y="490.0" font-size="11" fill="#52514e">* Outlined: glim_localization on dump in the later Scan loss arms session (arm S, the shipped settings),</text>
+<text x="16.0" y="505.0" font-size="11" fill="#52514e">13.9 mm (13.8 to 13.9), 3 pass. This session has no ATE for that cell: 1 pass, 2 incomplete. Latency: this session.</text>
+</svg>

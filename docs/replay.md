@@ -121,7 +121,8 @@ py scripts/evaluate.py --est /ws/out/run/traj_localization.txt --gt /ws/out/data
   - The value must be finite and at most 1e9 s (about 32 years). The option is refused for relative per-point times, `--time-mode relative`, and clouds without a time field.
   - The offset is printed, and `meta.json` records it under `conversion.point_clock_offset`: `source` (`given` or `estimated`), `offset_ns`, `offset_s`, `estimated_from_frame`, `definition` (`header clock = point clock + offset`), and the residual as min, median and max (`residual_s`). Without the option the field is `null`.
 - Wheel odometry (optional): `--wheel-odom-topic` writes the twist of a `nav_msgs/Odometry` topic to `wheel_odom.csv`, as the ROS nodes take it. Messages with another `child_frame_id` than `--wheel-odom-child-frame` (default `base_link`, the base of `wheel_odom_T_imu_base`; `''` accepts any), a zero stamp or a non-finite value are excluded. `--wheel-odom-time-offset` is added to the header stamps. `meta.json` records the topic, the frame, the offset and the counts under `conversion.wheel_odom`. No usable message is an error. Replay it with `--wheel-odom on` and a config whose `wheel_odom_T_imu_base` is set for your robot.
-- `glim_localization_replay`: `--init-pose` is `T_world_imu` in the map frame. Other options: `--init-vel`, `--start`, `--end`, `--max-frames`, `--max-imu-gap` (default 0.05 s), `--on-imu-gap abort|reset`, `--min-tracking-ratio` (default 0.9), `--wheel-odom on|off` (feed `wheel_odom.csv`; default: `wheel_odom_enabled` of the config). Outputs: `traj_localization.txt` (TUM), `frames.csv`, `summary.json`, `replay_args.json`. Exit codes: 0 ok, 1 runtime failure (including LOST or a low tracking ratio), 2 bad arguments, config, map or initial pose, 3 invalid dataset (including IMU gaps), 4 no pose.
+- `glim_localization_replay`: `--init-pose` is `T_world_imu` in the map frame. Other options: `--init-vel`, `--start`, `--end`, `--max-frames`, `--max-imu-gap` (default 0.05 s), `--on-imu-gap abort|reset`, `--min-tracking-ratio` (default 0.9), `--wheel-odom on|off` (feed `wheel_odom.csv`; default: `wheel_odom_enabled` of the config). Outputs: `traj_localization.txt` (TUM), `frames.csv`, `bias.csv`, `summary.json`, `replay_args.json`. Exit codes: 0 ok, 1 runtime failure (including LOST or a low tracking ratio), 2 bad arguments, config, map or initial pose, 3 invalid dataset (including IMU gaps), 4 no pose.
+  - IMU bias: `bias.csv` has the header `stamp_ns,acc_x,acc_y,acc_z,gyro_x,gyro_y,gyro_z` and one row per estimated frame (the frames of `traj_localization.txt`), with the bias of the estimate that `insert_frame` returned for that frame: accelerometer in m/s^2, then gyro in rad/s, 17 significant digits. It is the smoother's estimate at that frame, not a later smoothed value. `stamp_ns` is the `frames.csv` stamp, so the two files join on it. It is always written, like the other outputs, so a bias.csv from an earlier run in the same directory never survives; `frames.csv` is unchanged.
   - Map conditioning (CPU config only, off by default): with `"record_map_conditioning": true`, `frames.csv` gets one more column at the end, `map_conditioning`. It is `lambda_min / lambda_max` of the translation block of the summed map Hessian, from fresh factors on every tile and level, linearized at the estimate of the frame. Near 0, the map holds the pose weakly along one direction (a plain corridor beyond lidar range); near 1, it holds every direction alike. It is `nan` for frames that were not estimated or had no map factor. It is recorded only: no threshold, state or estimate uses it, and the trajectory is the same with the key on or off. Each frame linearizes every map factor once more ([#205](https://github.com/atinfinity/glim_localization/issues/205)).
 
     > [!NOTE]
@@ -153,6 +154,37 @@ env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/replay_drop.py <dataset> --out <new d
 > Because the point files are hard links, writing to one of them in place also changes the source. Copy the dataset first if you need to edit point files.
 
 To check the effect of a dropout, replay the derived dataset with `--on-imu-gap reset` (see the IMU gap rules in [DESIGN.md](DESIGN.md#65-offline-replay-phase-4)).
+
+## IMU offsets
+
+`scripts/replay_imu_offset.py` derives a replay dataset whose IMU has a constant offset added to one or more channels, for example to see how the estimated bias (`bias.csv` of the replay) follows a known bias. It needs no ROS and no numpy.
+
+```bash
+env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/replay_imu_offset.py <dataset> --out <new dataset> --offset CHANNEL=VALUE [--offset CHANNEL=VALUE]...
+```
+
+- `CHANNEL` is an `imu.csv` column: `acc_x`, `acc_y`, `acc_z` (m/s^2) or `gyro_x`, `gyro_y`, `gyro_z` (rad/s), in the IMU frame of the dataset. `--offset acc_x=0.2 --offset gyro_z=-0.01` adds 0.2 m/s^2 to every `acc_x` and -0.01 rad/s to every `gyro_z`. Each channel at most once.
+- Only the offset columns are rewritten, as float64 sums with 17 significant digits; stamps and the other columns keep their text. All frames and IMU samples are kept.
+- The output is built as by `replay_drop.py`, with the same checks of the source: point files are hard links, `imu.csv` is written new, all other files are copied (the same warning on hard links applies). `meta.json` gets an `imu_offset` record: the offset of every channel (0 for the others), the units, `num_imu` and the sha256 of the source dataset. Offsetting a derived dataset again keeps the earlier record under `previous`; the offsets add up in `imu.csv`. Each record holds only the offset of its own step, so the total offset of a dataset is the sum over the record and its `previous` chain. Other records of `meta.json` (such as `drop` of `replay_drop.py`) are kept.
+- No `--offset`, an unknown or repeated channel, an offset of 0 or a non-finite one, a sum that is not finite, a source that fails the checks, an existing output and an output inside the source are errors (exit 2).
+
+### Bias offset runs
+
+`scripts/bias_offset_eval.sh` runs the fixed table of injected IMU offsets of [#99](https://github.com/atinfinity/glim_localization/issues/99) by repeating a finished replay on derived datasets and configs (inside the container, never in CI):
+
+```bash
+scripts/bias_offset_eval.sh R /ws/out/odyssey/eval/query/replay_1 /ws/out/odyssey/eval/query/align/traj_gt_map.txt /ws/out/bias_R
+scripts/bias_offset_eval.sh O /ws/out/smoke_os1_128/run/replay_heldout /ws/out/smoke_os1_128/cache/map_full/traj_glim.txt /ws/out/bias_O
+```
+
+- Every run repeats the argv of the base run's `replay_args.json` with another `--data`, `--config` and `--out`, so the map, initial pose, velocity and stamps stay the same. The base must hold absolute `--data`, `--config` and `--map` paths, and the map must exist; otherwise the script stops before it writes anything.
+- A first pass builds every derived dataset, config and replay argv (`runs/<id>.argv`) and computes the gaps; any failure there, including no gap time fast enough, stops the script before the first replay. The runs follow in a second pass.
+- Suite `R`: R1-R9 are offset {none, `acc_x` +0.2 m/s^2, `gyro_z` +0.02 rad/s} x bias noise {x1, x100, x1000}; R10 repeats R1; R11/R12 set `imu_bias` in the sensors config (the file `config.json` names as `global.config_sensors`) to the acc/gyro offset; R13-R18 are {none, acc} x noise with LiDAR gaps. Suite `O`: no offset, x1/x100/x1000. The noise factor multiplies both `imu_bias_noise_acc` and `imu_bias_noise_gyro` of a copy of the base config.
+- Gaps: `replay_drop.py --drop-frames` at `GAP_TIMES` (default 60, 100, 140 s) of `GAP_FRAMES` (default 5, 10, 5) frames. A time where the ground truth moves at 2 m/s or less over the next second moves on by 10 s, before any run. Two gaps that land within 1 s of each other are an error; they are not moved again.
+- Outputs: `inputs.txt` (commit, sha256 of the dataset, config, ground truth, replay binary and map, and the gaps), `runs/<id>/` with `eval.json` of `evaluate.py --settle <s>` (`BIAS_EVAL_SETTLE`; default 3 for suite `R` as in `odyssey_eval.sh`, 0 for suite `O` as in the `smoke_os1_128.sh` ATE gate), `runs/<id>.status` with the replay and `evaluate.py` exit codes, `summary.tsv` and `summary.json`: the replay exit code, the `evaluate.py` exit code, whether the run finished (`summary.json` written), ATE translation and rotation rmse, RPE (1 m) rmse, frame and state counts, the bias share at the end, (bias of the offset run - bias of the no-offset run with the same noise and gaps) / offset from the last row of `bias.csv`, and the max translation error in the 1 s after each gap.
+- The summary lists the runs that did not finish (a replay or `evaluate.py` exit code other than 0, or no `summary.json`; a LOST frame stops a replay with exit 1, and its ATE covers only the frames before it).
+- Suite `R` prints the void checks of the rule: R10 against R1 (0.001 m ATE, equal counts), R1 within 0.30-0.36 m ATE and 1911 estimated frames, the `imu.csv` mean difference equal to the offset within 1e-6 (acc and gyro against the base, gap+acc against the gap dataset), and R11/R12 within 0.005 m ATE of R1. Suite `O` checks that each run estimates 302 of 302 frames. They are reported only; every run is made once and the output directory must be new.
+- `DRY_RUN=1` prints the commands and writes only the configs and argv files.
 
 ## Independent traversals (Odyssey)
 

@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.5.0](https://github.com/atinfinity/glim_localization/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### Features
+
+* **replay:** write the IMU bias and add an IMU offset tool ([#99](https://github.com/atinfinity/glim_localization/issues/99)) ([06b291e](https://github.com/atinfinity/glim_localization/commit/06b291ecc07a4266b359529707d6ae6a2a51c9ef))
+* **scripts:** add bias_offset_eval.sh for the injected IMU offset runs ([#99](https://github.com/atinfinity/glim_localization/issues/99)) ([147f800](https://github.com/atinfinity/glim_localization/commit/147f800a278f8980809ff58b882785cc297925d2))
+* **scripts:** add bias_offset_eval.sh for the injected IMU offset runs of [#99](https://github.com/atinfinity/glim_localization/issues/99) ([9552f44](https://github.com/atinfinity/glim_localization/commit/9552f44454ed7dd37c02c763eaa7ab186a43a625))
+
+
+### Bug Fixes
+
+* **scripts:** build all inputs before the first bias offset run and record exit codes ([ee3c005](https://github.com/atinfinity/glim_localization/commit/ee3c005377e7073bdc3ee909f6009ee1c9272495))
+
+## [0.4.0](https://github.com/atinfinity/glim_localization/compare/v0.3.0...v0.4.0) (2026-12-04)
+
+
+### Features
+
+* **odometry:** record the map conditioning ratio per frame ([69045bd](https://github.com/atinfinity/glim_localization/commit/69045bdb5eb9e8effb0c87614ab3716073ef1c9b))
+* **odometry:** record the map conditioning ratio per frame ([7472d26](https://github.com/atinfinity/glim_localization/commit/7472d26b3ccc1b3913d5d778871ef2308e65a57a))
+* **relocalization:** name the runner-up in low score and truncated messages ([5781c5a](https://github.com/atinfinity/glim_localization/commit/5781c5a26f80c08fea5fa81b228f8b7fa651706c))
+* **scripts:** add blind.py to count TRACKING runs at a wrong pose ([6a8e87a](https://github.com/atinfinity/glim_localization/commit/6a8e87a8343fdcb123621a5fee89ab76ec7c12d3))
+* **scripts:** classify frames against a reference and sweep initial poses on OS1-128 ([559d8bf](https://github.com/atinfinity/glim_localization/commit/559d8bf1c14a1b3352c1bcd46dbe1d846afd46b9))
+* **scripts:** classify frames against a reference and sweep initial poses on OS1-128 ([5fe473f](https://github.com/atinfinity/glim_localization/commit/5fe473fabe32963823374ccc1dd914b9a4514a62)), closes [#5](https://github.com/atinfinity/glim_localization/issues/5)
+* **scripts:** run the pose sweep at start stamps and report the yaw search per stamp ([e4f78e5](https://github.com/atinfinity/glim_localization/commit/e4f78e5c5f5b67078fa1d85aafca16a1acf27286))
+* **scripts:** run the pose sweep at start stamps and report the yaw search per stamp ([036a95a](https://github.com/atinfinity/glim_localization/commit/036a95a3d742585b37d17d49cfb0a1711d953522))
+
+
+### Bug Fixes
+
+* **msgs:** do not say a TRACKING pose is trusted ([#203](https://github.com/atinfinity/glim_localization/issues/203)) ([f2008f4](https://github.com/atinfinity/glim_localization/commit/f2008f4e26f6707051dd9e74f0905ce623b0c853))
+* **odometry:** read the inlier ratio at a fixed map level ([c99ec67](https://github.com/atinfinity/glim_localization/commit/c99ec67f75b47d9f47454abfd6f0f8c23d85881f))
+* **odometry:** read the inlier ratio at a fixed map level ([ef20c26](https://github.com/atinfinity/glim_localization/commit/ef20c26b5db6b0f8872ee5e2a1757855a2a07d88)), closes [#200](https://github.com/atinfinity/glim_localization/issues/200)
+* **scripts:** hold the map cache lock and record the commit in the OS1-128 pose sweep ([5b410c2](https://github.com/atinfinity/glim_localization/commit/5b410c22f5a81f8aabe45814a8e0509f7a8e274f)), closes [#5](https://github.com/atinfinity/glim_localization/issues/5)
+* **scripts:** look up cache key modules through RPATH and RUNPATH ([fd40103](https://github.com/atinfinity/glim_localization/commit/fd4010315d1c72427186774953f480419dd038e6))
+* **scripts:** look up cache key modules through RPATH and RUNPATH ([6a763c2](https://github.com/atinfinity/glim_localization/commit/6a763c2d391872a5ff4608cd5e4544d26be61c73))
+* **scripts:** match only the search line and report its runner-up ([485a807](https://github.com/atinfinity/glim_localization/commit/485a80784848568e65c5f94341af4093afd8e851))
+* **scripts:** pin the localization build and check the cache before locking it in the sweep ([25281dd](https://github.com/atinfinity/glim_localization/commit/25281dd49596aadf3c5f0ae7606d626935417bd6)), closes [#5](https://github.com/atinfinity/glim_localization/issues/5)
+* **scripts:** read the accepted search from the log, void unknown exits and gate A1 in frame_signals ([7e9474a](https://github.com/atinfinity/glim_localization/commit/7e9474a459e49fd2f09b3884b164fc19ba36bcd4)), closes [#5](https://github.com/atinfinity/glim_localization/issues/5)
+* **scripts:** show only exact_nosearch and the gate when A1 is void ([3d9f318](https://github.com/atinfinity/glim_localization/commit/3d9f3184511dccbfebc51bf0e0c35f682a762edf)), closes [#5](https://github.com/atinfinity/glim_localization/issues/5)
+
 ## [0.3.0](https://github.com/atinfinity/glim_localization/compare/v0.2.0...v0.3.0) (2026-12-03)
 
 

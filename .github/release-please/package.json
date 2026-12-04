@@ -1,0 +1,8 @@
+{
+  "name": "glim-localization-release-please",
+  "private": true,
+  "description": "Pins the release-please CLI that .github/workflows/release-please.yml runs.",
+  "dependencies": {
+    "release-please": "17.12.0"
+  }
+}
