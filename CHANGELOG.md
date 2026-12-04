@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/atinfinity/glim_localization/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### Features
+
+* **replay:** write the IMU bias and add an IMU offset tool ([#99](https://github.com/atinfinity/glim_localization/issues/99)) ([06b291e](https://github.com/atinfinity/glim_localization/commit/06b291ecc07a4266b359529707d6ae6a2a51c9ef))
+* **scripts:** add bias_offset_eval.sh for the injected IMU offset runs ([#99](https://github.com/atinfinity/glim_localization/issues/99)) ([147f800](https://github.com/atinfinity/glim_localization/commit/147f800a278f8980809ff58b882785cc297925d2))
+* **scripts:** add bias_offset_eval.sh for the injected IMU offset runs of [#99](https://github.com/atinfinity/glim_localization/issues/99) ([9552f44](https://github.com/atinfinity/glim_localization/commit/9552f44454ed7dd37c02c763eaa7ab186a43a625))
+
+
+### Bug Fixes
+
+* **scripts:** build all inputs before the first bias offset run and record exit codes ([ee3c005](https://github.com/atinfinity/glim_localization/commit/ee3c005377e7073bdc3ee909f6009ee1c9272495))
+
 ## [0.4.0](https://github.com/atinfinity/glim_localization/compare/v0.3.0...v0.4.0) (2026-12-04)
 
 
