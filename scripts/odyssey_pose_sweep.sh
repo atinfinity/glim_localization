@@ -10,7 +10,8 @@
 # Every run is odyssey_eval.sh <run> with <run> = <name>.<start>.<case>_<mode>, a config with record_map_conditioning true
 # and init_yaw_search as the mode (LOCALIZATION_CONFIG), threads and the rest as shipped; REPLAYS, INIT_OFFSET and
 # INIT_PERTURB are set here. A failing run does not stop the sweep. Output in <eval out>/<name>/ (must be new): align/,
-# config_search_{false,true}/, <label>.log of each run, sweep_meta.json (git commit, dirty tree, starts, runs) and
+# config_search_{false,true}/, <label>.log of each run, sweep_meta.json (git commit, dirty tree, starts, runs,
+# and REPLAY_ARGS, SETTLE and T_LIDAR_IMU, which every run inherits; null if unset) and
 # runs.tsv (label, replay directory, start, stamp, s, yaw, INIT_PERTURB, init_yaw_search, odyssey_eval.sh exit). The
 # frame_signals.py arguments are LABEL=DIR of runs.tsv: awk -F'\t' 'NR > 1 { print $1 "=" $2 }' runs.tsv
 set -euo pipefail
@@ -79,9 +80,10 @@ else
   dirty=unknown
 fi
 py - "${sweep}/sweep_meta.json" "${commit}" "${dirty}" "${SWEEP_STARTS}" "$(cut -d ' ' -f 1 <<< "${plan}")" <<'PY'
-import json, sys
+import json, os, sys
 path, commit, dirty, starts, runs = sys.argv[1:6]
 meta = {"commit": commit, "dirty": {"true": True, "false": False}.get(dirty, dirty), "starts": starts.split(), "runs": runs.split()}
+meta["inherited"] = {name: os.environ.get(name) for name in ("REPLAY_ARGS", "SETTLE", "T_LIDAR_IMU")}
 open(path, "w").write(json.dumps(meta, indent=2) + "\n")
 PY
 for search in false true; do
