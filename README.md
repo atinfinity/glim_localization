@@ -57,6 +57,8 @@ ros2 launch glim_localization_ros2 localization.launch.py map_path:=/ws/out/map
 
 The step-by-step guide, including real bags and setting the initial pose, is [docs/getting_started.md](docs/getting_started.md).
 
+Whether to load a GLIM dump or a PCD map, and which one to keep, is in [Which map to keep](docs/getting_started.md#which-map-to-keep).
+
 ## Documentation
 
 The pages below are also published as a project site: <https://atinfinity.github.io/glim_localization/>.
