@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 import sys
 
 import pytest
@@ -198,7 +199,8 @@ def test_along_and_cross_track(tmp_path):
     assert [frames[i][k] for i in (0, 10, 20) for k in ("along", "cross")] == pytest.approx([0.8, 0.6, 0.4, 0.2, 0.0, 1.0])
 
 
-@pytest.mark.parametrize("extra", [("--right-pos", "1.0"), ("--gate-from", "0"), ("--tunnel", "1", "2"), ("--tunnel", "1", "2", "--gate-from", "0", "--tail-frames", "3")])
+@pytest.mark.parametrize("extra", [("--right-pos", "1.0"), ("--gate-from", "0"), ("--tunnel", "1", "2"), ("--tunnel", "1", "2", "--gate-from", "0", "--tail-frames", "3"),
+                                   *[TUNNEL[:i] + TUNNEL[i + 2:] for i in (3, 7, 9)]])  # --gate-run, --right-pos or --gate-ate left out
 def test_tunnel_options(tmp_path, capsys, extra):
     with pytest.raises(SystemExit) as exit_info:
         report(tmp_path, capsys, [("exact_nosearch", RIGHT)], extra)
@@ -222,6 +224,8 @@ def test_tunnel_report(tmp_path, capsys):
     assert "right TRACKING frames 120, blind frames 60, blind runs 1: s4_nosearch@in" in inside
     assert "CRITERION S_in: undetermined (1 blind runs < 2; 60 blind frames < 100)\n" in out
     assert "interquartile" not in out
+    pooled = out.split("right TRACKING frames, pooled:\n")[1].splitlines()[0]  # rule D: p25 and p75 too
+    assert re.fullmatch(r"    inlier_ratio n=\d+ nan=0: " + ", ".join(f"{k} [0-9.]+" for k in ("min", "p1", "p5", "p25", "median", "p75", "p95", "p99", "max")), pooled), pooled
     assert "right TRACKING frames 180, blind frames 0" in out.split("## Outside the tunnel")[1]
     assert "exact_nosearch@out inside: estimated frames 60, nan 0, below 0.03: 0 of 60" in out
     assert "exact_nosearch@out outside: estimated frames 60" in out and "near_nosearch@out inside" not in out
@@ -242,6 +246,11 @@ def test_tunnel_report(tmp_path, capsys):
     ((RIGHT, 0, "", N, 0.0, 2), (), "VOID: exact_nosearch@out estimated 58 of 60 rows from 0.0 s to 6.0 s, right 58 of 60 (96.7 %)"),  # a row without a pose
     (lambda i: (0.5, 0.0, "TRACKING", 0.9, 0.01, 0.2), ("--gate-ate", "0.5"), "VOID: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0 s, right 60 of 60 (100.0 %), ATE rmse 0.5000 m"),
     ((RIGHT, 134), (), "VOID: exact_nosearch@out estimated 60 of 60"),
+    ((RIGHT, 1, "frame 39: exact_nosearch@out is LOST\n", 40), (), "VOID: exact_nosearch@out estimated 40 of 40 rows from 0.0 s to 6.0 s, right 40 of 40 (100.0 %), ATE rmse 0.0000 m, rows do not cover"),  # LOST at 3.9 s
+    ((lambda i: (0.0, 0.0, "TRACKING", 0.9, 0.01, 0.2, 2.0), 0, "", N - 20, 2.0), (), "VOID: exact_nosearch@out estimated 40 of 40 rows from 0.0 s to 6.0 s"),  # starts at 2 s, after --gate-from
+    ((RIGHT, 0, "", N, 0.0), ("--gate-from", "0.1000005"), "passes: exact_nosearch@out estimated 59 of 59 rows from 0.1000005 s"),  # within 1 us of a frame: in
+    ((RIGHT, 0, "", N, 0.0), ("--tunnel", "6.0000005", "11.9"), "passes: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0000005 s"),  # frame at T_IN: not in the gate
+    (lambda i: (5.0 if i < 10 else 0.0, 0.0, "TRACKING", 0.9, 0.01, 0.2), ("--gate-from", "1"), "passes: exact_nosearch@out estimated 50 of 50"),  # wrong before --gate-from
     (None, (), "VOID: exact_nosearch@out is missing"),
 ])
 def test_tunnel_gate(tmp_path, capsys, exact, extra, gate):

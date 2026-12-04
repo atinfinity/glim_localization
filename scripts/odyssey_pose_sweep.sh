@@ -4,7 +4,7 @@
 #   SWEEP_STARTS="out=<stamp> in=<stamp>" scripts/odyssey_pose_sweep.sh <map run dataset> <query run dataset> <eval out> <name>
 # SWEEP_STARTS (required): NAME=STAMP pairs, the query stamp [s] of each start; the replay starts at the first frame at or
 # after it. The initial pose is the query GT pose there in the map frame, moved by s along the reference direction of travel
-# at the stamp (frame_signals.heading on <eval out>/<name>/align/traj_gt_map.txt, the fit odyssey_eval.sh makes too) and
+# at the first frame at or after the stamp (frame_signals.heading on <eval out>/<name>/align/traj_gt_map.txt, the fit odyssey_eval.sh makes too) and
 # turned by yaw about the map z axis: INIT_PERTURB "s*hx s*hy yaw". A start with no direction of travel fails.
 # SWEEP_RUNS (optional): the runs to make, <case>_<nosearch|search>@<start> (default all).
 # Every run is odyssey_eval.sh <run> with <run> = <name>.<start>.<case>_<mode>, a config with record_map_conditioning true
@@ -60,7 +60,8 @@ for start, stamp in pairs:
     offset = decimal.Decimal(stamp) - decimal.Decimal(frames[0]) / 10**9
     if offset < 0 or decimal.Decimal(stamp) > decimal.Decimal(frames[-1]) / 10**9:
         sys.exit(f"start {start}: {stamp} s is outside the query frames")
-    h = fs.heading(ref, ref_ts, float(stamp))
+    first = next(f for f in frames if decimal.Decimal(f) >= decimal.Decimal(stamp) * 10**9)  # the frame the replay starts at
+    h = fs.heading(ref, ref_ts, first * 1e-9)
     if h is None:
         sys.exit(f"start {start}: the reference moved less than {fs.HEADING_MIN_M} m in {2 * fs.HEADING_S} s around {stamp} s; no direction of travel")
     for case, s, yaw in cases:

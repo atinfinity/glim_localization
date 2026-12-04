@@ -46,6 +46,11 @@ SIGNALS = ("inlier_ratio", "residual", "map_conditioning")
 GATE_RUN, GATE_ATE_M = "exact_nosearch", 0.05
 HEADING_S, HEADING_MIN_M = 0.5, 0.1
 PCTS = (("min", 0), ("p1", 1), ("p5", 5), ("median", 50), ("p95", 95), ("p99", 99), ("max", 100))
+# The tunnel rule (D) also asks for p25 and p75; the default report keeps PCTS so the OS1-128 report is unchanged.
+PCTS_TUNNEL = PCTS[:3] + (("p25", 25),) + PCTS[3:4] + (("p75", 75),) + PCTS[4:]
+# Tunnel rule stamps are decimal seconds read from the scans and may equal a frame stamp; int(ns) * 1e-9 can land just
+# below it, so the limits are compared with this tolerance (frames are 0.1 s apart). FRAME_S: one LiDAR period.
+STAMP_EPS_S, FRAME_S = 1e-6, 0.1
 
 
 def percentile(values, q):
@@ -138,13 +143,13 @@ def fmt_share(k, n):
     return f"{k} of {n} ({100.0 * k / n:.1f} %)" if n else "0 of 0"
 
 
-def stats(frames, signal):
+def stats(frames, signal, pcts=PCTS):
     v = [f[signal] for f in frames if math.isfinite(f[signal])]
     head = f"{signal} n={len(v)} nan={len(frames) - len(v)}"
-    return head + (": " + ", ".join(f"{k} {percentile(v, q):.6g}" for k, q in PCTS) if v else "")
+    return head + (": " + ", ".join(f"{k} {percentile(v, q):.6g}" for k, q in pcts) if v else "")
 
 
-def section(title, runs, rotation=True, settle=False, verdict=False, right_pos=RIGHT_POS_M, min_right=S_MIN_RIGHT, iqr=True):
+def section(title, runs, rotation=True, settle=False, verdict=False, right_pos=RIGHT_POS_M, min_right=S_MIN_RIGHT, iqr=True, pcts=PCTS):
     """Classes, statistics and zero-flag shares under one definition; returns the S verdict if asked."""
     print(f"\n## {title}\n")
     right, blind = {}, {}
@@ -162,9 +167,9 @@ def section(title, runs, rotation=True, settle=False, verdict=False, right_pos=R
     for name, group in (("right TRACKING", right), ("blind", blind)):
         print(f"\n{name} frames, pooled:")
         for s in SIGNALS:
-            print("    " + stats([f for label in sorted(group) for f in group[label]], s))
+            print("    " + stats([f for label in sorted(group) for f in group[label]], s, pcts))
         for label, s in ((label, s) for label in sorted(group) for s in SIGNALS):
-            print(f"  {label}: " + stats(group[label], s))
+            print(f"  {label}: " + stats(group[label], s, pcts))
     bound = {s: [f[s] for f in pool_right if math.isfinite(f[s])] for s in SIGNALS}
     ratio_min, residual_max, cond_min = (f(bound[k], default=None) for f, k in ((min, "inlier_ratio"), (max, "residual"), (min, "map_conditioning")))
     if verdict and iqr:  # prediction 5 compares interquartile ranges, which the percentiles above do not give
@@ -217,14 +222,19 @@ def tunnel_report(args, ref, runs, run_line):
     """The Odyssey tunnel rule: gate E before the tunnel, inside and outside, S and S_in. Returns the exit status."""
     t_in, t_out = args.tunnel
     for f in (f for r in runs for f in r["frames"]):
-        f["inside"] = t_in <= f["ts"] <= t_out
+        f["inside"] = t_in - STAMP_EPS_S <= f["ts"] <= t_out + STAMP_EPS_S
     classes = lambda frames: [classify(f["pos"], f["rot"], True, args.right_pos) if f["pos"] is not None else None for f in frames]  # noqa: E731
     gate = next((r for r in runs if r["label"] == args.gate_run), None)
-    rows = [ok for t, ok in gate["row_ts"] if args.gate_from <= t < t_in] if gate else []
-    win = [f for f in gate["frames"] if args.gate_from <= f["ts"] < t_in] if gate else []
+    lo, hi = args.gate_from - STAMP_EPS_S, t_in - STAMP_EPS_S
+    rows = [ok for t, ok in gate["row_ts"] if lo <= t < hi] if gate else []
+    win = [f for f in gate["frames"] if lo <= f["ts"] < hi] if gate else []
     rmse, right = ate(win)[0], classes(win).count("right")
-    gate_ok = (gate is not None and not gate["void"] and len(rows) > 0 and all(rows) and right >= args.gate_right_share * len(rows)
-               and rmse is not None and rmse < args.gate_ate)
+    # The replay writes no rows after a LOST frame, so the rows must cover the window: the first within one frame period of
+    # --gate-from, and a row at or after T_IN (the run went on past the window).
+    stamps = [t for t, _ in gate["row_ts"]] if gate else []
+    covered = bool(stamps) and min(stamps) <= args.gate_from + FRAME_S + STAMP_EPS_S and max(stamps) >= hi
+    gate_ok = (gate is not None and not gate["void"] and covered and len(rows) > 0 and all(rows)
+               and right >= args.gate_right_share * len(rows) and rmse is not None and rmse < args.gate_ate)
     if gate_ok:
         print(f"# frame_signals.py, tunnel rule\n\nreference: {args.gt} ({len(ref)} poses); tunnel {t_in} to {t_out} s; right below {args.right_pos} m\n\n## Runs\n")
         print("\n".join(run_line(r) for r in runs) + "\n")
@@ -232,7 +242,7 @@ def tunnel_report(args, ref, runs, run_line):
         print(run_line(gate))
     print(f"{'Gate E: passes' if gate_ok else 'Gate E: VOID'}: {args.gate_run} " + (
         f"estimated {len(win)} of {len(rows)} rows from {args.gate_from} s to {t_in} s, right {fmt_share(right, len(rows))}, ATE rmse "
-        f"{'n/a' if rmse is None else f'{rmse:.4f} m'} (every row, {100 * args.gate_right_share:g} % right and below {args.gate_ate} m required)" if gate else "is missing"))
+        f"{'n/a' if rmse is None else f'{rmse:.4f} m'}{'' if covered else ', rows do not cover the window'} (every row, {100 * args.gate_right_share:g} % right and below {args.gate_ate} m required)" if gate else "is missing"))
     if not gate_ok:
         return 1
     valid = [r for r in runs if not r["void"]]
@@ -249,10 +259,10 @@ def tunnel_report(args, ref, runs, run_line):
                   + "); " + ", ".join(f"{c} {cls.count(c)}" for c in ("right", "between", "wrong")) + f", unpaired {cls.count(None)}; "
                   + "; ".join(f"{k}-track " + (f"median {percentile(v, 50):.3f} m, max {max(v):.3f} m" if v else "n/a") for k, v in track.items())
                   + f" ({len(fr) - cls.count(None) - len(track['along'])} paired without a heading)")
-    print(f"\nCRITERION S: {section('Rule classes (C, D), all frames', valid, verdict=True, right_pos=args.right_pos, iqr=False)}")
-    s_in = section("Inside the tunnel", part(True), verdict=True, right_pos=args.right_pos, min_right=args.min_right_in, iqr=False)
+    print(f"\nCRITERION S: {section('Rule classes (C, D), all frames', valid, verdict=True, right_pos=args.right_pos, iqr=False, pcts=PCTS_TUNNEL)}")
+    s_in = section("Inside the tunnel", part(True), verdict=True, right_pos=args.right_pos, min_right=args.min_right_in, iqr=False, pcts=PCTS_TUNNEL)
     print(f"\nCRITERION S_in: {s_in}")
-    section("Outside the tunnel, descriptive", part(False), right_pos=args.right_pos)
+    section("Outside the tunnel, descriptive", part(False), right_pos=args.right_pos, pcts=PCTS_TUNNEL)
     print(f"\n## map_conditioning, case {ITEM3_CASE} without the search (#205)\n")
     for r in valid:
         if r["label"].split("@")[0] == f"{ITEM3_CASE}_nosearch":
@@ -270,18 +280,19 @@ def main(argv=None):
     ap.add_argument("--tail-frames", type=int, help="frames in the held-out tail (default: the most frames.csv rows of any run)")
     tunnel = ap.add_argument_group("Odyssey tunnel rule (draft on #5); every option below needs --tunnel")
     tunnel.add_argument("--tunnel", nargs=2, type=float, metavar=("T_IN", "T_OUT"), help="tunnel interval, absolute stamps [s]")
-    tunnel.add_argument("--right-pos", type=float, default=RIGHT_POS_M, help=f"right below this position error [m] (default {RIGHT_POS_M})")
-    tunnel.add_argument("--gate-run", default=GATE_RUN, help=f"label of the gate E run (default {GATE_RUN})")
+    tunnel.add_argument("--right-pos", type=float, help="right below this position error [m] (required with --tunnel)")
+    tunnel.add_argument("--gate-run", help="label of the gate E run (required with --tunnel)")
     tunnel.add_argument("--gate-from", type=float, help="first stamp of the gate window [s] (required with --tunnel)")
-    tunnel.add_argument("--gate-ate", type=float, default=GATE_ATE_M, help=f"gate ATE RMSE limit [m] (default {GATE_ATE_M})")
+    tunnel.add_argument("--gate-ate", type=float, help="gate ATE RMSE limit [m] (required with --tunnel)")
     tunnel.add_argument("--gate-right-share", type=float, default=0.95, help="gate share of right rows (default 0.95)")
     tunnel.add_argument("--min-right-in", type=int, default=50, help="S_in guard: right TRACKING frames inside (default 50)")
     args = ap.parse_args(argv)
     options = ("right_pos", "gate_run", "gate_from", "gate_ate", "gate_right_share", "min_right_in")
     if args.tunnel is None and any(getattr(args, k) != ap.get_default(k) for k in options):
         ap.error("the tunnel rule options need --tunnel")
-    if args.tunnel is not None and (args.gate_from is None or args.tail_frames is not None):
-        ap.error("--tunnel needs --gate-from and takes no --tail-frames")
+    if args.tunnel is not None and (any(getattr(args, k) is None for k in ("gate_from", "right_pos", "gate_run", "gate_ate"))
+                                    or args.tail_frames is not None):
+        ap.error("--tunnel needs --gate-from, --right-pos, --gate-run and --gate-ate, and takes no --tail-frames")
     ref = read_tum(args.gt)
     ref_ts = [p[0] for p in ref]
     specs = [s.split("=", 1) if "=" in s else (os.path.basename(os.path.normpath(s)), s) for s in args.runs]
