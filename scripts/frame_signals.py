@@ -10,15 +10,20 @@ paired with the reference pose nearest in time within 0.01 s (no alignment, no s
 frame gets no class); the rotation error is the angle of the relative rotation. NaN signal values are left
 out of the statistics and never flag; percentiles interpolate linearly (numpy's default).
 
-Outcome: rejected (the log holds the initial pose search rejection, for which the replay exits 1),
-completed (exit 0), lost or low_tracking (exit 1 with that log line), else exit<N>. A run is void, and left
-out of every class, on an exit code other than 0 and 1 that is not a rejection. Pure Python, deterministic.
+Outcome: rejected (the log holds the initial pose search rejection, whatever the exit code), completed
+(exit 0), lost or low_tracking (exit 1 with that log line), else exit<N>, which is void and left out of every
+class (clarifications 1 and 2: https://github.com/atinfinity/glim_localization/issues/5#issuecomment-7411997585).
+The search is summary.json's init_search, else the accepted or rejected search line of replay.log (a LOST run
+has no summary.json). Void rule E: exact_nosearch must estimate every frame of the tail and reach an ATE RMSE
+below 0.05 m, else the report says A1 VOID and gives no S verdict. Exit 0 with an S verdict, 1 on A1 VOID.
+Pure Python, deterministic.
 """
 import argparse
 import csv
 import json
 import math
 import os
+import re
 import sys
 
 MAX_DIFF_S = 0.01
@@ -29,6 +34,7 @@ SETTLE_S = 3.0
 S_MIN_BLIND_RUNS, S_MIN_BLIND_FRAMES, S_MIN_RIGHT = 2, 100, 200
 ITEM3_LOW, ITEM3_CASE = 0.03, "exact"
 SIGNALS = ("inlier_ratio", "residual", "map_conditioning")
+GATE_RUN, GATE_ATE_M = "exact_nosearch", 0.05
 PCTS = (("min", 0), ("p1", 1), ("p5", 5), ("median", 50), ("p95", 95), ("p99", 99), ("max", 100))
 
 
@@ -75,10 +81,12 @@ def load_run(label, path, ref, ref_ts):
         return open(p, errors="replace").read() if os.path.isfile(p) else ""
     code, log = int(text("exit_code")), text("replay.log")  # exit_code is required
     rejected = next((line.strip() for line in log.splitlines() if "initial pose search" in line and "rejected the given pose" in line), None)
+    accepted = re.search(r"initial pose search \(.*?\) at \S+ s: accepted .*?with inlier ratio ([0-9.]+)", log)
     outcome = ("rejected" if rejected else "completed" if code == 0 else "lost" if code == 1 and "is LOST" in log
                else "low_tracking" if code == 1 and "below --min-tracking-ratio" in log else f"exit{code}")
-    search = json.loads(text("summary.json") or "{}").get("init_search")
-    search = f"{search['result']} score {search['score']:.4f}" if search else rejected or "none"
+    summary = json.loads(text("summary.json") or "{}").get("init_search")
+    search = (f"{summary['result']} score {summary['score']:.4f}" if summary
+              else f"accepted score {accepted.group(1)} (replay.log)" if accepted else rejected or "none")
     rows = list(csv.DictReader(open(os.path.join(path, "frames.csv")))) if os.path.isfile(os.path.join(path, "frames.csv")) else []
     est = [r for r in rows if r["result"] == "estimated"]
     traj = read_tum(os.path.join(path, "traj_localization.txt")) if est else []
@@ -96,7 +104,12 @@ def load_run(label, path, ref, ref_ts):
         fr.update({s: number(r.get(s)) for s in SIGNALS})
         frames.append(fr)
     return {"label": label, "exit": code, "outcome": outcome, "search": search, "frames": frames, "rows": len(rows),
-            "void": code not in (0, 1) and not rejected}
+            "void": outcome not in ("rejected", "completed", "lost", "low_tracking")}
+
+
+def ate(frames):
+    err = [f["pos"] for f in frames if f["pos"] is not None]
+    return (math.sqrt(sum(e * e for e in err) / len(err)) if err else None), len(err)
 
 
 def fmt_share(k, n):
@@ -159,7 +172,6 @@ def section(title, runs, rotation=True, settle=False, verdict=False):
     else:
         by = [name for name in ("ratio", "residual", "ratio OR residual") if holds[name]]
         result = f"holds (by {', '.join(by)})" if by else "does not hold"
-    print(f"\nCRITERION S: {result}")
     return result
 
 
@@ -184,6 +196,7 @@ def main(argv=None):
     ap.add_argument("runs", nargs="+", metavar="RUN", help="LABEL=DIR or DIR")
     ap.add_argument("--gt", required=True, help="reference trajectory (TUM, T_world_imu): GLIM's traj_glim.txt")
     ap.add_argument("--plot-dir", help="write the item 3 plots (SVG) here")
+    ap.add_argument("--tail-frames", type=int, help="frames in the held-out tail (default: the most frames.csv rows of any run)")
     args = ap.parse_args(argv)
     ref = read_tum(args.gt)
     ref_ts = [p[0] for p in ref]
@@ -195,19 +208,29 @@ def main(argv=None):
     for r in runs:
         fr = r["frames"]
         states = ", ".join(f"{s} {sum(1 for f in fr if f['state'] == s)}" for s in ("TRACKING", "DEGRADED", "LOST"))
-        err = [f["pos"] for f in fr if f["pos"] is not None]
-        ate = f"{math.sqrt(sum(e * e for e in err) / len(err)):.4f} m over {len(err)} paired" if err else "n/a"
+        rmse, paired = ate(fr)
         print(f"{r['label']}: outcome {r['outcome']}{' (VOID)' if r['void'] else ''}, exit {r['exit']}, search {r['search']}; "
-              f"estimated {len(fr)} of {r['rows']} rows ({states}); ATE rmse {ate}")
+              f"estimated {len(fr)} of {r['rows']} rows ({states}); ATE rmse "
+              + (f"{rmse:.4f} m over {paired} paired" if paired else "n/a"))
+    tail = args.tail_frames if args.tail_frames is not None else max((r["rows"] for r in runs), default=0)
+    gate = next((r for r in runs if r["label"] == GATE_RUN), None)
+    rmse = ate(gate["frames"])[0] if gate else None
+    gate_ok = gate is not None and not gate["void"] and tail > 0 and len(gate["frames"]) == gate["rows"] == tail and rmse is not None and rmse < GATE_ATE_M
+    print(f"\n{'A1 gate (E): passes' if gate_ok else 'A1 VOID'}: {GATE_RUN} " + (
+        f"estimated {len(gate['frames'])} of {tail} tail frames ({gate['rows']} rows; tail from "
+        f"{'--tail-frames' if args.tail_frames is not None else 'the most frames.csv rows of any run'}), ATE rmse "
+        f"{'n/a' if rmse is None else f'{rmse:.4f} m'} (below {GATE_ATE_M} m required)" if gate else "is missing"))
     valid = [r for r in runs if not r["void"]]
     result = section("Rule classes (B, C, D)", valid, verdict=True)
-    section(f"Secondary, descriptive: right frames at or after {SETTLE_S:g} s from the first frame of the run", valid, settle=True)
+    if gate_ok:
+        print(f"\nCRITERION S: {result}")
+    section(f"Secondary, descriptive: right frames at or after {SETTLE_S:g} s from the first frames.csv row of the run", valid, settle=True)
     section("Secondary, descriptive: position-only classes (#203)", valid, rotation=False)
     print(f"\n## Item 3: map_conditioning, case {ITEM3_CASE}\n")
     for r in valid:
         if r["label"].split("_")[0] == ITEM3_CASE:
             item3(r, args.plot_dir)
-    return 0 if result else 1
+    return 0 if gate_ok else 1
 
 
 if __name__ == "__main__":
