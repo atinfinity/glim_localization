@@ -191,6 +191,13 @@ def test_heading_is_the_direction_of_travel():
     assert fs.heading(still, [p[0] for p in still], 1.0) is None
 
 
+def test_along_and_cross_track(tmp_path):
+    ref = [(i / 10, i / 10 * 0.6, i / 10 * 0.8, 0, 0, 0, 0, 1) for i in range(30)]  # 1 m/s along (0.6, 0.8)
+    write_run(tmp_path / "r", lambda i: (1.0, 0.0, "TRACKING", 0.9, 0.01, 0.2), n=30)  # poses at (t, 1): error (0.4 t, 1 - 0.8 t)
+    frames = fs.load_run("r", str(tmp_path / "r"), ref, [p[0] for p in ref])["frames"]
+    assert [frames[i][k] for i in (0, 10, 20) for k in ("along", "cross")] == pytest.approx([0.8, 0.6, 0.4, 0.2, 0.0, 1.0])
+
+
 @pytest.mark.parametrize("extra", [("--right-pos", "1.0"), ("--gate-from", "0"), ("--tunnel", "1", "2"), ("--tunnel", "1", "2", "--gate-from", "0", "--tail-frames", "3")])
 def test_tunnel_options(tmp_path, capsys, extra):
     with pytest.raises(SystemExit) as exit_info:
@@ -218,6 +225,7 @@ def test_tunnel_report(tmp_path, capsys):
     assert "right TRACKING frames 180, blind frames 0" in out.split("## Outside the tunnel")[1]
     assert "exact_nosearch@out inside: estimated frames 60, nan 0, below 0.03: 0 of 60" in out
     assert "exact_nosearch@out outside: estimated frames 60" in out and "near_nosearch@out inside" not in out
+    assert "exact_search@in: estimated frames" not in out  # #205 reads the case without the search only
     # The right-frame guard inside is its own option
     (tmp_path / "b").mkdir()
     _, out = report(tmp_path / "b", capsys, [("exact_nosearch@out", RIGHT), ("s4_nosearch@in", along)], TUNNEL + ("--min-right-in", "61"))
@@ -231,6 +239,8 @@ def test_tunnel_report(tmp_path, capsys):
     (lambda i: (1.5 if i < 4 else 0.0, 0.0, "TRACKING", 0.9, 0.01, 0.2), (), "VOID: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0 s, right 56 of 60 (93.3 %)"),
     (lambda i: (0.59, 0.0, "TRACKING", 0.9, 0.01, 0.2), (), "passes"),
     (lambda i: (0.61, 0.0, "TRACKING", 0.9, 0.01, 0.2), (), "VOID: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0 s, right 60 of 60 (100.0 %), ATE rmse 0.6100 m"),
+    ((RIGHT, 0, "", N, 0.0, 2), (), "VOID: exact_nosearch@out estimated 58 of 60 rows from 0.0 s to 6.0 s, right 58 of 60 (96.7 %)"),  # a row without a pose
+    (lambda i: (0.5, 0.0, "TRACKING", 0.9, 0.01, 0.2), ("--gate-ate", "0.5"), "VOID: exact_nosearch@out estimated 60 of 60 rows from 0.0 s to 6.0 s, right 60 of 60 (100.0 %), ATE rmse 0.5000 m"),
     ((RIGHT, 134), (), "VOID: exact_nosearch@out estimated 60 of 60"),
     (None, (), "VOID: exact_nosearch@out is missing"),
 ])

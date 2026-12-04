@@ -30,6 +30,7 @@ REPLAY = """#!/bin/bash
 while [ $# -gt 0 ]; do case "$1" in --data) data="$2" ;; --out) out="$2" ;; esac; shift; done
 mkdir "${out}"
 echo "result,state" > "${out}/frames.csv"
+exit "${STUB_EXIT:-0}"
 """
 
 
@@ -151,8 +152,8 @@ def test_localization_config_and_the_replay_exit_code(setup):
         if name.endswith(".json"):
             (config / name).write_text(open(os.path.join(SCRIPTS, "..", "glim_localization", "config", name)).read())
     (config / "marker.json").write_text("{}")
-    status, text = setup(run_name="a", LOCALIZATION_CONFIG=str(config))
+    status, text = setup(run_name="a", LOCALIZATION_CONFIG=str(config), STUB_EXIT="3")
     assert (setup.path / "out" / "a" / "config_localization" / "marker.json").is_file(), text
     # frame_signals.py reads the exit code and the log in the replay directory
-    assert (setup.path / "out" / "a" / "replay_1" / "exit_code").read_text() == "0\n"
+    assert (setup.path / "out" / "a" / "replay_1" / "exit_code").read_text() == "3\n" and status == 1
     assert (setup.path / "out" / "a" / "replay_1" / "replay.log").is_file()
