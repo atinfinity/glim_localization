@@ -56,7 +56,7 @@ The scan and the ratios. Gyro is the mean gyro norm over the scan; frame 0 offse
 | 613.550329949 | 0.377 | 1.206 | 0.995 | 0.994 | 0.995, 0.993, 0.991 | 0.993 | 0.001 | -0.001 | 0.110 m, 0.43 deg |
 | 618.550219070 | 1.014 | 1.263 | 0.991 | 0.703 | 0.989, 0.983, 0.987 | 0.727 | 0.288 | 0.024 | 0.205 m, 0.56 deg |
 
-The searches. `exact_search` and `yaw90_search` gave the same best and runner-up scores at every stamp (`yaw90_search` at 598.552 s: 0.470, runner-up 0.207); the yaw corrections of `yaw90_search` are those of `exact_search` minus 90 deg, within 0.1 deg (at 598.552 s: -87.1 against 2.9 deg). All searches scored 24 of 24 candidates, in 3.36 to 4.04 s.
+The searches. `exact_search` and `yaw90_search` gave the same best and runner-up scores at every stamp (`yaw90_search` at 598.552 s: 0.470, runner-up 0.207); the yaw corrections of `yaw90_search` are those of `exact_search` minus 90 deg, within 0.1 deg (at 598.552 s: -87.1 against 2.9 deg). All searches scored 24 of 24 candidates. Search time per stamp (`exact_search` / `yaw90_search`): 598.552 s 3.757 / 3.699 s, 603.551 s 3.358 / 3.663 s, 608.549 s 3.718 / 3.876 s, 613.550 s 3.970 / 3.756 s, 618.550 s 4.038 / 4.027 s.
 
 | Start [s] | `exact_search`: result, best, yaw correction | Runner-up, gap | `yaw90_search`: result, yaw correction | Accepted pose from GLIM | Frames TRACKING / DEGRADED / LOST | right / between / wrong (unpaired) | ATE RMSE [m] (`exact_search` / `yaw90_search`) |
 |---|---|---|---|---|---|---|---|
@@ -73,7 +73,7 @@ The frame counts and classes (classes of the #5 rule: right within 0.5 m and 5 d
 | # | Prediction | Result |
 |---|---|---|
 | 1 | Gate reproduces: rejected, best ratio within 0.01 of 0.685 | **Hit.** Rejected, 0.686, 24 of 24. |
-| 2 | `exact_search` rejected at 598.552 s with a score below 0.685, accepted at 608.549, 613.550 and 618.550 s (none at 603.551 s) | **Hit.** Rejected at 598.552 s with 0.485; accepted at 608.549 (0.916), 613.550 (0.993) and 618.550 s (0.727). It was also accepted at 603.551 s (0.747). |
+| 2 | `exact_search` rejected at 598.552 s with a score below 0.685, accepted at 608.549, 613.550 and 618.550 s (no prediction at 603.551 s) | **Hit.** Rejected at 598.552 s with 0.485; accepted at 608.549 (0.916), 613.550 (0.993) and 618.550 s (0.727). It was also accepted at 603.551 s (0.747). |
 | 3 | `r_first < r_tracked` at all five stamps; the deficit largest at 598.552 s and smallest at 613.550 s | **Miss.** `r_first < r_tracked` at all five (deficit 0.001 to 0.288) and the smallest is at 613.550 s (0.001), but the largest is at 618.550 s (0.288), not 598.552 s (0.281). |
 | 4 | `r_search - r_first` between 0 and 0.08 at all five stamps | **Miss.** Negative at four stamps (-0.017, -0.011, -0.005, -0.001); 0.024 only at 618.550 s. |
 | 5 | Where `exact_search` is accepted, `yaw90_search` is accepted at a right pose | **Hit.** Accepted at a right pose at all four such stamps (603.551, 608.549, 613.550, 618.550 s). |
@@ -94,7 +94,7 @@ Stated as observations only; none was predicted, and none decides anything.
 - **618.550 s**: frame 0 read 0.703 at GLIM's pose while the tracked frame at the same stamp read 0.991, and frames 1 to 3 read 0.983 to 0.989. The accepted search pose there was 0.386 m from the given pose, the largest frame 0 offset of all runs (0.205 m without the search, also the largest of those), and its ATE RMSE over 51 frames was 0.0664 m, against 0.0238 to 0.0251 m at the other stamps.
 - **`r_search - r_first` is negative at four stamps**: the search's refined pose scored lower than GLIM's pose on the same scan at 598.552, 603.551, 608.549 and 613.550 s, by 0.001 to 0.017. Prediction 4 assumed that the refinement does not lower the score, as at 593.552 s in [#210](https://github.com/atinfinity/glim_localization/issues/210) (frame 0 0.643, search 0.685); here it raised it only at 618.550 s.
 - **The deficit is not ordered by gyro rate**: by gyro rate the stamps run 598.552 (2.316 rad/s), 618.550 (1.014), 603.551 (0.802), 608.549 (0.569), 613.550 s (0.377); by deficit 618.550 (0.288), 598.552 (0.281), 603.551 (0.148), 608.549 (0.025), 613.550 s (0.001). Only the first two are swapped, but 618.550 s has less than half the gyro rate of 598.552 s and a slightly larger deficit.
-- **The deficit is gone by frame 1**: at every stamp frames 1 to 3 read within 0.04 of `r_tracked`, while frame 0 read up to 0.288 lower.
+- **The deficit is mostly gone by frame 1**: at every stamp frames 1 to 3 read within 0.04 of `r_tracked`, while frame 0 read up to 0.288 lower.
 - **At 598.552 s** the tracked ratio itself is below 0.8: 0.783, and 0.746 to 0.778 at frames 1 to 3.
 
 ## What this cannot show
