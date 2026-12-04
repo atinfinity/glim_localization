@@ -20,6 +20,10 @@ struct OdometryEstimationLocalizationCPUParams : public OdometryEstimationLocali
   /// Keep the linearization of each map factor (CachedFactor). Not a config key: false only to compare in tests.
   bool cache_map_factors = true;
 
+  /// Record map_conditioning_ratio at the estimate of every frame (status map_conditioning, a frames.csv column of the
+  /// replay). Costs one more linearization of every map factor per frame; changes no estimate (#205).
+  bool record_map_conditioning;
+
   // Local model (use_keyframes)
   int max_iterations;
   int lru_thresh;

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -102,6 +103,7 @@ struct ReplayFrameRecord {
   double residual = 0.0;
   int num_map_factors = 0;
   int num_tiles = 0;
+  double map_conditioning = std::numeric_limits<double>::quiet_NaN();  ///< status map_conditioning when estimated
   std::optional<Eigen::Isometry3d> T_world_imu;  ///< Set when estimated
 };
 
@@ -200,7 +202,8 @@ class ReplayOutputWriter {
 public:
   /// Removes a summary.json left by an earlier run, so that an aborted run never looks complete.
   /// @throw std::runtime_error if the files cannot be created
-  explicit ReplayOutputWriter(const std::string& out_dir);
+  /// @param map_conditioning  Append the map_conditioning column to frames.csv (record_map_conditioning)
+  explicit ReplayOutputWriter(const std::string& out_dir, bool map_conditioning = false);
 
   /// @throw std::runtime_error on a write failure
   void write(const ReplayFrameRecord& record);
@@ -214,6 +217,7 @@ private:
   std::string out_dir_;
   std::ofstream traj_;
   std::ofstream frames_;
+  bool map_conditioning_ = false;
   int num_poses_ = 0;
 };
 

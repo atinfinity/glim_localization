@@ -58,4 +58,15 @@ double map_inlier_ratio(
   const gtsam_points::PointCloud::ConstPtr& frame,
   const Eigen::Isometry3d& T_world_imu);
 
+/// How evenly the map holds the translation: lambda_min / lambda_max of the translation block of the summed Hessian of
+/// fresh VGICP factors against every level of every tile, linearized at T_world_imu. The map weight is left out: it
+/// scales every factor alike. Near 0 when the map holds the pose weakly along one direction (a plain corridor), near 1
+/// when it holds every direction alike. Recorded only (#205): nothing reads it.
+/// @return The ratio in [0, 1], or NaN if there are no tiles, no frame or no information
+double map_conditioning_ratio(
+  const std::vector<MapTile::ConstPtr>& tiles,
+  const gtsam_points::PointCloud::ConstPtr& frame,
+  const Eigen::Isometry3d& T_world_imu,
+  int num_threads = 1);
+
 }  // namespace glim_localization
