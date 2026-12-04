@@ -12,6 +12,8 @@ Three runs per method, `ros2 bag play` at 1x, one run at a time, all four method
 > [!NOTE]
 > **The hardware differs between the rows.** Host: Intel i7-9800X (8 cores, 16 threads), Docker, amd64, and one NVIDIA RTX 2080 Ti for the `(GPU)` row only. NDT and the first row run on the CPU. The CPU rows use the CPU images and the GPU row uses the CUDA image, each as a user of that build would run it; the images were not equalised. A desktop daemon stayed on the GPU (allowed, 158 MiB), and one GPU model is not a statement about others. Session conditions, every run, and the recording (that of the earlier session, reused) are in the [progress entry](progress/2026-12-01-benchmark-with-cache.md).
 
+![Top view of the room of the Gazebo bag with the path](media/benchmark_gazebo_layout.svg)
+
 | Method | Runs | Outcomes | Tracked share | ATE trans RMSE [mm] | ATE rot RMSE [deg] | RPE trans RMSE [mm/m] | RPE rot RMSE [deg/m] | Latency median [ms] | Latency p95 [ms] | Latency max [ms] | CPU per scan [ms] | CPU [% of a core] | Peak RSS [MiB] | Scans with a pose | Not received | Received, no pose | Peak GPU memory [MiB] |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | glim_localization | 3 | 3 pass | 0.971 (0.960 to 0.991) | 3.5 (3.4 to 3.5) | 0.038 | 2.0 (2.0 to 2.1) | 0.027 (0.025 to 0.027) | 40.3 (39.9 to 40.5) | 44.2 (43.5 to 44.6) | 49.0 (48.1 to 51.1) | 124.3 (123.1 to 126.6) | 124 (123 to 127) | 805 (804 to 815) | 0.970 (0.960 to 0.990) | 18 (6 to 24) | 0 | n/a |
@@ -39,6 +41,8 @@ The same four methods on maps that differ from the scene ([#111](https://github.
 
 > [!NOTE]
 > **Measured before [#142](https://github.com/atinfinity/glim_localization/pull/142)** (note of 2026-12-01). This table was not measured again. It is about outcomes and accuracy, and the trajectories of the offline replay with one thread are byte-identical with and without the cache ([entry](progress/2026-12-01-cpu-factor-cache.md)). The CPU rows ran with the shipped two threads, where the results can differ in the last bits.
+
+![Top views of the four changed maps: same, added6, no_objects_added6, walls_only_two](media/benchmark_changed_maps_layout.svg)
 
 | Map | Method | Outcomes | Tracked share | ATE trans RMSE [mm] | x `same` | ATE max [mm] | Not received | Received, no pose |
 |---|---|---|---|---|---|---|---|---|
@@ -80,6 +84,8 @@ The same four methods in the Gazebo yard, on a map that GLIM itself built ([#147
 | `dump_pcd` | the cloud exported from `dump`, compiled, frame `map` | 6 | 158085 | 1 to 4, 2 |
 | `dump` | the map directory as GLIM wrote it, frame `map` | 10 | 194691 | 5 to 5, 5 |
 
+![Top-view point density of the sdf, dump_pcd and dump maps, ground left out](media/benchmark_glim_map_layout.svg)
+
 The map's own error is reported apart: the mapper's trajectory against the ground truth of its recording, after the fit of the frame, is 23.4 mm RMSE and 69.6 mm at most (2019 of 2019 poses). It is the error of that trajectory, not of every map point, and it is not subtracted from the ATE below. The map of this table is the **third** mapping recording; the first two failed the same gate of the fit ([entry](progress/2026-12-01-sim-dump-map.md)). Every run and the predictions made before are in the [progress entry](progress/2026-12-02-bench-glim-map.md).
 
 > [!NOTE]
@@ -119,6 +125,8 @@ The four methods of the first table, each started from a [wrong initial pose](#w
 
 > [!WARNING]
 > **With the initial pose 1 m off in y, glim_localization is `wrong` in all 6 runs (CPU and GPU), where both NDT rows recover in 3 of 3.** All 6 runs end 2.51 m off in y with the rotation right to 0.1 deg, and no pose of any of them is within 0.1 m. With 2 m off in x it is the other way round: glim_localization recovers in 6 of 6 runs and NDT is `wrong` in 6 of 6.
+
+![The room with the path and the start pose of each wrong-initial-pose case](media/benchmark_wrong_init_layout.svg)
 
 "Recovery" counts the runs by outcome ([definition](#wrong-initial-poses)): 0.1 m and 1 deg, at most 25 s to settle, to the end of the bag. Median over the runs, with the range in brackets when the runs differ; "Settled at" is of the recovered runs only. "Final error" is the error of the last published pose, whenever that was.
 
@@ -168,6 +176,8 @@ The four methods in the [corridor world and its control](sim_eval.md#corridor) (
 
 > [!WARNING]
 > **glim_localization diverges in the control too, where both NDT rows hold.** With pillars on the walls, all 6 glim_localization runs (CPU and GPU) are `diverged`, 9.7 to 75.8 m off along the corridor in phase B, and none recovers in C; NDT stays within 0.45 m (rule v1: holds, 3 of 3 each) and is `inaccurate` only by the 0.1 m limit of `pass`. Up to x = 92 to 95 m (74 m in 2 GPU runs) the node follows the offline replay of the first look, which recovers; then it does not. That recovery is one favourable draw of the random grid sampler: redrawn one-thread replays recover in 2 of 10 and leave the first look at x 73 to 75 m or 92 to 95 m, the same places as the node runs ([#181](https://github.com/atinfinity/glim_localization/issues/181), [#183](https://github.com/atinfinity/glim_localization/issues/183)).
+
+![Top views of the plain corridor and its control with phases A, B, C and the 50 m LiDAR range](media/benchmark_corridor_layout.svg)
 
 Median over the runs, range in brackets when they differ. "Pose share of B" is the share of the clouds of phase B with a pose; it is the node's "silent" reading, which sees LOST (no pose) but not DEGRADED.
 
@@ -246,6 +256,8 @@ The four methods on the [fast rotation world](sim_eval.md#fast-rotation) ([#145]
 
 > [!NOTE]
 > **Not deskewing.** The scans are instantaneous, so there is no motion distortion: this case tests large rotations between scans (up to about 17 deg per scan at 3 rad/s), rate reversals and the initial guess of each method. The IMU has no bias, so the methods that use it get an almost perfect gyro.
+
+![The yard of the fast rotation runs with the path, where each step happens, and the yaw rate over time](media/benchmark_fast_rotation_layout.svg)
 
 Median over the runs, range in brackets when they differ. The step 4 burst max is the maximum over the runs.
 
