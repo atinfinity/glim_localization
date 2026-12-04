@@ -121,6 +121,45 @@ def test_symlink_loop_and_dangling_link_are_errors(tmp_path):
         cache.hash_tree(str(data))
 
 
+# Runs <its path>.sh with its arguments, so a stub script can sit behind an ELF file with a DT_RPATH or DT_RUNPATH
+EXEC_SH = '#include <stdio.h>\n#include <unistd.h>\nint main(int c, char** v) { char s[4096]; snprintf(s, sizeof s, "%s.sh", v[0]); ' \
+          'v[0] = s; execv(s, v); return 127; }\n'
+
+
+def elf_with_path(path, rpath, runpath):
+    """An ELF executable at path with that DT_RPATH or DT_RUNPATH (the linker writes one of them); skips without cc or ELF."""
+    if not sys.platform.startswith("linux") or shutil.which("cc") is None or shutil.which("readelf") is None:
+        pytest.skip("needs cc and readelf on Linux")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    flag = "--enable-new-dtags" if runpath else "--disable-new-dtags"
+    subprocess.run(["cc", "-x", "c", "-o", path, "-", f"-Wl,{flag},-rpath,{rpath}"], input=EXEC_SH, text=True, check=True)
+
+
+def test_modules_are_looked_up_like_the_loader(inputs, monkeypatch):
+    for kind in ("rpath", "runpath", "env"):
+        write(str(inputs / kind / "libfake_module.so"), f"module {kind}")
+    rpath, runpath = str(inputs / "tools" / "rpath_tool"), str(inputs / "build" / "tools" / "runpath_tool")
+    elf_with_path(rpath, str(inputs / "rpath"), runpath=False)
+    elf_with_path(runpath, "$ORIGIN/../../runpath", runpath=True)
+    rpath_dirs, runpath_dirs = cache.rpaths(runpath)
+    assert rpath_dirs == [] and [os.path.normpath(d) for d in runpath_dirs] == [str(inputs / "runpath")]
+    assert cache.rpaths(str(inputs / "config")) == ([], [])  # not an ELF file
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(inputs / "env"))
+
+    def module(binary):
+        return [c for c in key_for(inputs, binaries=[binary], search_path=None)["components"] if "libfake_module" in c]
+    assert module(rpath) == [f"binary:{inputs / 'rpath' / 'libfake_module.so'}"]  # DT_RPATH before LD_LIBRARY_PATH
+    assert module(runpath) == [f"binary:{inputs / 'env' / 'libfake_module.so'}"]  # LD_LIBRARY_PATH before DT_RUNPATH
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(inputs / "nowhere"))
+    assert module(runpath) == [f"binary:{inputs / 'runpath' / 'libfake_module.so'}"]
+    # The loader ignores DT_RPATH when DT_RUNPATH is set too (the linker writes one, other tools can write both)
+    monkeypatch.setattr(cache, "rpaths", lambda path: ([str(inputs / "rpath")], [str(inputs / "runpath")]))
+    assert module(runpath) == [f"binary:{inputs / 'runpath' / 'libfake_module.so'}"]
+    monkeypatch.undo()
+    with pytest.raises(cache.CacheError, match="is not on LD_LIBRARY_PATH nor on the RPATH or RUNPATH"):
+        module(str(inputs / "tools" / "mapper"))
+
+
 def test_a_module_that_is_not_found_is_an_error(inputs):
     with pytest.raises(cache.CacheError, match="libfake_module.so .* is not on LD_LIBRARY_PATH"):
         key_for(inputs, search_path=[str(inputs / "nowhere")])

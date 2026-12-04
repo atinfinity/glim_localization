@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import smoke_map_cache as cache  # noqa: E402
-from test_smoke_map_cache import fake_entry  # noqa: E402
+from test_smoke_map_cache import elf_with_path, fake_entry  # noqa: E402
 
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CONFIG = os.path.join(SCRIPTS, "..", "glim_localization", "config")
@@ -115,6 +115,23 @@ def test_runs_poses_and_exit_codes(setup):
     assert not any("gpu" in c for c in key["components"])
     assert meta["replay_sha256"] == hashlib.sha256((setup.path / "build" / "tools" / "glim_localization_replay").read_bytes()).hexdigest()
     assert setup() == (1, f"FAIL: '{out}' exists; the sweep never overwrites, use a new out directory\n")
+
+
+def test_finds_the_module_next_to_the_build(setup):
+    # As in the dev image: the module is in the build directory, on the replay's DT_RUNPATH only, not on LD_LIBRARY_PATH
+    tool = setup.path / "build" / "tools" / "glim_localization_replay"
+    tool.rename(f"{tool}.sh")
+    elf_with_path(str(tool), "$ORIGIN/..", runpath=True)
+    (setup.path / "libs" / "libodometry_localization_cpu.so").rename(setup.path / "build" / "libodometry_localization_cpu.so")
+    status, text = setup()
+    assert status == 0, text
+    key = json.loads((setup.path / "sweep" / "replay_key.json").read_text())
+    assert f"binary:{setup.path / 'build' / 'libodometry_localization_cpu.so'}" in key["components"]
+    assert (setup.path / "sweep" / "exact_search" / "argv").is_file()
+    (setup.path / "build" / "libodometry_localization_cpu.so").unlink()  # found nowhere: no replay runs
+    status, text = setup(out="sweep2")
+    assert status == 1 and "libodometry_localization_cpu.so" in text and "cannot hash the replay binary" in text, text
+    assert not (setup.path / "sweep2" / "exact_nosearch").exists()
 
 
 def test_bad_arguments_and_inputs(setup):
