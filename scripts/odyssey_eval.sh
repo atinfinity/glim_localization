@@ -18,6 +18,7 @@
 #                      The initial pose is the query GT, so without it the start is an oracle.
 #   SETTLE             evaluate.py --settle (default 3)
 #   REPLAY_ARGS        extra replay arguments
+#   LOCALIZATION_CONFIG  directory whose *.json is the localization config (default glim_localization/config)
 #   T_LIDAR_IMU        extrinsic written to the configs (default identity: the M300 output is in the LiDAR frame)
 #   ODYSSEY_BUILD_DIR  build directory with tools/ (default /ws/build/core)
 set -euo pipefail
@@ -156,7 +157,7 @@ read -r -a init_vel < "${run}/align/init_vel.txt"
 
 # 3. and 4. Localization and evaluation
 mkdir "${run}/config_localization"
-cp "${repo_root}"/glim_localization/config/*.json "${run}/config_localization/"
+cp "${LOCALIZATION_CONFIG:-${repo_root}/glim_localization/config}"/*.json "${run}/config_localization/"
 set_extrinsic "${run}/config_localization/config_sensors.json"
 failed=0
 for k in $(seq 1 "${replays}"); do
@@ -171,6 +172,7 @@ for k in $(seq 1 "${replays}"); do
   tail -n 5 "${rep}.log"
   echo "time: replay $(elapsed "${start}") s (exit ${status})"
   [ "${status}" -eq 0 ] || failed=1
+  if [ -d "${rep}" ]; then echo "${status}" > "${rep}/exit_code"; cp "${rep}.log" "${rep}/replay.log"; fi  # for frame_signals.py
   [ -f "${rep}/frames.csv" ] || { echo "replay ${k} wrote no frames.csv" >&2; failed=1; continue; }
   awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
     { n[$c["result"] "/" $c["state"]]++ } END { for (key in n) print "frames " key ": " n[key] }' "${rep}/frames.csv" | sort
