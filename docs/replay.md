@@ -193,3 +193,13 @@ The smoke test caches its two maps (`map_full` and `map_prefix`) in `/ws/out/smo
 - **One run at a time:** only one run uses a cache at a time.
 
 The script header in `scripts/smoke_os1_128.sh` and section 6.5 of the [design](DESIGN.md) have the details.
+
+The initial pose sweep of the [frozen rule on #5](https://github.com/atinfinity/glim_localization/issues/5#issuecomment-7411776114) replays 7 initial poses, each with `init_yaw_search` off and on and `record_map_conditioning` on, on the maps and config of a passing smoke run with a held-out tail, into a new directory. `frame_signals.py` then classifies every frame against GLIM's trajectory and evaluates the rule's criterion S:
+
+```bash
+scripts/docker_run.sh scripts/os1_128_pose_sweep.sh /ws/out/smoke_os1_128/run /ws/out/smoke_os1_128/cache /ws/out/os1_128_sweep
+env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/frame_signals.py --gt /ws/out/smoke_os1_128/cache/map_full/traj_glim.txt --tail-frames 302 \
+  --plot-dir /ws/out/os1_128_sweep/plots /ws/out/os1_128_sweep/*search
+```
+
+The sweep holds the map cache lock of the smoke run for its whole run and records in `sweep_meta.json` the git commit, whether the tree was dirty, and the key of the replay binary with its libraries and the GLIM modules of the config (components in `replay_key.json`). The report applies the rule's void rule E first: unless `exact_nosearch` estimates every frame of the tail (`--tail-frames`, 302 in the rule; by default the most `frames.csv` rows of any run) with an ATE RMSE below 0.05 m, it prints only that run and `A1 VOID`, and exits 1.
