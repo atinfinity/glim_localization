@@ -384,7 +384,7 @@ flowchart LR
   bag[rosbag2 db3/mcap] -->|bag_to_replay.py| ds[replay dataset]
   ds --> rep[glim_localization_replay]
   map[map dump] --> rep
-  rep --> out[traj_localization.txt / frames.csv / summary.json]
+  rep --> out[traj_localization.txt / frames.csv / bias.csv / summary.json]
   out --> ev[evaluate.py]
   gt[traj_gt.txt] --> ev
 ```
@@ -424,7 +424,7 @@ The result values are `estimated`, `dropped` (before `--init-stamp`, or the esti
 
 ### Outputs and exit codes
 
-- `traj_localization.txt` (only frames that were estimated, TUM), `frames.csv` (all processed frames), `summary.json` (only when the run reaches the end. If the output directory has a previous summary.json, it is deleted at start), `replay_args.json`. Flushed every frame. summary.json is deleted before argument validation (right after parsing), so no old summary.json is left even for a rejected run.
+- `traj_localization.txt` (only frames that were estimated, TUM), `frames.csv` (all processed frames), `bias.csv` (the IMU bias of each estimated frame, the rows of `traj_localization.txt`; format in [replay](replay.md)), `summary.json` (only when the run reaches the end. If the output directory has a previous summary.json, it is deleted at start), `replay_args.json`. Flushed every frame. summary.json is deleted before argument validation (right after parsing), so no old summary.json is left even for a rejected run.
 - Exit codes: 0 success, 1 runtime error (including divergence, LOST and insufficient tracking ratio), 2 error in arguments, config, map or initial pose (including an initial pose that is too late), 3 invalid data (including an abort due to an IMU gap and an IMU period that is too long), 4 no pose was produced.
 - Additional items in `summary.json`: `imu_gap_resets`, `tracking_ratio`, `min_tracking_ratio`, and with wheel odometry fed `wheel_odom` (`fed`, `rejected`, and the sums of the per-frame `added`, `gated` and `missing` wheel factors of `LocalizationStatus`). `replay_args.json` has `on_imu_gap`, `imu_gap_reset_max`, `min_tracking_ratio`, `effective.wheel_odom` (whether wheel samples were fed), and `effective.map_voxel_resolutions` (the voxel resolutions of the loaded map). The replay builds its map with `localization_map_params`, the same `MapManagerParams` as the module and the R2 node, so `map_voxel_resolutions` of the config applies ([#189](https://github.com/atinfinity/glim_localization/issues/189)).
 - `frames.csv` ends with `num_wheel_fed` and `wheel` (`none`, `added`, `gated` or `missing`: the wheel factor of that frame).

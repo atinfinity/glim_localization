@@ -150,3 +150,25 @@ def test_rejects_a_bad_source_and_existing_or_inner_outputs(src, tmp_path, capsy
     assert run(src, tmp_path / "other", "acc_x=1") == 2
     assert "num_imu" in capsys.readouterr().err
     assert not (tmp_path / "other").exists()
+
+
+def test_point_files_are_hard_links_of_the_source(src, tmp_path):
+    out = tmp_path / "out"
+    assert run(src, out, "acc_x=0.2") == 0
+    for name in os.listdir(src / "points"):
+        assert os.path.samefile(out / "points" / name, src / "points" / name)
+    for name in ("traj_gt.txt", "wheel_odom.csv", "imu.csv", "meta.json"):
+        assert not os.path.samefile(out / name, src / name)
+
+
+def test_offsetting_a_dropped_dataset_keeps_its_drop_record(src, tmp_path):
+    dropped, out = tmp_path / "dropped", tmp_path / "out"
+    assert replay_drop.main([str(src), "--out", str(dropped), "--keep-every", "2"]) == 0
+    assert run(dropped, out, "gyro_z=0.01") == 0
+    meta_dropped = json.loads((dropped / "meta.json").read_text())
+    meta = json.loads((out / "meta.json").read_text())
+    assert "drop" in meta_dropped
+    assert meta["drop"] == meta_dropped["drop"]
+    assert meta["num_frames"] == meta_dropped["num_frames"] and meta["num_imu"] == meta_dropped["num_imu"]
+    assert meta["imu_offset"]["source_sha256"] == replay_drop.dataset_hash(dropped)
+    assert "previous" not in meta["imu_offset"]
