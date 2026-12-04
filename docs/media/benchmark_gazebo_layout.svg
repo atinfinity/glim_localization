@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="624" viewBox="0 0 760 624" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="The room of the Gazebo bag">
+<rect width="760" height="624" fill="#fcfcfb"/>
+<text x="16.0" y="24.0" font-size="15" font-weight="600" fill="#0b0b0b">The room of the Gazebo bag</text>
+<text x="16.0" y="42.0" font-size="12" fill="#52514e">Top view of sim/worlds/sim_eval_room.sdf, north up. The path is the scripted 60 s motion of the world file,</text>
+<text x="16.0" y="58.0" font-size="12" fill="#52514e">integrated; the arrow is the start, facing +x. Walls 3 m high; the island 1.5 m, the rotated box 2 m, the low box 0.6 m.</text>
+<rect x="16.0" y="79.0" width="14.0" height="10.0" fill="#d6d5d0"/>
+<text x="36.0" y="88.0" font-size="12" fill="#0b0b0b">walls and objects</text>
+<line x1="166.2" y1="84.0" x2="180.2" y2="84.0" stroke="#0b0b0b" stroke-width="1.5"/>
+<text x="186.2" y="88.0" font-size="12" fill="#0b0b0b">path</text>
+<rect x="60.0" y="122.0" width="630.0" height="450.0" fill="none" stroke="#e4e3df" stroke-width="1"/>
+<line x1="105.0" y1="572.0" x2="105.0" y2="576.0" stroke="#52514e" stroke-width="1"/>
+<text x="105.0" y="587.0" font-size="10" fill="#52514e" text-anchor="middle">0</text>
+<line x1="195.0" y1="572.0" x2="195.0" y2="576.0" stroke="#52514e" stroke-width="1"/>
+<text x="195.0" y="587.0" font-size="10" fill="#52514e" text-anchor="middle">5</text>
+<line x1="285.0" y1="572.0" x2="285.0" y2="576.0" stroke="#52514e" stroke-width="1"/>
+<text x="285.0" y="587.0" font-size="10" fill="#52514e" text-anchor="middle">10</text>
+<line x1="375.0" y1="572.0" x2="375.0" y2="576.0" stroke="#52514e" stroke-width="1"/>
+<text x="375.0" y="587.0" font-size="10" fill="#52514e" text-anchor="middle">15</text>
+<line x1="465.0" y1="572.0" x2="465.0" y2="576.0" stroke="#52514e" stroke-width="1"/>
+<text x="465.0" y="587.0" font-size="10" fill="#52514e" text-anchor="middle">20</text>
+<line x1="555.0" y1="572.0" x2="555.0" y2="576.0" stroke="#52514e" stroke-width="1"/>
+<text x="555.0" y="587.0" font-size="10" fill="#52514e" text-anchor="middle">25</text>
+<line x1="645.0" y1="572.0" x2="645.0" y2="576.0" stroke="#52514e" stroke-width="1"/>
+<text x="645.0" y="587.0" font-size="10" fill="#52514e" text-anchor="middle">30</text>
+<line x1="56.0" y1="527.0" x2="60.0" y2="527.0" stroke="#52514e" stroke-width="1"/>
+<text x="54.0" y="530.5" font-size="10" fill="#52514e" text-anchor="end">0</text>
+<line x1="56.0" y1="437.0" x2="60.0" y2="437.0" stroke="#52514e" stroke-width="1"/>
+<text x="54.0" y="440.5" font-size="10" fill="#52514e" text-anchor="end">5</text>
+<line x1="56.0" y1="347.0" x2="60.0" y2="347.0" stroke="#52514e" stroke-width="1"/>
+<text x="54.0" y="350.5" font-size="10" fill="#52514e" text-anchor="end">10</text>
+<line x1="56.0" y1="257.0" x2="60.0" y2="257.0" stroke="#52514e" stroke-width="1"/>
+<text x="54.0" y="260.5" font-size="10" fill="#52514e" text-anchor="end">15</text>
+<line x1="56.0" y1="167.0" x2="60.0" y2="167.0" stroke="#52514e" stroke-width="1"/>
+<text x="54.0" y="170.5" font-size="10" fill="#52514e" text-anchor="end">20</text>
+<polygon points="60.0,572.0 690.0,572.0 690.0,527.0 60.0,527.0" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>wall_south: box 35 x 2.5 x 3 m at (15, -1.25)</title></polygon>
+<polygon points="60.0,167.0 690.0,167.0 690.0,122.0 60.0,122.0" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>wall_north: box 35 x 2.5 x 3 m at (15, 21.25)</title></polygon>
+<polygon points="60.0,527.0 105.0,527.0 105.0,167.0 60.0,167.0" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>wall_west: box 2.5 x 20 x 3 m at (-1.25, 10)</title></polygon>
+<polygon points="645.0,527.0 690.0,527.0 690.0,167.0 645.0,167.0" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>wall_east: box 2.5 x 20 x 3 m at (31.25, 10)</title></polygon>
+<polygon points="465.0,311.0 645.0,311.0 645.0,167.0 465.0,167.0" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>corner_block: box 10 x 8 x 3 m at (25, 16)</title></polygon>
+<polygon points="249.0,401.0 357.0,401.0 357.0,347.0 249.0,347.0" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>island: box 6 x 3 x 1.5 m at (11, 8.5)</title></polygon>
+<circle cx="537.0" cy="419.0" r="7.2" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>pillar_a: cylinder r 0.4 m, h 3 m at (24, 6)</title></circle>
+<circle cx="384.0" cy="302.0" r="7.2" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>pillar_b: cylinder r 0.4 m, h 3 m at (15.5, 12.5)</title></circle>
+<polygon points="124.8,219.2 139.2,219.2 139.2,204.8 124.8,204.8" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>pillar_c: box 0.8 x 0.8 x 3 m at (1.5, 17.5)</title></polygon>
+<polygon points="574.4,506.1 593.2,495.3 571.6,457.9 552.8,468.7" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>rotated_box: box 1.2 x 2.4 x 2 m at (26, 2.5), yaw 0.5236 rad</title></polygon>
+<polygon points="258.0,197.6 276.0,197.6 276.0,179.6 258.0,179.6" fill="#d6d5d0" stroke="#8a8984" stroke-width="0.75"><title>low_box: box 1 x 1 x 0.6 m at (9, 18.8)</title></polygon>
+<path d="M159.0,473.0 L159.1,473.0 L159.2,473.0 L159.6,473.0 L160.2,473.0 L161.0,473.0 L162.2,473.0 L163.7,473.0 L165.5,473.0 L167.6,473.0 L170.0,473.0 L172.5,473.0 L175.1,473.0 L177.8,473.0 L180.5,473.0 L183.2,473.0 L185.9,472.9 L188.6,472.7 L191.3,472.5 L194.0,472.1 L196.6,471.6 L199.3,471.1 L201.9,470.4 L204.4,469.5 L207.0,468.6 L209.5,467.6 L212.0,466.5 L214.4,465.4 L216.8,464.2 L219.2,462.9 L221.6,461.7 L224.0,460.5 L226.4,459.3 L228.9,458.1 L231.4,457.1 L233.9,456.1 L236.4,455.2 L239.0,454.4 L241.6,453.8 L244.3,453.2 L246.9,452.8 L249.6,452.5 L252.3,452.3 L255.0,452.1 L257.7,452.1 L260.4,452.0 L263.1,452.0 L265.8,452.0 L268.5,452.0 L271.2,451.9 L273.9,451.8 L276.6,451.6 L279.3,451.2 L281.9,450.8 L284.6,450.3 L287.2,449.6 L289.8,448.9 L292.4,448.0 L294.9,447.0 L297.3,445.9 L299.8,444.8 L302.2,443.6 L304.6,442.4 L307.0,441.1 L309.4,439.9 L311.8,438.7 L314.3,437.5 L316.7,436.4 L319.2,435.4 L321.8,434.5 L324.4,433.7 L327.0,433.0 L329.6,432.4 L332.3,431.9 L334.9,431.6 L337.6,431.3 L340.3,431.2 L343.0,431.1 L345.7,431.0 L348.4,431.0 L351.1,431.0 L353.8,431.0 L356.5,431.0 L359.2,431.0 L361.9,431.0 L364.6,430.9 L367.3,430.7 L370.0,430.4 L372.7,430.1 L375.3,429.6 L377.9,428.9 L380.5,428.1 L383.0,427.1 L385.4,425.9 L387.7,424.4 L389.9,422.8 L391.9,421.0 L393.7,419.0 L395.3,416.8 L396.7,414.6 L398.0,412.1 L399.0,409.6 L399.8,407.1 L400.5,404.5 L400.9,401.8 L401.3,399.1 L401.6,396.4 L401.7,393.7 L401.8,391.0 L401.9,388.3 L401.9,385.6 L401.9,382.9 L401.9,380.2 L401.9,377.5 L401.9,374.8 L401.9,372.1 L401.9,369.4 L401.9,366.7 L401.9,364.0 L401.9,361.3 L401.9,358.6 L401.9,355.9 L401.9,353.2 L401.9,350.5 L401.9,347.8 L401.9,345.1 L401.9,342.4 L401.9,339.7 L401.9,337.0 L401.9,334.3 L401.9,331.6 L401.9,328.9 L401.9,326.2 L401.9,323.5 L401.9,320.8 L401.9,318.1 L401.9,315.4 L401.9,312.7 L401.9,310.0 L401.9,307.3 L401.9,304.6 L401.9,301.9 L401.9,299.2 L401.9,296.5 L401.9,293.8 L401.9,291.1 L401.9,288.4 L401.9,285.7 L401.9,283.0 L401.9,280.3 L401.9,277.6 L401.9,274.9 L401.9,272.2 L401.9,269.5 L401.9,266.8 L401.9,264.1 L401.9,261.4 L401.9,258.7 L401.8,256.0 L401.6,253.3 L401.4,250.7 L401.1,248.0 L400.6,245.3 L400.0,242.7 L399.3,240.1 L398.3,237.6 L397.2,235.1 L395.8,232.8 L394.3,230.6 L392.5,228.5 L390.6,226.7 L388.5,225.0 L386.2,223.5 L383.8,222.2 L381.4,221.1 L378.8,220.2 L376.2,219.5 L373.6,219.0 L370.9,218.6 L368.2,218.3 L365.5,218.1 L362.8,218.0 L360.1,217.9 L357.4,217.9 L354.7,217.8 L352.0,217.8 L349.3,217.8 L346.6,217.8 L343.9,217.9 L341.2,217.9 L338.5,218.0 L335.8,218.2 L333.1,218.4 L330.5,218.7 L327.8,219.2 L325.1,219.7 L322.5,220.3 L319.9,221.1 L317.4,221.9 L314.9,222.9 L312.4,224.0 L310.0,225.2 L307.6,226.5 L305.3,227.9 L303.0,229.3 L300.8,230.9 L298.6,232.4 L296.4,234.1 L294.3,235.7 L292.2,237.4 L290.0,239.1 L287.9,240.7 L285.8,242.4 L283.6,244.0 L281.4,245.5 L279.2,247.0 L276.9,248.5 L274.5,249.8 L272.2,251.1 L269.7,252.2 L267.2,253.3 L264.7,254.2 L262.1,255.1 L259.5,255.8 L256.9,256.4 L254.2,256.9 L251.6,257.3 L248.9,257.6 L246.2,257.8 L243.5,257.9 L240.8,258.0 L238.1,258.0 L235.4,258.0 L232.7,258.0 L230.0,258.0 L227.3,258.0 L224.6,258.1 L221.9,258.1 L219.2,258.2 L216.5,258.3 L213.8,258.5 L211.1,258.9 L208.5,259.3 L205.8,259.9 L203.2,260.7 L200.7,261.6 L198.3,262.8 L195.9,264.1 L193.7,265.7 L191.7,267.4 L189.8,269.4 L188.1,271.5 L186.6,273.7 L185.3,276.1 L184.3,278.6 L183.4,281.1 L182.7,283.7 L182.1,286.4 L181.7,289.1 L181.4,291.7 L181.2,294.4 L181.1,297.1 L181.0,299.8 L181.0,302.5 L181.0,305.2 L181.0,307.9 L181.0,310.6 L181.0,313.3 L181.0,316.0 L181.0,318.7 L181.0,321.4 L181.0,324.1 L181.0,326.8 L181.0,329.5 L181.0,332.2 L181.0,334.9 L181.0,337.6 L181.0,340.3 L181.0,343.0 L181.0,345.7 L181.0,348.4 L181.0,351.1 L181.0,353.8 L181.0,356.5 L181.0,359.2 L181.0,361.9 L181.0,364.6 L181.0,367.3 L181.0,370.0 L181.0,372.7 L181.0,375.4 L181.0,378.1 L181.0,380.8 L181.0,383.5 L181.0,386.2 L181.0,388.8 L181.0,391.2 L181.0,393.4 L181.0,395.3 L181.0,396.9 L181.0,398.2 L181.0,399.2 L181.0,399.9 L181.0,400.4 L181.0,400.6 L181.0,400.7" fill="none" stroke="#0b0b0b" stroke-width="1.1" stroke-linejoin="round"><title>path of sim_eval_room.sdf: start (3, 3), 12 segments, 60 s, integrated from the ScriptedMotion profile</title></path>
+<g><title>start (3, 3), heading +x</title><line x1="159.0" y1="473.0" x2="187.8" y2="473.0" stroke="#0b0b0b" stroke-width="1.5"/><polygon points="187.8,473.0 181.5,476.0 181.5,470.0" fill="#0b0b0b"/><circle cx="159.0" cy="473.0" r="2.5" fill="#0b0b0b"/></g>
+<text x="303.0" y="378.0" font-size="10" fill="#52514e" text-anchor="middle">island</text>
+<text x="537.0" y="405.0" font-size="10" fill="#52514e" text-anchor="middle">pillar_a</text>
+<text x="384.0" y="288.0" font-size="10" fill="#52514e" text-anchor="middle">pillar_b</text>
+<text x="132.0" y="198.0" font-size="10" fill="#52514e" text-anchor="middle">pillar_c</text>
+<text x="551.0" y="486.0" font-size="10" fill="#52514e" text-anchor="end">rotated_box</text>
+<text x="267.0" y="174.6" font-size="10" fill="#52514e" text-anchor="middle">low_box</text>
+<text x="555.0" y="243.0" font-size="10" fill="#52514e" text-anchor="middle">corner_block</text>
+<text x="375.0" y="602.0" font-size="11" fill="#52514e" text-anchor="middle">x [m]</text>
+<text x="34.0" y="114.0" font-size="11" fill="#52514e" text-anchor="middle">y [m]</text>
+<line x1="600.0" y1="612.0" x2="690.0" y2="612.0" stroke="#0b0b0b" stroke-width="2"/>
+<line x1="600.0" y1="609.0" x2="600.0" y2="615.0" stroke="#0b0b0b" stroke-width="1"/>
+<line x1="690.0" y1="609.0" x2="690.0" y2="615.0" stroke="#0b0b0b" stroke-width="1"/>
+<text x="645.0" y="607.0" font-size="10" fill="#52514e" text-anchor="middle">5 m</text>
+</svg>
