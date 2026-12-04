@@ -101,7 +101,7 @@ The map's own error is reported apart: the mapper's trajectory against the groun
 | dump | glim_localization (GPU) | 3 pass | 0.995 (0.988 to 0.997) | 13.8 | 30.6 (30.4 to 30.6) | 0.125 | 25.8 (25.6 to 26.0) | 30.2 (30.0 to 30.9) | 102.3 (72.5 to 103.9) | 105.4 (105.4 to 105.8) | 508 (504 to 509) | 286 (254 to 286) | 4 (3 to 8) | 0 |
 | dump | NDT (IMU, default) and no IMU | not run: as dump_pcd | - | - | - | - | - | - | - | - | - | - | - | - |
 
-![ATE and latency per map and method on the maps built by GLIM](media/benchmark_glim_map.svg)
+![ATE and latency per map and method on the control and the maps built by GLIM](media/benchmark_glim_map.svg)
 
 > [!WARNING]
 > **glim_localization with the CPU odometry on `dump` is 1 `pass` and 2 `incomplete: transport loss`, so this cell has no accuracy number** (the accuracy of a cell is given only when every run of it tracked). The node got no cloud for 74, 53 and 62 of the 601 scans; every scan it received got a pose (0 without). The tracked share is 0.874, 0.912 and 0.898 (the limit of a complete run is 0.90 of the scans answered).
@@ -236,7 +236,7 @@ The [option](maps.md#map-voxel-resolutions) `map_voxel_resolutions` [0.25, 0.5, 
 | corridor | glim_localization (GPU), X2, option | 0 of 5 | 13.8 (7.4 to 14.6) | 5 diverged | 254 (250 to 330) |
 | corridor | NDT (IMU, default) | 0 of 5 | 14.5 (10.9 to 28.4) | 5 diverged | n/a |
 
-![K_B of 10 in replay and max |e_x| in B of the node, shipped levels and the X2 option](media/benchmark_voxel_option.svg)
+![K_B of 10 in replay with the shipped levels and X2, and max |e_x| in B of the node with X2](media/benchmark_voxel_option.svg)
 
 What it shows:
 - **In the control, X2 passes the lines of the issue on the CPU odometry in replay and in the node** (K_B 10 of 10 at both thread counts, spread at most 0.007 m, 0.98x to 1.03x the time; 5 of 5 shipped-QoS and 3 of 3 reliable node runs). On the GPU odometry it passes in replay (1.06x and 1.07x the time; the GPU map tiles peak at 1.20x the memory, the device at about the same) and meets the shipped-QoS half in the node.

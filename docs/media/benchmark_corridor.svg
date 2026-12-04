@@ -20,7 +20,7 @@
 <line x1="550.7" y1="108.0" x2="550.7" y2="320.0" stroke="#e4e3df" stroke-width="1"/>
 <text x="550.7" y="336.0" font-size="11" fill="#52514e" text-anchor="middle">100</text>
 <text x="405.0" y="354.0" font-size="12" fill="#52514e" text-anchor="middle">max |e_x| in phase B [m], log scale</text>
-<line x1="313.2" y1="108.0" x2="313.2" y2="320.0" stroke="#52514e" stroke-width="1" stroke-dasharray="4 3"><title>rule v1: max |e_x| over B &lt;= 0.5 m</title></line>
+<line x1="313.2" y1="108.0" x2="313.2" y2="320.0" stroke="#52514e" stroke-width="1" stroke-dasharray="4 3"><title>rule v1: a run holds when max |e_x| over B &lt; 0.5 m, drifts at &gt;= 0.5 m</title></line>
 <text x="317.2" y="120.0" font-size="11" fill="#52514e">0.5 m (rule v1)</text>
 <text x="16.0" y="125.0" font-size="12" font-weight="600" fill="#0b0b0b">corridor</text>
 <text x="190.0" y="143.0" font-size="12" fill="#0b0b0b" text-anchor="end">glim_localization</text>
