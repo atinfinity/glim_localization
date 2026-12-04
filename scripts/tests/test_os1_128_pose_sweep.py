@@ -70,6 +70,8 @@ def setup(tmp_path):
     tool.parent.mkdir(parents=True)
     tool.write_text(REPLAY)
     tool.chmod(0o755)
+    (tmp_path / "libs").mkdir()  # the GLIM modules of the config, found on LD_LIBRARY_PATH for the replay key
+    (tmp_path / "libs" / "libodometry_localization_cpu.so").write_text("module\n")  # the GPU module is not built
     path = os.environ["PATH"]
     if shutil.which("flock") is None:
         (tmp_path / "bin").mkdir()
@@ -79,7 +81,7 @@ def setup(tmp_path):
 
     def run(*args, out="sweep"):
         args = args or (str(smoke), str(tmp_path / "cache"), str(tmp_path / out))
-        environ = {**os.environ, "GLIM_LOC_PYTHON": sys.executable, "SWEEP_BUILD_DIR": str(tmp_path / "build"), "PATH": path}
+        environ = {**os.environ, "GLIM_LOC_PYTHON": sys.executable, "SWEEP_BUILD_DIR": str(tmp_path / "build"), "PATH": path, "LD_LIBRARY_PATH": str(tmp_path / "libs")}
         result = subprocess.run(["bash", os.path.join(SCRIPTS, "os1_128_pose_sweep.sh"), *args], capture_output=True, text=True, env=environ)
         return result.returncode, result.stdout + result.stderr
 
@@ -105,6 +107,12 @@ def test_runs_poses_and_exit_codes(setup):
     meta = json.loads((out / "sweep_meta.json").read_text())
     git = subprocess.run(["git", "-C", SCRIPTS, "rev-parse", "HEAD"], capture_output=True, text=True)
     assert meta["commit"] == (git.stdout.strip() if git.returncode == 0 else "unknown")
+    git = subprocess.run(["git", "-C", SCRIPTS, "status", "--porcelain"], capture_output=True, text=True)
+    assert meta["dirty"] == (git.stdout != "" if git.returncode == 0 else "unknown")
+    key = json.loads((out / "replay_key.json").read_text())
+    assert meta["replay_key"] == key["key"] and any(c.endswith("glim_localization_replay") for c in key["components"])
+    assert any(c.endswith("libodometry_localization_cpu.so") for c in key["components"])
+    assert not any("gpu" in c for c in key["components"])
     assert meta["replay_sha256"] == hashlib.sha256((setup.path / "build" / "tools" / "glim_localization_replay").read_bytes()).hexdigest()
     assert setup() == (1, f"FAIL: '{out}' exists; the sweep never overwrites, use a new out directory\n")
 
@@ -124,6 +132,14 @@ def test_bad_arguments_and_inputs(setup):
     (setup.path / "smoke" / "replay_heldout" / "replay_args.json").write_text(json.dumps({**args, "map": str(setup.path / "cache" / "map_full" / "compiled")}))
     status, text = setup()
     assert status == 1 and "the smoke run localized on" in text and not (setup.path / "sweep").exists()
+
+
+def test_lock_file_checks(setup):
+    status, text = setup(str(setup.path / "smoke"), str(setup.path / "typo"), str(setup.path / "sweep"))
+    assert status == 1 and "is not a smoke map cache" in text and not (setup.path / "typo").exists()
+    (setup.path / "cache" / ".lock").symlink_to(setup.path / "elsewhere")
+    status, text = setup()
+    assert status == 1 and ".lock' is a symlink" in text and not (setup.path / "elsewhere").exists()
 
 
 def test_holds_the_cache_lock(setup):

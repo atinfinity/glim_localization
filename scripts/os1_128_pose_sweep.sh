@@ -7,7 +7,8 @@
 # initial pose is moved by d along the map x axis and turned by yaw about the map z axis through the IMU position.
 # It holds the map cache lock of smoke_os1_128.sh for the whole sweep.
 # Output (the directory must be new): <case>_<nosearch|search>/ with the replay output, replay.log and exit_code; exit_codes.tsv;
-# sweep_meta.json with the git commit and the sha256 of the replay binary.
+# sweep_meta.json with the git commit, whether the tree was dirty, and the key of the replay binary with its libraries and the
+# GLIM modules of the config (smoke_map_cache.py key; its components in replay_key.json).
 set -euo pipefail
 
 usage="usage: os1_128_pose_sweep.sh <smoke out dir> <smoke map cache dir> <new sweep out dir>"
@@ -23,12 +24,15 @@ cases="exact 0 0;near 0.5 2;yaw45 0 45;yaw90 0 90;yaw180 0 180;t4 4 0;t8 8 0"  #
 
 test -x "${replay}" || fail "${replay} not built (run build_core.sh first)"
 [ ! -e "${out}" ] && [ ! -L "${out}" ] || fail "'${out}' exists; the sweep never overwrites, use a new out directory"
-# One run at a time per cache, as in smoke_os1_128.sh: a smoke run must not rebuild the maps under the sweep
-mkdir -p "${cache}"; exec 9>> "${cache}/.lock"; flock -n 9 || { echo "FAIL: another run holds '${cache}/.lock'" >&2; exit 1; }
 args_json="${smoke}/replay_heldout/replay_args.json"
 for f in smoke_summary.json replay_heldout/replay_args.json cache_key_full.json cache_key_prefix.json config_localization; do
   test -e "${smoke}/${f}" || fail "${smoke}/${f} is missing: not a passing smoke_os1_128.sh run with a held-out tail"
 done
+test -d "${cache}/map_full" && test -d "${cache}/map_prefix" || fail "'${cache}' is not a smoke map cache"
+# One run at a time per cache, as in smoke_os1_128.sh: a smoke run must not rebuild the maps under the sweep
+[ ! -L "${cache}/.lock" ] || fail "'${cache}/.lock' is a symlink"
+exec 9>> "${cache}/.lock"
+flock -n 9 || fail "another run holds '${cache}/.lock'"
 for label in full prefix; do  # the cached maps must be the ones of that smoke run
   reason="$(py "${repo_root}/scripts/smoke_map_cache.py" check --entry "${cache}/map_${label}" --key "${smoke}/cache_key_${label}.json")" \
     || fail "map_${label} in '${cache}' is not the map of that smoke run: ${reason}"
@@ -56,12 +60,38 @@ PY
 read -r start data <<< "$(head -n 1 <<< "${plan}")"
 test -f "${data}/imu.csv" || fail "${data} is not a replay dataset"
 
-mkdir -p -- "${out}"
 commit="$(git -C "${repo_root}" rev-parse HEAD 2> /dev/null)" || commit=unknown
-py - "${out}/sweep_meta.json" "${commit}" "${replay}" <<'PY'
+if changes="$(git -C "${repo_root}" status --porcelain 2> /dev/null)"; then
+  dirty="$([ -n "${changes}" ] && echo true || echo false)"
+else
+  dirty=unknown
+fi
+mkdir -p -- "${out}"
+# smoke_map_cache.py key --binary <replay> --modules <config>, over the files config.json names only: the config
+# directory also holds the GPU odometry config, whose module a CPU build does not have
+key="$(py - "${repo_root}/scripts" "${smoke}/config_localization" "${replay}" "${out}/replay_key.json" <<'PY'
+import json, os, shutil, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import smoke_map_cache as cache
+config, replay, out = sys.argv[2:5]
+names = json.loads("".join(line.split("//", 1)[0] for line in open(os.path.join(config, "config.json"))))["global"]
+with tempfile.TemporaryDirectory() as loaded:
+    for name in ["config.json"] + [v for k, v in names.items() if k.startswith("config_") and k != "config_path"]:
+        if os.path.isfile(os.path.join(config, name)):
+            shutil.copy(os.path.join(config, name), loaded)
+    try:
+        key = cache.make_key(binaries=[replay], module_configs=[loaded])
+    except cache.CacheError as error:
+        sys.exit(str(error))
+open(out, "w").write(json.dumps(key, indent=2, sort_keys=True) + "\n")
+print(key["key"])
+PY
+)" || fail "cannot hash the replay binary and its modules"
+py - "${out}/sweep_meta.json" "${commit}" "${dirty}" "${replay}" "${key}" <<'PY'
 import hashlib, json, sys
-path, commit, replay = sys.argv[1:4]
-meta = {"commit": commit, "replay": replay, "replay_sha256": hashlib.sha256(open(replay, "rb").read()).hexdigest()}
+path, commit, dirty, replay, key = sys.argv[1:6]
+meta = {"commit": commit, "dirty": {"true": True, "false": False}.get(dirty, dirty), "replay": replay,
+        "replay_sha256": hashlib.sha256(open(replay, "rb").read()).hexdigest(), "replay_key": key}
 open(path, "w").write(json.dumps(meta, indent=2) + "\n")
 PY
 for search in false true; do
