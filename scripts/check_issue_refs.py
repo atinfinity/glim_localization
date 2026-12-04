@@ -69,19 +69,20 @@ def stray_closing(text):
     the sentence ("Merging the release PRs\nclosed #3"), nor a quoted line ("> closed #3").
     """
     bad = []
-    prev_blank = True
+    prev_ok = True  # start of text, after a blank line, or after an allowed closing line
     for line in text.splitlines():
-        starts = prev_blank or bool(LIST_ITEM.match(line))
-        prev_blank = not line.strip()
+        starts = prev_ok or bool(LIST_ITEM.match(line))
+        prev_ok = not line.strip()
         end = None
         for m in KEYWORD_REF.finditer(line):
             if end is None and starts and LEAD.match(line[:m.start()]):
                 end = m.end()
+                prev_ok = not line[end:].strip()  # `Closes #5` alone on its line
                 continue
             if end is not None and NEXT.match(line[end:m.start()]):
                 end = m.end()
+                prev_ok = not line[end:].strip()
                 continue
-            end = -1
             bad.append(m.group(0))
     return bad
 

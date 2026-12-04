@@ -2,7 +2,7 @@
 
 ## Change
 
-- `scripts/check_issue_refs.py body` reads a pull request body and fails on a closing keyword right before an issue reference (`#5`, `owner/repo#5` or an issue URL) unless the phrase starts a paragraph or a list item. `Closes #5`, `- Fixes #5 (...)`, `- [x] Closes #5` and `Closes #170, Closes #203` stay allowed; the same words wrapped onto the next line of a sentence, or in a quoted line, are flagged.
+- `scripts/check_issue_refs.py body` reads a pull request body and fails on a closing keyword right before an issue reference (`#5`, `owner/repo#5` or an issue URL) unless the phrase starts a paragraph or a list item. `Closes #5`, `- Fixes #5 (...)`, `- [x] Closes #5`, `Closes #170, Closes #203` and consecutive `Closes` lines stay allowed; the same words wrapped onto the next line of a sentence, or in a quoted line, are flagged.
 - The `commits` check applies the same rule to commit messages, because a commit on `main` closes issues the same way.
 - The `Issue references` workflow runs the `body` check on every normal pull request. It already runs on `edited`, so a body edit is checked again.
 - `CLAUDE.md` and `CONTRIBUTING.md` state the rule.
@@ -13,7 +13,7 @@ The body of [#221](https://github.com/atinfinity/glim_localization/pull/221) des
 
 ## Verification
 
-- pytest on `scripts/tests/test_check_issue_refs.py`: 42 passed. Of 8 mutants of the new rule, 7 were caught; the one left (`:?\s*` to `:?\s+`) is covered by the `fixes:#4` test added after it.
+- pytest on `scripts/tests/test_check_issue_refs.py`: 45 passed. Of 8 mutants of the new rule, 7 were caught; the one left (`:?\s*` to `:?\s+`) is covered by the `fixes:#4` test added after it.
 - The `body` check over the last 100 merged pull request bodies flags only #221 (`closed #3` and a quoted `Closes #5`). The paragraph-start rule keeps the deliberate forms used in #160, #173 and #206.
 - The `commits` stray-phrase check over the last 400 commits on `main` flags none.
 - The other closed issues were checked: every other close came from a deliberate `Closes #N`, a manual close with a reason, or (for #18 and #187) a release PR on an issue that was done.

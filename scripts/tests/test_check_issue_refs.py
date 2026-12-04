@@ -74,11 +74,16 @@ def test_closing_keyword_in_a_sentence_is_flagged(text):
 
 @pytest.mark.parametrize("text", [
     "Closes #189", "Fixes: #12", "- Closes #3", "Closes #170, Closes #203", "Closes #5 and #6", "Closes #5 and fixes #6", "1. Closes #5", "- [x] Closes #5",
-    "Summary.\n\nCloses #5", "Intro:\n- Closes #5",
+    "Summary.\n\nCloses #5", "Closes #5\nCloses #6", "Done.\n\nCloses #5\nFixes #6\n\nCo-Authored-By: x", "Intro:\n- Closes #5",
     "Closes #146 (the outcome is recorded).", "Part of #210", "closed by mistake (#3)",
     "Reopened #3 after it was closed", "the fix in #221"])
 def test_closing_line_or_no_keyword_is_allowed(text):
     assert cir.stray_closing(text) == []
+
+
+def test_every_stray_phrase_is_reported():
+    assert cir.stray_closing("x closed #3, closed #5") == ["closed #3", "closed #5"]
+    assert cir.stray_closing("Closes #5 (done)\nclosed #6 too") == ["closed #6"]
 
 
 def test_main_body(monkeypatch, capsys):
