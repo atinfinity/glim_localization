@@ -2,7 +2,7 @@
 <rect width="760" height="624" fill="#fcfcfb"/>
 <text x="16.0" y="24.0" font-size="15" font-weight="600" fill="#0b0b0b">The room of the Gazebo bag</text>
 <text x="16.0" y="42.0" font-size="12" fill="#52514e">Top view of sim/worlds/sim_eval_room.sdf, north up. The path is the scripted 60 s motion of the world file,</text>
-<text x="16.0" y="58.0" font-size="12" fill="#52514e">integrated; the arrow is the start, facing +x. Walls 3 m high; the island 1.5 m, the low box 0.6 m.</text>
+<text x="16.0" y="58.0" font-size="12" fill="#52514e">integrated; the arrow is the start, facing +x. Walls 3 m high; the island 1.5 m, the rotated box 2 m, the low box 0.6 m.</text>
 <rect x="16.0" y="79.0" width="14.0" height="10.0" fill="#d6d5d0"/>
 <text x="36.0" y="88.0" font-size="12" fill="#0b0b0b">walls and objects</text>
 <line x1="166.2" y1="84.0" x2="180.2" y2="84.0" stroke="#0b0b0b" stroke-width="1.5"/>
