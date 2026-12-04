@@ -1,6 +1,6 @@
 # Wrong-pose signals, map conditioning and the node at 1x on the OS1-128 sample ([#5](https://github.com/atinfinity/glim_localization/issues/5))
 
-- **Change**: docs only. The three #5 items of the frozen rule were run as written: A1, the ratio and residual at right and wrong poses ([#203](https://github.com/atinfinity/glim_localization/issues/203)), with the map conditioning ratio on real data ([#205](https://github.com/atinfinity/glim_localization/issues/205)); A2, the node at 1x on a real bag ([#13](https://github.com/atinfinity/glim_localization/issues/13)). [status.md](../status.md#limitations) gets one real-data sentence. Two follow-ups: [#209](https://github.com/atinfinity/glim_localization/issues/209) (the sweep script cannot find the CPU odometry module in the dev image) and [#210](https://github.com/atinfinity/glim_localization/issues/210) (the shipped yaw search rejected the right pose).
+- **Change**: docs only. The three [#5](https://github.com/atinfinity/glim_localization/issues/5) items of the frozen rule were run as written: A1, the ratio and residual at right and wrong poses ([#203](https://github.com/atinfinity/glim_localization/issues/203)), with the map conditioning ratio on real data ([#205](https://github.com/atinfinity/glim_localization/issues/205)); A2, the node at 1x on a real bag ([#13](https://github.com/atinfinity/glim_localization/issues/13)). [status.md](../status.md#limitations) gets one real-data sentence. Two follow-ups: [#209](https://github.com/atinfinity/glim_localization/issues/209) (the sweep script cannot find the CPU odometry module in the dev image) and [#210](https://github.com/atinfinity/glim_localization/issues/210) (the shipped yaw search rejected the right pose).
 - **Rule**: [frozen rule](https://github.com/atinfinity/glim_localization/issues/5#issuecomment-7411776114) and [clarifications](https://github.com/atinfinity/glim_localization/issues/5#issuecomment-7411997585), both posted before any run; the runs use the merge commit of [#208](https://github.com/atinfinity/glim_localization/pull/208), `559d8bf` ([note](https://github.com/atinfinity/glim_localization/issues/5#issuecomment-7412744492)). Every run was made once; nothing was rerun or changed after a result was read.
 
 > [!WARNING]
@@ -10,7 +10,7 @@
 
 - **Data**: GLIM's public `os1_128_01_downsampled` (ROS 2), `os1_128_01_downsampled.tar.gz` from [Zenodo record 7233945](https://zenodo.org/record/7233945), SHA-256 `c9ef22dfbeded4e3731a98804c0c9d4360f5039b418d7e2f5a19e85b55da7f94`. `bag_to_replay.py` wrote 1153 frames and 11525 IMU samples (relative per-point times, nothing excluded).
 - **Provenance note**: these counts are the same as those of the "private OS1-128 recording" of the earlier smoke test ([PROGRESS](../PROGRESS.md), [real-data prep](2026-11-25-real-data-prep.md)): 1153 frames and 11525 IMU samples. This entry does not say that the two are the same bag.
-- **Setup**: `scripts/smoke_os1_128.sh` at `559d8bf` passed (map from the first 80 s, localization on the held-out tail from 85 s, 302 of 302 frames, ATE 0.0251 m against GLIM's 1122 poses; Step 1 recorded 0.0232 m). The sweep (`scripts/os1_128_pose_sweep.sh`) reused that run's config and cached prefix map, checked against its cache keys; `sweep_meta.json` records `559d8bf`, clean tree. Shipped config plus the OS1 `T_lidar_imu`, shipped threads, `record_map_conditioning: true`. Mac arm64 Docker (image `glim_localization:main-4f81643`), CPU, host shared with another session.
+- **Setup**: `scripts/smoke_os1_128.sh` at `559d8bf` passed (map from the first 80 s, localization on the held-out tail from 85 s, 302 of 302 frames, ATE 0.0251 m against GLIM's 1122 poses; Step 1 recorded 0.0232 m, in the Status section of [#5](https://github.com/atinfinity/glim_localization/issues/5)). The sweep (`scripts/os1_128_pose_sweep.sh`) reused that run's config and cached prefix map, checked against its cache keys; `sweep_meta.json` records `559d8bf`, clean tree. Shipped config plus the OS1 `T_lidar_imu`, shipped threads, `record_map_conditioning: true`. Mac arm64 Docker (image `glim_localization:main-4f81643`), CPU, host shared with another session.
 - **A2**: a throwaway wrapper (not in the repo) around the unchanged `sim/scripts/bench_recorder.py`: the shipped launch with `use_sim_time`, the prefix map, `ros2 bag play` at 1x from start offset 85.021 s (first scan at the tail stamp), shipped QoS. The node was active before playback and every run played 302 scans to the end (no A2 run is void).
 
 ## A1: replay sweep
@@ -28,8 +28,8 @@ The gate of E passed: `exact` without the search estimated 302 of 302 frames, AT
 | `t8` | lost (1) | 50 | 0 / 0 / 1 | 0 / 0 / 50 | 29.77 | rejected: 0.236, 3.1 deg |
 
 - Rows not in the three states are INITIALIZING (49 in `yaw45`, `yaw90` and `t8`, which never left it before LOST; 30 in `yaw180`; 4 elsewhere). One row per completed run has no reference stamp within 0.01 s (unpaired).
-- **Every search run was rejected**, the exact pose included: the best inlier ratio was below `init_yaw_search_min_inlier_ratio` 0.7, with 24 of 24 candidates scored in about 3.2 s. The replay exits 1 and writes no frames. See [#210](https://github.com/atinfinity/glim_localization/issues/210).
-- **One blind run**: `yaw180` without the search, 10 wrong frames in TRACKING. `t4` converged to the right pose (its 4 wrong frames are not TRACKING). With the position-only classes of #203, `yaw180` has 16 right, 9 between and 96 wrong frames: 16 frames near GLIM's position but turned count as wrong only through the rotation term.
+- **Every search run was rejected**, the exact pose included: the best inlier ratio was below `init_yaw_search_min_inlier_ratio` 0.7, with 24 of 24 candidates scored in about 3.2 s. The replay exits 1 and writes no estimated frame (one `dropped` row). See [#210](https://github.com/atinfinity/glim_localization/issues/210).
+- **One blind run**: `yaw180` without the search, 10 wrong frames in TRACKING. `t4` converged to the right pose (its 4 wrong frames are not TRACKING). With the position-only classes of [#203](https://github.com/atinfinity/glim_localization/issues/203), `yaw180` has 16 right, 9 between and 96 wrong frames: 16 frames near GLIM's position but turned count as wrong only through the rotation term.
 
 **Signals** (right TRACKING frames of `exact`, `near` and `t4`, pooled; blind frames of `yaw180`):
 
@@ -43,7 +43,7 @@ Zero-flag thresholds (ratio below 0.699161, residual above 0.499937, and their O
 
 **Criterion S: undetermined.** 1 blind run (needs 2) and 10 blind frames (needs 100); 890 right TRACKING frames meet their guard. The 10 out of 10 flagged above is therefore no evidence of separation: one run, ten consecutive frames of one place.
 
-**Item 3 (#205), `exact` without the search**: 302 estimated frames, no `nan`, none below 0.03 (0 of 302). Min 0.0845, p5 0.102, median 0.218, p95 0.329, max 0.377. For comparison only: 0.03 is the lower end of the synthetic room-and-corridor band before the corridor, and the plain corridor read 0.005 ([#205 entry](2026-12-04-map-conditioning-ratio.md)). No threshold, no verdict. With the search the run was rejected, so it has no frames.
+**Item 3 ([#205](https://github.com/atinfinity/glim_localization/issues/205)), `exact` without the search**: 302 estimated frames, no `nan`, none below 0.03 (0 of 302). Min 0.0845, p5 0.102, median 0.218, p95 0.329, max 0.377. For comparison only: 0.03 is the lower end of the synthetic room-and-corridor band before the corridor, and the plain corridor read 0.005 ([#205 entry](2026-12-04-map-conditioning-ratio.md)). No threshold, no verdict. The plot over time that the rule asks for was made; it is attached to a [PR comment](https://github.com/atinfinity/glim_localization/pull/211#issuecomment-7413249753) and not committed. With the search the run was rejected, so it has no frames.
 
 ## A2: node at 1x, 3 runs
 
@@ -71,8 +71,8 @@ Zero-flag thresholds (ratio below 0.699161, residual above 0.499937, and their O
 ## Decisions (section F)
 
 - **S undetermined.** Why: on this sequence the wrong starts mostly end LOST (`yaw45`, `yaw90`, `t8` never left INITIALIZING) or converge (`t4`); only `yaw180` was blind, for 10 frames, and the search runs gave no frames at all. [#203](https://github.com/atinfinity/glim_localization/issues/203)'s decision stands (documented limitation, no detector study). No further cases are added on this sequence.
-- **Item 3**: record only, for #205.
-- **A2**: no run has more than 5 % of the scans without a pose. The other condition, "the node does not end TRACKING", cannot be checked because the final state was not captured; it is reported as open, not as met. The numbers are recorded as indicative. No real-time claim.
+- **Item 3**: record only, for [#205](https://github.com/atinfinity/glim_localization/issues/205).
+- **A2: the decision is not complete.** The first F row has two triggers. The 5 % trigger does not fire (worst run 1.0 %). The final-state trigger cannot be evaluated, because the final state was not captured, so the first row cannot be excluded. Both rows agree that the numbers are only indicative and that nothing is tuned from them, and that is all this entry takes from A2. No real-time claim. No issue is opened: the rule forbids a rerun after reading, and capturing the final state belongs in the next node run, tracked on [#5]({I}5).
 - **The search rejections** are a finding about the shipped search settings on one scene, not a defect proven in general (section G): [#210](https://github.com/atinfinity/glim_localization/issues/210). No setting is tuned from this run.
 
 ## Deviations
@@ -93,4 +93,6 @@ Zero-flag thresholds (ratio below 0.699161, residual above 0.499937, and their O
 
 - [#209](https://github.com/atinfinity/glim_localization/issues/209): the sweep's module lookup.
 - [#210](https://github.com/atinfinity/glim_localization/issues/210): the yaw search score on real scans.
+- [#5](https://github.com/atinfinity/glim_localization/issues/5): the [#203](https://github.com/atinfinity/glim_localization/issues/203) item (ratio and residual at right and wrong poses on real data) is undetermined on this sequence, not settled; it needs other real data.
+- [#5](https://github.com/atinfinity/glim_localization/issues/5): the A2 final state was not captured, so the A2 decision under F is not complete; the next node run on a real bag should read the state from the node's status (no separate issue, see Decisions).
 - [#5](https://github.com/atinfinity/glim_localization/issues/5): "Test a perturbed initial pose and map changes" stays open (map changes on real data are not covered).
