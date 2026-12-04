@@ -76,8 +76,9 @@ def test_runs_and_the_along_track_shift(setup):
     assert status == 1 and "exists; the sweep never overwrites" in text
 
 
-def test_selected_runs(setup):
-    status, text = setup(SWEEP_RUNS="s4_nosearch@in exact_search@out", REPLAY_ARGS="--end 1.5", SETTLE="0")
+@pytest.mark.parametrize("map_only", [{}, {"MAP_ONLY": ""}, {"MAP_ONLY": "0"}])
+def test_selected_runs(setup, map_only):
+    status, text = setup(SWEEP_RUNS="s4_nosearch@in exact_search@out", REPLAY_ARGS="--end 1.5", SETTLE="0", **map_only)
     assert status == 0, text
     meta = json.loads((setup.path / "out" / "sw" / "sweep_meta.json").read_text())
     assert meta["inherited"] == {"REPLAY_ARGS": "--end 1.5", "SETTLE": "0", "T_LIDAR_IMU": None}
@@ -95,11 +96,14 @@ def test_selected_runs(setup):
     ({"SWEEP_RUNS": "s4_nosearch@nowhere"}, "unknown or repeated run"),
     ({"SWEEP_RUNS": "s4_nosearch@in s4_nosearch@in"}, "unknown or repeated run"),
     ({"MAP_ONLY": "1"}, "MAP_ONLY is set"),
+    ({"MAP_ONLY": "yes"}, "MAP_ONLY is set"),
 ])
 def test_bad_inputs_run_nothing(setup, env, message):
     status, text = setup(**env)
     assert status != 0 and message in text, text
     assert not (setup.path / "out" / "calls").exists()
+    if "MAP_ONLY" in env:
+        assert not (setup.path / "out" / "sw").exists()  # refused before anything is made
 
 
 def test_arguments_and_the_map(setup):
