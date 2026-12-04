@@ -321,7 +321,7 @@ def check_same_data(suite_dirs):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("suites", nargs="+", metavar="SUITE_DIR",
-                    help="output directory of scripts/replay_robustness.py; labelled by its base name")
+                    help="output directory of scripts/replay_robustness.py; labelled by its base name, or by the path when base names repeat")
     ap.add_argument("--gt", required=True, help="traj_gt.txt of the dataset that every run replayed")
     ap.add_argument("--example", default=DEFAULT_EXAMPLE, help="run traced in section [4] (default: %(default)s)")
     args = ap.parse_args(argv)
@@ -331,7 +331,8 @@ def main(argv=None):
     gt_ts = [g[0] for g in gt]
     gt_peak = max(math.dist(a[1:], b[1:]) / (b[0] - a[0]) for a, b in zip(gt, gt[1:]) if b[0] > a[0])
     print(f"# blind.py\n\nGT: {args.gt} ({len(gt)} poses, t={gt_ts[0]:.1f}..{gt_ts[-1]:.1f} s)")
-    suites = [(os.path.basename(os.path.normpath(d)), d) for d in args.suites]
+    names = [os.path.basename(os.path.normpath(d)) for d in args.suites]
+    suites = [(n if names.count(n) == 1 else d, d) for n, d in zip(names, args.suites)]
     runs = {label: report_suite(label, load_suite(d, gt, gt_ts), gt_peak) for label, d in suites}
     for label, _ in suites:
         report_example(label, runs[label], gt, gt_ts, args.example)
