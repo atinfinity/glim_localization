@@ -229,10 +229,10 @@ def tunnel_report(args, ref, runs, run_line):
     rows = [ok for t, ok in gate["row_ts"] if lo <= t < hi] if gate else []
     win = [f for f in gate["frames"] if lo <= f["ts"] < hi] if gate else []
     rmse, right = ate(win)[0], classes(win).count("right")
-    # The replay writes no rows after a LOST frame, so the rows must cover the window: the first within one frame period of
+    # The replay writes no rows after a LOST frame, so the rows must cover the window: the first less than one frame period after
     # --gate-from, and a row at or after T_IN (the run went on past the window).
     stamps = [t for t, _ in gate["row_ts"]] if gate else []
-    covered = bool(stamps) and min(stamps) <= args.gate_from + FRAME_S + STAMP_EPS_S and max(stamps) >= hi
+    covered = bool(stamps) and min(stamps) < args.gate_from + FRAME_S - STAMP_EPS_S and max(stamps) >= hi
     gate_ok = (gate is not None and not gate["void"] and covered and len(rows) > 0 and all(rows)
                and right >= args.gate_right_share * len(rows) and rmse is not None and rmse < args.gate_ate)
     if gate_ok:
