@@ -165,3 +165,17 @@ def test_a1_gate(tmp_path, capsys, exact, extra, gate):
         assert status == 1 and lines[-1].startswith(gate) and len(lines) == (1 if exact is None else 2), out
         assert exact is None or lines[0].startswith("exact_nosearch: outcome ")
         assert not (tmp_path / "plots").exists()
+
+
+GOLDEN_SHA256 = "bd28137fe23697b7124521c9298c142a311c0aa67fa6b9d30864f4c79e811a73"  # the report of the unextended script (before the tunnel options) on the fixture below
+
+
+def test_default_report_is_unchanged(tmp_path, capsys):
+    # The OS1-128 report must stay byte-reproducible: no new option changes the output without it
+    import hashlib
+    ten = lambda i: OFF(i) if i < 10 else RIGHT(i)  # noqa: E731
+    cond = lambda i: (0.0, 0.0, "TRACKING", 0.95, 0.01, "nan" if i < 2 else 0.02 if i < 32 else 0.5)  # noqa: E731
+    near = lambda i: (0.6, 1.0, "TRACKING", 0.9, 0.02, 0.1)  # noqa: E731  between with the default limit
+    _, out = report(tmp_path, capsys, [("exact_nosearch", RIGHT), ("near_nosearch", near), ("t4_nosearch", OFF), ("b10", ten),
+                                       ("exact_search", cond), ("yaw180_nosearch", FLIP), ("rej", RIGHT, 1, "initial pose search (g) at 1 s rejected the given pose\n", 0)])
+    assert hashlib.sha256(out.replace(str(tmp_path), "TMP").encode()).hexdigest() == GOLDEN_SHA256, out
