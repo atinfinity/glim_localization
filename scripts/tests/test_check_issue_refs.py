@@ -41,6 +41,7 @@ def test_release_body_two_issues_and_plain_mentions():
     body = ("* **x:** a ([abc](https://x)), closes [#5](https://x/5) [#6](https://x/6)\n"
             "* **y:** b for the runs of [#99](https://x/99) ([def](https://x))\n")
     assert cir.closed_by_release(body, [5, 6, 99]) == [5, 6]
+    assert cir.closed_by_release("closes [#7]", [7]) == [7]
 
 
 def run(monkeypatch, capsys, argv, stdin):

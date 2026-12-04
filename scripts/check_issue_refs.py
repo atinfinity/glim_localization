@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Keep release PRs from closing open issues by mistake.
 
-release-please up to 17.10.3 (the one bundled in release-please-action v5.0.0) lists an issue
-reference in a commit footer (for example `Refs #5`) as "closes [#5]" in the release PR, and GitHub closes those issues when the release PR is merged.
+release-please up to 17.10.3 (the code bundled in release-please-action v5.0.0) lists an
+issue reference in a commit footer (for example `Refs #5`) as "closes [#5]" in the release PR, and GitHub closes those issues when the release PR is merged.
 This happened to #3, #5, #8, #12 and #25. Two checks:
 
   commits  Reads commit messages on stdin, one JSON string per line, and fails on a line that is only
@@ -24,7 +24,7 @@ CLOSING = {"close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "res
 # listed `Refs #187` as "closes" but not `Part of #210` (two words), so only one word is flagged.
 REF_LINE = re.compile(r"^\W*((?:[A-Za-z][\w-]*[: ]+)?)#(\d+)\W*$")
 # "closes [#5](url)", or "closes [#5](url) [#6](url)" for two references on one commit.
-CLOSES = re.compile(r"closes((?:[ ,]*\[#\d+\]\([^)]*\))+)")
+CLOSES = re.compile(r"closes((?:[ ,]*\[#\d+\](?:\([^)]*\))?)+)")
 ISSUE = re.compile(r"\[#(\d+)\]")
 
 

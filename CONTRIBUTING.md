@@ -84,7 +84,7 @@ Exceptions, all in `glim_localization_ros2/CMakeLists.txt` and `scripts/test_col
 - **CUDA off by default.** The `BUILD_WITH_CUDA` CMake option defaults to `OFF`, and the Docker image and CI are CPU only. GPU code must not be required for the default build.
 - **No bags or maps in commits.** Tests use synthetic data.
 - **Small commits** with English messages in the [Conventional Commits](https://www.conventionalcommits.org/) form, with the area as the scope: `feat(odometry): ...`, `fix(map): ...`, `docs: ...`, `ci: ...`, `test(ros2): ...`. Pull request titles use the same form. Do not force push shared branches.
-- **No issue footers in commits.** Do not end a commit message with a line such as `Refs #5` or `See #5`: release-please (up to 17.10.3, the version in the release action used here) lists it as "closes #5" in the release PR, and merging that PR closes the issue. Write `Part of #5` instead, or mention the issue inside a sentence or in the pull request body. Use `Closes #5` only in the commit that finishes the issue. The `Issue references` workflow (`scripts/check_issue_refs.py`) checks this.
+- **No issue footers in commits.** Do not end a commit message with a line such as `Refs #5` or `See #5`: release-please 17.10.3 and older, as bundled in the release action used here, lists it as "closes #5" in the release PR, and merging that PR closes the issue. Write `Part of #5` instead, or mention the issue inside a sentence or in the pull request body. Use `Closes #5` only in the commit that finishes the issue. The `Issue references` workflow (`scripts/check_issue_refs.py`) checks this.
 
 ## Pull requests
 
