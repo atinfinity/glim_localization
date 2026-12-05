@@ -122,8 +122,8 @@ std::optional<MapObservability> OdometryEstimationLocalizationCPU::evaluate_obse
       const auto normal = planar_normal(level.voxelmap->lookup_voxel(index).cov.topLeftCorner<3, 3>(), 0.1);
       if (normal) {
         points.push_back({p.head<3>(), level.R_world_origin * *normal});
+        break;
       }
-      break;
     }
   }
   if (points.empty()) {
