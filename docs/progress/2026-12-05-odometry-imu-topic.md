@@ -6,7 +6,7 @@
   - The R1 extension subscribes to `/imu` best effort, depth 10. A miss becomes an IMU gap for this output only; GLIM's own subscription is not affected.
   - The R1 test sends the IMU in [g] with both time offsets at 100 s, so the unit detection and the offset are both exercised.
   - Bounds of the launch tests are 3 x the worst of 3 runs; count and stamp rules were fixed before the first run and not loosened.
-- **Verification** (Docker, amd64, sim time for R2):
+- **Verification** (Docker, arm64 on a Mac, sim time for R2; amd64 is checked by CI):
   - R2, 3 identical runs: 701 `~/odometry_imu` and 701 `odom->base_link` against 71 `~/odometry` in 5.00..12.00; worst 0.00401 m, 0.0861 deg. Bound 0.0121 m, 0.259 deg.
   - R1 live, 3 runs: 881 each against 89 `~/odometry` in 3.00..11.80; worst 0.00379 / 0.00398 / 0.00379 m, 0.0692 / 0.0673 / 0.0673 deg; `acc_scale=9.80665` detected. With the bound set and the 100 s offsets: 0.00379 m, 0.0673 deg.
   - Lint (cpplint, uncrustify, cppcheck, flake8, pep257, copyright, lint_cmake, xmllint) and the gtests `test_imu_scale`, `test_localization_publisher`, `test_imu_rate_odometry`, `test_estimate_bridge` and the launch tests `test_r2_node`, `test_r1_extension`, `test_r2_tf_consumer` pass.
