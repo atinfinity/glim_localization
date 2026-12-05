@@ -1,0 +1,19 @@
+# IMU-rate odom->base in the publisher, stage 2 PR 2 ([#234](https://github.com/atinfinity/glim_localization/issues/234))
+
+- **Change**: `LocalizationPublisher` creates an `ImuRateOdometry` (PR 1) when `LocalizationPublisherParams::publish_odometry_imu` is true (default false) and exposes it as `imu_rate()`, so that a front end can feed raw IMU to it. `odometry_imu_max_propagation` (default 0.5 s) goes to `ImuRateOdometryParams::max_propagation`; a value outside (0, 2] makes the constructor throw, only while the key is on. Config keys, front-end subscriptions, launch tests and user docs are PR 3. With the key off nothing changes.
+  - `FrameEstimate::imu_bias` (Vector6, acc then gyro, zero by default), filled in `EstimateBridge::add_frame` from `EstimationFrame::imu_bias`.
+  - `publish_frame` calls `on_correction` at every paired frame in every state, and in `internal_odom` uses the returned `A` for `odom->base` and `map->odom = inverse(A)`. The re-anchor flag is the publisher's existing "first frame after an external reset" flag.
+  - A status whose `reset_count` changed (any reason) calls `suspend()`; `suspend_imu_rate()` is the same for deactivate (the node calls it in PR 3).
+  - `publish_tf` omits `odom->base` when the output is on (`internal_odom`): `ImuRateOdometry` is its only writer. `none` and `external_odom` publish the topic only.
+  - Lock order: the bridge mutex, then the publisher mutex, then the `ImuRateOdometry` mutex. The IMU path takes only the last.
+- **Bias order** (checked in the image, GLIM at the pinned commit): `glim/odometry/estimation_frame.hpp` declares `Eigen::Matrix<double, 6, 1> imu_bias`; `odometry_estimation_imu.cpp` line 320 sets `new_frame->imu_bias = last_imu_bias.vector()`, and `gtsam/navigation/ImuBias.h` has `vector()` as `v << biasAcc_, biasGyro_` and `ConstantBias(const Vector6& v): biasAcc_(v.head<3>()), biasGyro_(v.tail<3>())`. So the vector is acc first, which matches the bridge's existing use of `tail<3>()` as the gyro bias and what `ImuRateOdometry::on_correction` passes to `ConstantBias`.
+- **Decisions**: when a correction is rejected by the propagator (non-finite input), `on_correction` returns the old `A` and the publisher uses it; a re-anchor that coincides with such a frame is lost. Not expected from the estimator, left as is.
+- **Verification**: Docker (amd64), ros2 package. `test_localization_publisher` (five new `LocalizationPublisherImuRate` tests), `test_estimate_bridge` (`FrameBiasReachesTheImuRateOutput`: raw samples at rest carrying the frame's bias leave the pose at rest) and `test_imu_rate_odometry` pass; cpplint, uncrustify and cppcheck pass on the changed files. The new tests: composition `inverse(A) * odom->base = ~/odometry_imu` for every sample across an external reset, the step at the reset of one sample of motion with a frame 0.065 s older than the newest sample, no `odom->base` at a frame stamp, the state table, an IMU_GAP reset (identity `map->odom`) and deactivate, the other `tf_mode`s, key off and invalid `odometry_imu_max_propagation`. 8 hand mutants, each reverted, all killed:
+  - `A` not applied in the publisher: ExternalResetKeepsCompositionAndStepsByOneSample
+  - re-anchor on the frame pose instead of `latest()`: ExternalResetKeepsCompositionAndStepsByOneSample
+  - re-anchor flag never passed: ExternalResetKeepsCompositionAndStepsByOneSample
+  - LiDAR-rate `odom->base` still sent: ExternalResetKeepsCompositionAndStepsByOneSample, StateTableAndNoLidarRateOdomBase
+  - suspend at a reset removed: ExternalResetKeepsCompositionAndStepsByOneSample, ImuGapResetAndDeactivateSuspendUntilTheNextFrame
+  - bias zeroed, acc and gyro halves swapped: FrameBiasReachesTheImuRateOutput
+  - LOST gate removed: StateTableAndNoLidarRateOdomBase
+- **Open**: config keys, front ends, `imu_scale.hpp`, launch tests, docs: PR 3 of [#234](https://github.com/atinfinity/glim_localization/issues/234).
