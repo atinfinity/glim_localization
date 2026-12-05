@@ -1591,6 +1591,38 @@ TEST(LocalizationPublisher, CovarianceKeysAreReadFromTheConfig) {
     std::invalid_argument);
 }
 
+// read_publisher_params: the IMU-rate keys, off by default, and the range checked at configure
+TEST(LocalizationPublisher, OdometryImuKeysAreReadFromTheConfig) {
+  const auto config_for = [](const std::string & name, const std::string & section) {
+      const std::string path = testing::TempDir() + name;
+      std::ofstream(path) << "{\"localization_ros\": {" << section << "}}";
+      return glim::Config(path);
+    };
+  const auto defaults = glim_localization_ros2::read_publisher_params(
+    config_for("odometry_imu_default.json", ""));
+  EXPECT_FALSE(defaults.publish_odometry_imu);
+  EXPECT_EQ(defaults.odometry_imu_max_propagation, 0.5);
+
+  const auto params = glim_localization_ros2::read_publisher_params(
+    config_for("odometry_imu_set.json",
+    "\"publish_odometry_imu\": true, \"odometry_imu_max_propagation\": 1.5"));
+  EXPECT_TRUE(params.publish_odometry_imu);
+  EXPECT_EQ(params.odometry_imu_max_propagation, 1.5);
+
+  for (const char * value : {"0", "-1", "2.5"}) {
+    EXPECT_THROW(
+      glim_localization_ros2::read_publisher_params(
+        config_for("odometry_imu_bad.json",
+        std::string("\"publish_odometry_imu\": true, \"odometry_imu_max_propagation\": ") +
+        value)),
+      std::invalid_argument) << value;
+  }
+  // Read only while the output is on
+  EXPECT_NO_THROW(
+    glim_localization_ros2::read_publisher_params(
+      config_for("odometry_imu_bad_off.json", "\"odometry_imu_max_propagation\": 9")));
+}
+
 namespace
 {
 

@@ -67,6 +67,8 @@
 #include "glim_localization/odometry/odometry_estimation_localization.hpp"
 #include "glim_localization_msgs/srv/initialize.hpp"
 #include "glim_localization_ros2/estimate_bridge.hpp"
+#include "glim_localization_ros2/imu_rate_odometry.hpp"
+#include "glim_localization_ros2/imu_scale.hpp"
 #include "glim_localization_ros2/init_pose_delay.hpp"
 #include "glim_localization_ros2/input_report.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
@@ -492,13 +494,13 @@ private:
     }
 
     odometry_ = glim_localization::make_localization_odometry(*odometry_params_, map_);
-    bridge_->attach(
-      std::make_unique<LocalizationPublisher>(
-        LocalizationPublisher::NodeInterfaces(
-          get_node_base_interface(), get_node_clock_interface(), get_node_logging_interface(),
+    auto publisher = std::make_unique<LocalizationPublisher>(
+      LocalizationPublisher::NodeInterfaces(
+        get_node_base_interface(), get_node_clock_interface(), get_node_logging_interface(),
         get_node_parameters_interface(), get_node_topics_interface()),
-        publisher_params_),
       publisher_params_);
+    imu_rate_ = publisher->imu_rate();  // null unless localization_ros.publish_odometry_imu
+    bridge_->attach(std::move(publisher), publisher_params_);
     async_odometry_ = std::make_unique<glim::AsyncOdometryEstimation>(odometry_,
         odometry_->requires_imu());
 
@@ -655,6 +657,11 @@ private:
     imu_sub_.reset();
     // stops and joins the odometry thread, so no callback comes after this
     async_odometry_.reset();
+    // After the join: a frame still in flight would end the suspension. The IMU subscription is
+    // gone, so no sample comes either
+    if (imu_rate_) {
+      imu_rate_->suspend();
+    }
     // The thread may have dropped a request after the last tick of the timer: report it before the
     // entry goes away
     report_relocalize_state(true);
@@ -684,6 +691,7 @@ private:
       }
     }
     bridge_->detach();
+    imu_rate_.reset();
     preprocessor_.reset();
     time_keeper_.reset();
   }
@@ -711,12 +719,9 @@ private:
       msg.linear_acceleration.z);
     if (std::abs(acc_scale_) < 1e-6) {
       const double norm = acc.norm();
-      if (norm > 7.0 && norm < 12.0) {
-        acc_scale_ = 1.0;
-      } else if (norm > 0.8 && norm < 1.2) {
-        acc_scale_ = 9.80665;
-      } else {
-        acc_scale_ = 1.0;
+      bool unexpected = false;
+      acc_scale_ = detect_acc_scale(norm, unexpected);
+      if (unexpected) {
         RCLCPP_WARN(get_logger(), "unexpected acceleration norm %f: assuming [m/s^2]", norm);
       }
       RCLCPP_INFO(get_logger(), "acc_scale=%f (from the first IMU sample, stamp %.3f)", acc_scale_,
@@ -732,6 +737,11 @@ private:
       return;
     }
     async_odometry_->insert_imu(stamp, acc_scale_ * acc, angular_vel);
+    // From this thread, not from the odometry thread: that one is busy for a whole frame, so its
+    // samples would come in bursts. Takes only the lock of the IMU-rate output
+    if (imu_rate_) {
+      imu_rate_->on_imu(stamp, acc_scale_ * acc, angular_vel);
+    }
   }
 
   void on_wheel_odom(const OdometryMsg & msg)
@@ -1054,6 +1064,8 @@ private:
 
   // Set by activate
   double acc_scale_ = 0.0;
+  /// Set at activate from the publisher; null unless publish_odometry_imu
+  std::shared_ptr<ImuRateOdometry> imu_rate_;
   // Written by the subscription callbacks, read by stop(), which can also run from on_shutdown or
   // the destructor on another thread
   std::atomic<size_t> num_imu_{0};

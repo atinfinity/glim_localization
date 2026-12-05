@@ -135,6 +135,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_gyro_buffer Eigen3::Eigen)
   target_include_directories(test_gyro_buffer PRIVATE include)
 
+  # No ROS: the acceleration unit that R1 and R2 detect like GlimROS
+  ament_add_gtest(test_imu_scale test/test_imu_scale.cpp)
+  target_include_directories(test_imu_scale PRIVATE include)
+
   # No ROS: the online check of a late initial pose (R2)
   ament_add_gtest(test_init_pose_delay test/test_init_pose_delay.cpp)
   target_include_directories(test_init_pose_delay PRIVATE include)
@@ -189,7 +193,7 @@ if(BUILD_TESTING)
   # test_launch_*: the installed launch files (launch/), headless (rviz:=false)
   foreach(launch_test test_r1_extension test_r1_initialpose_lead test_r2_node test_r2_imu_gap test_r2_wheel_odom
       test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_input_report
-      test_r2_single_instance test_r2_points_qos_warning test_r2_tf_consumer test_r2_ekf
+      test_r2_single_instance test_r2_points_qos_warning test_r2_tf_consumer test_r2_ekf test_r2_odometry_imu test_r1_odometry_imu_live
       test_launch_r1 test_launch_r1_live test_launch_r2
       test_launch_r2_component test_launch_r2_component_mt)
     add_launch_test(test/${launch_test}.py TIMEOUT 300 RUNNER "${ros_isolated_runner}"
