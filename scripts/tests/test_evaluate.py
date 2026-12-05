@@ -434,26 +434,186 @@ def test_nees_without_the_columns_says_no_covariance(straight_line, capsys):
     assert run(tmp_path, "--nees") == 2
 
 
-def test_nees_passes_the_degeneracy_columns_through(straight_line):
+def read_nees(tmp_path):
+    return json.load(open(tmp_path / "eval" / "eval.json"))["nees"]
+
+
+def test_nees_singular_test_is_unit_free():
+    # m^2 next to rad^2: the raw condition number is 1e12, the correlation matrix is the identity
+    cov = np.diag([1e4, 1.0, 1.0, 1e-8, 1e-8, 1e-8])
+    e = np.array([100.0, 2.0, 0.0, 0.0, 3e-4, 0.0])
+    assert evaluate.nees_value(e, cov) == pytest.approx(1.0 + 4.0 + 9.0)
+    # Far beyond 1e12 on the raw matrix, still valid
+    cov = np.diag([1e8, 1.0, 1.0, 1e-10, 1e-10, 1e-10])
+    assert evaluate.nees_value(np.array([1e4, 0, 0, 0, 0, 0.0]), cov) == pytest.approx(1.0)
+    # Correlated, with a known inverse: [[1, .5], [.5, 1]] scaled by 4 and 1e-6
+    cov = np.eye(6)
+    cov[0, 0], cov[3, 3] = 4.0, 1e-6
+    cov[0, 3] = cov[3, 0] = 0.5 * 2.0 * 1e-3
+    e = np.array([1.0, 0, 0, 1e-3, 0, 0])
+    assert evaluate.nees_value(e, cov) == pytest.approx(e @ np.linalg.inv(cov) @ e)
+
+
+def test_nees_singular_when_axes_are_perfectly_correlated_or_not_positive_definite():
+    e = np.array([0.1, 0.1, 0.0, 0.0, 0.0, 0.0])
+    # x and y perfectly correlated: C has a zero eigenvalue
+    cov = np.eye(6)
+    cov[0, 1] = cov[1, 0] = 1.0
+    assert evaluate.nees_value(e, cov) is None
+    # Nearly so: condition number of the correlation matrix above 1e12
+    cov[0, 1] = cov[1, 0] = 1.0 - 1e-14
+    assert evaluate.nees_value(e, cov) is None
+    # One negative eigenvalue, with positive diagonal entries
+    cov = np.eye(6)
+    cov[0, 1] = cov[1, 0] = 1.5
+    assert np.linalg.eigvalsh(cov)[0] < 0.0
+    assert evaluate.nees_value(e, cov) is None
+    # Zero, negative or non-finite variance
+    for bad in (0.0, -1.0, float("inf")):
+        cov = np.eye(6)
+        cov[2, 2] = bad
+        assert evaluate.nees_value(e, cov) is None
+
+
+def test_nees_valid_badly_scaled_covariance_is_not_singular(straight_line):
+    tmp_path, stamps, gt_positions, _ = straight_line
+    write_tum(tmp_path / "est.txt", stamps, gt_positions + np.array([100.0, 0.0, 0.0]), [quat_z(0.0)] * len(stamps))
+    cov = np.diag([1e4, 1.0, 1.0, 1e-8, 1e-8, 1e-8])
+    nees_frames(tmp_path / "frames.csv", stamps, [cov] * len(stamps))
+    assert nees_run(tmp_path) == 0
+    nees = read_nees(tmp_path)
+    assert nees["num_singular"] == 0
+    assert nees["mean"] == pytest.approx(1.0)
+
+
+def test_nees_matches_frames_by_stamp(straight_line):
+    tmp_path, stamps, gt_positions, gt_quats = straight_line
+    n = len(stamps)
+    write_tum(tmp_path / "est.txt", stamps, gt_positions + np.array([0.1, 0.0, 0.0]), gt_quats)
+    # The variance of x is different in every row, so a row taken by index gives another NEES: NEES_k = 1 / (1 + k)
+    rows = [(round(stamps[k] * 1e9), np.diag([0.01 * (1 + k), 1, 1, 1, 1, 1])) for k in range(n)]
+    off = 50
+    rows[off] = (rows[off][0] + 2000, rows[off][1])  # 2e-6 s away from its pose: no covariance
+    rows.append((round(10.05 * 1e9), np.diag([1e-6, 1, 1, 1, 1, 1])))  # A row without a pose
+    order = np.random.default_rng(3).permutation(len(rows))
+    assert list(order) != sorted(order)
+    shuffled = [rows[i] for i in order]
+    stamps_ns = [t for t, _ in shuffled]
+    nees_frames(tmp_path / "frames.csv", [t * 1e-9 for t in stamps_ns], [c for _, c in shuffled])
+    # stamp_ns is written as round(t * 1e9): keep it exact for the check below
+    written = [int(line.split(",")[0]) for line in (tmp_path / "frames.csv").read_text().splitlines()[1:]]
+    assert written == stamps_ns
+
+    assert nees_run(tmp_path, "--settle", "1") == 0
+    nees = read_nees(tmp_path)
+    window = [k for k in range(n) if stamps[k] >= 1.0 - 1e-9]  # k = 10 .. 99
+    matched = [k for k in window if k != off]
+    assert nees["num_frames"] == len(window)
+    assert nees["num_without_covariance"] == 1
+    assert nees["num_with_covariance"] == len(window) - 1
+    assert nees["mean"] == pytest.approx(np.mean([1.0 / (1 + k) for k in matched]), rel=1e-9)
+
+
+def test_nees_position_error_is_in_the_map_frame(straight_line):
+    tmp_path, stamps, gt_positions, _ = straight_line
+    # The body is turned 90 deg about z, P is in the map frame (y is the loose axis): e = (1, 0, 0) gives 1.
+    # A position error rotated into the body frame would be (0, -1, 0) and give 0.01.
+    R_gt = rot([0, 0, 1], math.pi / 2)
+    write_tum(tmp_path / "gt.txt", stamps, gt_positions, [quat_of(R_gt)] * len(stamps))
+    write_tum(tmp_path / "est.txt", stamps, gt_positions + np.array([1.0, 0.0, 0.0]), [quat_of(R_gt)] * len(stamps))
+    cov = np.diag([1.0, 100.0, 1.0, 1.0, 1.0, 1.0])
+    nees_frames(tmp_path / "frames.csv", stamps, [cov] * len(stamps))
+    assert nees_run(tmp_path) == 0
+    assert read_nees(tmp_path)["mean"] == pytest.approx(1.0, abs=1e-6)
+
+
+def degeneracy_frames(tmp_path, stamps, n_eff, axes):
+    n = len(stamps)
+    extra = {
+        "n_eff_0": [v[0] for v in n_eff],
+        "n_eff_1": [v[1] for v in n_eff],
+        "n_eff_2": [v[2] for v in n_eff],
+        "degenerate_axis_x": [a[0] for a in axes],
+        "degenerate_axis_y": [a[1] for a in axes],
+        "degenerate_axis_z": [a[2] for a in axes],
+    }
+    nees_frames(tmp_path / "frames.csv", stamps, [np.eye(6)] * n, extra=extra)
+
+
+def test_nees_degeneracy_numbers(straight_line):
+    tmp_path, stamps, gt_positions, gt_quats = straight_line
+    n = len(stamps)  # 100, all in the window
+    write_tum(tmp_path / "est.txt", stamps, gt_positions, gt_quats)
+    nan3 = ("nan", "nan", "nan")
+    t = math.radians(5.0)  # inside the 10 deg limit
+    u = math.radians(20.0)  # outside it
+    n_eff, axes = [], []
+    for k in range(n):
+        if k < 20:  # exactly one below 100, along x (or -x)
+            n_eff.append((40.0, 500.0, 900.0))
+            axes.append((1.0, 0.0, 0.0) if k % 2 == 0 else (-1.0, 0.0, 0.0))
+        elif k < 30:  # exactly one, 5 deg off x
+            n_eff.append((500.0, 60.0, 900.0))
+            axes.append((math.cos(t), math.sin(t), 0.0))
+        elif k < 35:  # exactly one, 20 deg off x
+            n_eff.append((500.0, 500.0, 70.0))
+            axes.append((math.cos(u), math.sin(u), 0.0))
+        elif k < 50:  # two below: any but not exactly one
+            n_eff.append((10.0, 20.0, 900.0))
+            axes.append((1.0, 0.0, 0.0))
+        else:  # none below
+            n_eff.append((300.0 + k, 500.0, 900.0))
+            axes.append(nan3)
+    degeneracy_frames(tmp_path, stamps, n_eff, axes)
+    assert nees_run(tmp_path, "--degenerate-threshold", "100") == 0
+    nees = read_nees(tmp_path)
+    d = nees["degenerate"]
+    assert d["threshold"] == 100.0 and d["num_frames"] == 100
+    assert d["fraction_any"] == pytest.approx(0.50)
+    assert d["fraction_exactly_one"] == pytest.approx(0.35)
+    assert d["fraction_exactly_one_along_axis"] == pytest.approx(0.30)
+    assert "degenerate_fraction" not in nees
+    n_min = np.array([min(v) for v in n_eff])
+    assert nees["n_min"]["p5"] == pytest.approx(np.percentile(n_min, 5))
+    assert nees["n_min"]["p95"] == pytest.approx(np.percentile(n_min, 95))
+    text = (tmp_path / "eval" / "eval.txt").read_text()
+    assert "n_min" in text and "any 50.0 %, exactly one 35.0 %" in text and "30.0 %" in text
+
+    # Another axis: the 5 deg frames and the 20 deg frames swap roles when the corridor runs along (cos 20, sin 20, 0)
+    assert nees_run(tmp_path, "--degenerate-threshold", "100", "--corridor-axis", str(math.cos(u)), str(math.sin(u)), "0") == 0
+    d = read_nees(tmp_path)["degenerate"]
+    assert d["fraction_exactly_one_along_axis"] == pytest.approx(0.05)  # only the frames at 20 deg; 5 deg is 15 deg away
+    assert d["corridor_axis"] == pytest.approx([math.cos(u), math.sin(u), 0.0])
+
+    # Without a threshold the fractions are not computed, n_min still is
+    assert nees_run(tmp_path) == 0
+    nees = read_nees(tmp_path)
+    assert "degenerate" not in nees and "n_min" in nees
+
+
+def test_nees_degeneracy_counts_frames_without_columns_as_not_flagged(straight_line):
+    tmp_path, stamps, gt_positions, gt_quats = straight_line
+    n = len(stamps)
+    write_tum(tmp_path / "est.txt", stamps, gt_positions, gt_quats)
+    # Every frame is flagged on x, but a quarter have no n_eff (nan) and are not counted
+    covs = [np.eye(6)] * n
+    extra = {
+        "n_eff_0": ["nan" if k % 4 == 0 else 10.0 for k in range(n)], "n_eff_1": [500.0] * n, "n_eff_2": [500.0] * n,
+        "degenerate_axis_x": [1.0] * n, "degenerate_axis_y": [0.0] * n, "degenerate_axis_z": [0.0] * n,
+    }
+    nees_frames(tmp_path / "frames.csv", stamps, covs, extra=extra)
+    assert nees_run(tmp_path, "--degenerate-threshold", "100") == 0
+    d = read_nees(tmp_path)["degenerate"]
+    assert d["fraction_any"] == pytest.approx(0.75)  # of all 100 window frames
+    assert d["fraction_exactly_one_along_axis"] == pytest.approx(0.75)
+
+
+def test_degenerate_options_need_nees_and_a_valid_axis(straight_line):
     tmp_path, stamps, gt_positions, gt_quats = straight_line
     write_tum(tmp_path / "est.txt", stamps, gt_positions, gt_quats)
-    cov = np.eye(6)
-    n = len(stamps)
-    flagged = np.arange(n) % 4 == 0  # a quarter of the frames
-    extra = {
-        "n_eff_0": [3.0] * n,
-        "n_eff_1": [50.0 if f else 400.0 for f in flagged],
-        "n_eff_2": [900.0] * n,
-        "degenerate_axis_x": [1.0 if f else "nan" for f in flagged],
-        "degenerate_axis_y": [0.0 if f else "nan" for f in flagged],
-        "degenerate_axis_z": [0.0 if f else "nan" for f in flagged],
-    }
-    nees_frames(tmp_path / "frames.csv", stamps, [cov] * n, extra=extra)
-    assert nees_run(tmp_path) == 0
-    nees = json.load(open(tmp_path / "eval" / "eval.json"))["nees"]
-    assert nees["degenerate_fraction"] == pytest.approx(0.25)
-    assert nees["n_eff"]["n_eff_1"]["min"] == 50.0
-    assert nees["n_eff"]["n_eff_0"]["median"] == 3.0
+    nees_frames(tmp_path / "frames.csv", stamps, [np.eye(6)] * len(stamps))
+    assert run(tmp_path, "--degenerate-threshold", "100", frames=tmp_path / "frames.csv") == 2
+    assert nees_run(tmp_path, "--corridor-axis", "0", "0", "0") == 2
 
 
 def test_output_is_unchanged_without_nees(straight_line):

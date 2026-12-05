@@ -22,8 +22,14 @@ NEES = e^T P^-1 e, with e = [p_est - p_gt; Log(R_est R_gt^T)] in the map frame (
 vector about the map axes) and P the 6x6 covariance in frames.csv, which holds its upper triangle row-major in the
 columns cov_00 .. cov_55 (cov_ij, i <= j) in the order [x y z rx ry rz]. It reports the mean NEES, the fraction of
 frames below the 99 % chi-square bound for 6 dof (16.81), the frames without a covariance (missing, empty or NaN)
-and the singular ones (counted as above the bound; the mean covers the others). The columns n_eff_0..2 and
-degenerate_axis_x/y/z are passed through when present. Without those columns --nees says "no covariance" and exits 2.
+and the singular ones (counted as above the bound; the mean covers the others). Singular is tested without units: P is
+scaled to its correlation matrix C = P / sqrt(d d^T), d = diag(P), and is singular if some d <= 0 or is not finite, or
+C has an eigenvalue <= 0 or a condition number above 1e12; the NEES is computed in that scaling, z^T C^-1 z with
+z = e / sqrt(d), which equals e^T P^-1 e. When the columns n_eff_0..2 are present it reports n_min = min(n_eff_0..2)
+per frame with its 5th and 95th percentile; with --degenerate-threshold T also the fractions of the frames in the window
+(all of them in the denominator; a frame without the columns counts as not flagged) with any n_eff < T, with exactly
+one, and with exactly one whose axis degenerate_axis_x/y/z is within 10 degrees of --corridor-axis (default 1 0 0).
+Without those columns --nees says "no covariance" and exits 2.
 Without --nees nothing changes.
 """
 import argparse
@@ -180,7 +186,8 @@ N_EFF_COLUMNS = ["n_eff_0", "n_eff_1", "n_eff_2"]
 AXIS_COLUMNS = ["degenerate_axis_x", "degenerate_axis_y", "degenerate_axis_z"]
 # Stamps of traj_localization.txt are decimal seconds; frames.csv has integer nanoseconds
 NEES_STAMP_TOLERANCE_S = 1e-6
-SINGULAR_CONDITION = 1e12
+SINGULAR_CONDITION = 1e12  # of the correlation matrix
+AXIS_LIMIT_DEG = 10.0
 
 
 def parse_float(text):
@@ -202,14 +209,21 @@ def covariance_from_row(row):
 
 
 def nees_value(error, cov):
-    """e^T P^-1 e, or None if P is not positive definite or is ill conditioned (singular)."""
+    """e^T P^-1 e, or None if P is singular. The test and the solve use the correlation matrix, so they do not depend
+    on the units of the rows (m^2 next to rad^2)."""
+    d = np.diag(cov)
+    if not np.isfinite(d).all() or not (d > 0.0).all():
+        return None
+    scale = np.sqrt(d)
+    correlation = cov / np.outer(scale, scale)
     try:
-        eigenvalues = np.linalg.eigvalsh(cov)
+        eigenvalues = np.linalg.eigvalsh(correlation)
     except np.linalg.LinAlgError:
         return None
     if not eigenvalues[0] > 0.0 or eigenvalues[-1] / eigenvalues[0] > SINGULAR_CONDITION:
         return None
-    return float(error @ np.linalg.solve(cov, error))
+    z = error / scale
+    return float(z @ np.linalg.solve(correlation, z))
 
 
 def pose_error(est_pose, gt_pose):
@@ -218,7 +232,7 @@ def pose_error(est_pose, gt_pose):
     return np.concatenate([est_pose[:3, 3] - gt_pose[:3, 3], rotation.as_rotvec()])
 
 
-def nees_report(frame_rows, gt_eval, est_eval):
+def nees_report(frame_rows, gt_eval, est_eval, threshold=None, corridor_axis=(1.0, 0.0, 0.0)):
     """NEES over the evaluated poses. None in "available" form when frames.csv has no covariance columns."""
     if frame_rows is None:
         return {"available": False, "reason": "no covariance: --nees needs --frames"}
@@ -263,17 +277,50 @@ def nees_report(frame_rows, gt_eval, est_eval):
         "fraction_below_bound": below / with_covariance if with_covariance else None,
     }
     present_rows = [r for r in flagged_rows if r is not None]
-    if present_rows and all(name in columns for name in AXIS_COLUMNS):
-        axes = np.array([[parse_float(r[name]) for name in AXIS_COLUMNS] for r in present_rows])
-        flagged = np.isfinite(axes).all(axis=1) & (np.linalg.norm(np.nan_to_num(axes), axis=1) > 0.0)
-        report["degenerate_fraction"] = float(np.mean(flagged))
-    if present_rows and all(name in columns for name in N_EFF_COLUMNS):
+    has_n_eff = all(name in columns for name in N_EFF_COLUMNS)
+    has_axis = all(name in columns for name in AXIS_COLUMNS)
+    if present_rows and has_n_eff:
         n_eff = {}
         for name in N_EFF_COLUMNS:
             column = np.array([parse_float(r[name]) for r in present_rows])
             column = column[np.isfinite(column)]
             n_eff[name] = {"median": float(np.median(column)), "min": float(np.min(column))} if column.size else None
         report["n_eff"] = n_eff
+        counts = np.array([[parse_float(r[name]) for name in N_EFF_COLUMNS] for r in present_rows])
+        n_min = counts[np.isfinite(counts).all(axis=1)].min(axis=1)
+        if n_min.size:
+            report["n_min"] = {"p5": float(np.percentile(n_min, 5)), "p95": float(np.percentile(n_min, 95)), "num_frames": int(n_min.size)}
+    if threshold is not None and has_n_eff:
+        axis = np.asarray(corridor_axis, float)
+        axis = axis / np.linalg.norm(axis)
+        any_below = exactly_one = along_axis = 0
+        for row in flagged_rows:
+            if row is None:
+                continue
+            counts = np.array([parse_float(row[name]) for name in N_EFF_COLUMNS])
+            if not np.isfinite(counts).all():
+                continue
+            below = int(np.sum(counts < threshold))
+            any_below += below >= 1
+            if below != 1:
+                continue
+            exactly_one += 1
+            if not has_axis:
+                continue
+            u = np.array([parse_float(row[name]) for name in AXIS_COLUMNS])
+            norm = np.linalg.norm(u) if np.isfinite(u).all() else 0.0
+            if norm > 0.0:
+                angle = np.degrees(np.arccos(min(abs(float(axis @ u)) / norm, 1.0)))
+                along_axis += angle <= AXIS_LIMIT_DEG
+        report["degenerate"] = {
+            "threshold": threshold,
+            "corridor_axis": [float(v) for v in axis],
+            "axis_limit_deg": AXIS_LIMIT_DEG,
+            "num_frames": num_frames,
+            "fraction_any": any_below / num_frames,
+            "fraction_exactly_one": exactly_one / num_frames,
+            "fraction_exactly_one_along_axis": along_axis / num_frames if has_axis else None,
+        }
     return report
 
 
@@ -288,11 +335,19 @@ def format_nees(nees):
             f"{nees['num_with_covariance']} frames with a covariance, without a covariance: {nees['num_without_covariance']}, "
             f"singular: {nees['num_singular']}"
         ]
-    if "degenerate_fraction" in nees:
-        lines.append(f"degenerate direction flagged in {100.0 * nees['degenerate_fraction']:.1f} % of the frames")
     for name, stats in nees.get("n_eff", {}).items():
         if stats:
             lines.append(f"{name}: median {stats['median']:.1f}, min {stats['min']:.1f}")
+    if "n_min" in nees:
+        lines.append(f"n_min = min(n_eff_0..2): P5 {nees['n_min']['p5']:.1f}, P95 {nees['n_min']['p95']:.1f}")
+    if "degenerate" in nees:
+        d = nees["degenerate"]
+        along = "n/a (no axis columns)" if d["fraction_exactly_one_along_axis"] is None else f"{100.0 * d['fraction_exactly_one_along_axis']:.1f} %"
+        lines.append(
+            f"n_eff < {d['threshold']:g} of {d['num_frames']} frames: any {100.0 * d['fraction_any']:.1f} %, "
+            f"exactly one {100.0 * d['fraction_exactly_one']:.1f} %, exactly one within {d['axis_limit_deg']:g} deg of "
+            f"({d['corridor_axis'][0]:g} {d['corridor_axis'][1]:g} {d['corridor_axis'][2]:g}) {along}"
+        )
     return lines
 
 
@@ -444,7 +499,7 @@ def evaluate(args):
     if frame_rows is not None:
         report["timing"] = processing_time(frame_rows)
     if args.nees:
-        report["nees"] = nees_report(frame_rows, gt_eval, est_eval)
+        report["nees"] = nees_report(frame_rows, gt_eval, est_eval, args.degenerate_threshold, args.corridor_axis or (1.0, 0.0, 0.0))
 
     if coverage is not None and coverage < args.min_coverage:
         report["failures"].append(
@@ -491,6 +546,8 @@ def parse_args(argv):
     parser.add_argument("--max-trans", type=float, help="fail if the maximum translation error [m] exceeds this")
     parser.add_argument("--max-rot-deg", type=float, help="fail if the maximum rotation error [deg] exceeds this")
     parser.add_argument("--nees", action="store_true", help="report the NEES from the cov_00..cov_55 columns of --frames (exit 2 without them)")
+    parser.add_argument("--degenerate-threshold", type=float, help="with --nees: count the frames with an n_eff below T (any, exactly one, exactly one along the axis)")
+    parser.add_argument("--corridor-axis", type=float, nargs=3, metavar=("X", "Y", "Z"), help="with --nees: the corridor axis for the angle of the degenerate axis (default 1 0 0)")
     parser.add_argument("--plot", action="store_true", help="also write eval.png")
     return parser.parse_args(argv)
 
@@ -499,6 +556,15 @@ def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     if not 0.0 <= args.min_coverage <= 1.0:
         sys.stderr.write("error: --min-coverage must be in [0, 1]\n")
+        return 2
+    if (args.degenerate_threshold is not None or args.corridor_axis is not None) and not args.nees:
+        sys.stderr.write("error: --degenerate-threshold and --corridor-axis need --nees\n")
+        return 2
+    if args.corridor_axis is not None and not (np.isfinite(args.corridor_axis).all() and np.linalg.norm(args.corridor_axis) > 0.0):
+        sys.stderr.write("error: --corridor-axis must be a finite, nonzero vector\n")
+        return 2
+    if args.degenerate_threshold is not None and not np.isfinite(args.degenerate_threshold):
+        sys.stderr.write("error: --degenerate-threshold must be finite\n")
         return 2
     try:
         return evaluate(args)
