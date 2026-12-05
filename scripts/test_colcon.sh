@@ -74,16 +74,21 @@ ctest --test-dir "${pkg_build}" --show-only=json-v1 | python3 -c '
 import json, sys
 no_ros = set(sys.argv[1:])
 bad = []
+serial = {"test_test_r1_odometry_imu_live.py"}  # wall-clock bounds that ctest -j breaks (see the CMakeLists)
 for test in json.load(sys.stdin)["tests"]:
     props = {p["name"]: p["value"] for p in test.get("properties", [])}
+    if test["name"] in serial and props.get("RUN_SERIAL") is True:
+        serial.discard(test["name"])
     if "linter" in props.get("LABELS", []) or test["name"] in no_ros:
         continue
     if not any(arg.endswith("/run_test_isolated.py") for arg in test.get("command", [])):
         bad.append(test["name"])
 if bad:
     sys.exit("FAIL: not run through run_test_isolated.py (no ROS_DOMAIN_ID of their own): " + " ".join(bad))
+if serial:
+    sys.exit("FAIL: not registered with RUN_SERIAL: " + " ".join(sorted(serial)))
 ' "${no_ros_tests[@]}"
-echo "ok: every ROS test of glim_localization_ros2 runs through run_test_isolated.py"
+echo "ok: every ROS test of glim_localization_ros2 runs through run_test_isolated.py, the live IMU-rate test alone"
 # ament_cppcheck skips cppcheck 2.x (Jazzy: 2.13) for its run time unless this is set; it takes seconds here.
 export AMENT_CPPCHECK_ALLOW_SLOW_VERSIONS=1
 
