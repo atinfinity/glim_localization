@@ -10,7 +10,7 @@
 
 - The first comment on the issue fixed this outcome before any run: PR D ships only if L1 to L5 pass, otherwise the issue closes as a documented limitation.
 - Another scene, chosen so that the plain run stays within the stop bound, would be chosen by its result. That moves the pass line after the data.
-- The stop is not a technicality. In the plain scene the x error is 5.37 to 70.1 m (seed 1) and 13.3 to 69.1 m (seed 2) over the window, while every frame is TRACKING or INITIALIZING with a pose. A covariance inflated along the axis might pass the NEES line (not evaluated), but the estimate itself is tens of metres off: a setup the rule assumed, a plain run within 5 m, does not hold. The 265x gap is a real finding, but it is a detector result, and the rule did not test acting on it.
+- The stop is not a technicality. In the plain scene the x error is 5.37 to 70.1 m (seed 1) and 13.3 to 69.1 m (seed 2) over the window; in seed 1 every frame is TRACKING or INITIALIZING with a pose. A covariance inflated along the axis might pass the NEES line (not evaluated), but the estimate itself is tens of metres off: a setup the runs assumed (the 5 m stop of the record entry) does not hold. The 265x gap is a real finding, but it is a detector result, and the rule did not test acting on it.
 - Reopening needs data not read here (the [#168](https://github.com/atinfinity/glim_localization/issues/168) recordings, never run, or real data) and a rule posted before that data is read. That is a new issue.
 
 ## What stays
