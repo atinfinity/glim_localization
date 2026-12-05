@@ -23,7 +23,7 @@ Measurements and the history behind these items are in [PROGRESS.md](PROGRESS.md
 Not done yet (open issues):
 
 - GPU follow-ups ([#23](https://github.com/atinfinity/glim_localization/issues/23)): real-data timing on the GPU and streaming tiles from disk. Tile prefetch and a GPU memory budget are done (synthetic data, [progress entry](progress/2026-11-25-gpu-tile-streaming.md)). The GPU module itself is in place ([CUDA variant](build.md#cuda-variant)).
-- Relocalizer ([#3](https://github.com/atinfinity/glim_localization/issues/3)): global relocalization (no pose given), and a better use of the yaw search (accumulated scans, roll and pitch from gravity, height from the map). The yaw search around a given pose is in place ([Initial pose yaw search](ros2.md#initial-pose-yaw-search)).
+- Relocalizer ([#3](https://github.com/atinfinity/glim_localization/issues/3)): a hint-bounded FPFH + RANSAC candidate generator (opt-in, initial pose only; [plan and rule](progress/2026-12-05-relocalizer-rule.md)), and roll and pitch from gravity and height from the map for the yaw search. Global relocalization without a given pose and accumulated scans are not planned. The yaw search around a given pose is in place ([Initial pose yaw search](ros2.md#initial-pose-yaw-search)).
 - `map_compiler` follow-ups ([#12](https://github.com/atinfinity/glim_localization/issues/12)): streaming large clouds, per-tile covariance estimation, and tile selection by bounding box.
 - Evaluation on real data against an independent reference beyond one route ([#5](https://github.com/atinfinity/glim_localization/issues/5)) and in simulation ([#9](https://github.com/atinfinity/glim_localization/issues/9)).
 
