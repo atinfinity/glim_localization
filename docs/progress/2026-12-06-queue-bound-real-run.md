@@ -86,7 +86,7 @@ The G-load guard is reported as `"pass": true`, with UL ages (median of the last
 | G-load, age part | the same; a guard that was not really evaluated is not established |
 | Prediction 1 (all three lines pass) | not established, since P2 is not judged |
 | Prediction 2, age part (B1 maximum below 0.2 s) | not judged; the observation below is consistent with it |
-| Prediction 3, age part (UL ends at 5 to 25 s, BL maximum 0.8 to 1.3 s) | not judged; the observation below is consistent with it |
+| Prediction 3, age part (UL ends at 5 to 25 s, BL maximum 0.8 to 1.3 s) | not judged; post hoc, the BL half is consistent with it (0.80 to 0.83 s relative to c), and the UL half is not (UL ends near 0 s relative to c, and its last-10 medians are 0.40 to 0.44 s) |
 
 The drop part of prediction 3 (15 to 50 % of the scans in BL) holds at 25 %. The drop part of prediction 2 (0 drops in B1) holds. Prediction 4 (P3 is the least certain line) did not come into play: P3 passed.
 
@@ -107,7 +107,7 @@ Relative to c, the G-load medians of UL are 0.399, 0.440 and 0.402 s, under the 
 
 In UL, 296 to 299 scans were received and none was dropped by the bound, yet only 93 to 97 have a pose. The stopping summary counts 201, 205 and 200 frames `without gyro`, and the node logs "a frame has no IMU sample within 0.02 s of its stamp: it is not published". Their statuses say TRACKING, with no pose and a NaN age. BL, U1 and B1 have none.
 
-The poses of UL come in blocks of 7 to 10 frames (about 1 s of scans) separated by gaps that grow with the backlog. That matches the 1 s window of the node's gyro buffer, which is trimmed from the newest IMU sample while the odometry thread works through a batch of older frames. The issue, with the code reading and what is confirmed, is [#286](https://github.com/atinfinity/glim_localization/issues/286). So with an unbounded queue under overload, most poses are not published late but not published at all.
+The poses of UL come in a first block of 19 to 22 frames, before the backlog builds up, and then in blocks of 7 to 10 frames (about 1 s of scans) separated by gaps that grow with the backlog. That matches the 1 s window of the node's gyro buffer, which is trimmed from the newest IMU sample while the odometry thread works through a batch of older frames. The issue, with the code reading and what is confirmed, is [#286](https://github.com/atinfinity/glim_localization/issues/286). So with an unbounded queue under overload, most poses are not published late but not published at all.
 
 ## Deviations
 
