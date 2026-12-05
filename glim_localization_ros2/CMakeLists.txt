@@ -167,13 +167,29 @@ if(BUILD_TESTING)
   target_link_libraries(test_wheel_odom_input Eigen3::Eigen ${nav_msgs_TARGETS})
   target_include_directories(test_wheel_odom_input PRIVATE include)
 
+  # Test-only: the consumer of map->odom of test_r2_tf_consumer (a tf2 buffer, a time-0 lookup and a message
+  # filter, next to the R2 node). Installed with the package so that the launch test finds it like the node.
+  find_package(tf2_geometry_msgs REQUIRED)
+  add_executable(tf_consumer_probe test/tf_consumer_probe.cpp)
+  target_compile_options(tf_consumer_probe PRIVATE -Wall -Wextra)
+  target_link_libraries(tf_consumer_probe PRIVATE
+    Eigen3::Eigen
+    ${diagnostic_msgs_TARGETS}
+    ${geometry_msgs_TARGETS}
+    rclcpp::rclcpp
+    ${sensor_msgs_TARGETS}
+    tf2_ros::tf2_ros
+    tf2_geometry_msgs::tf2_geometry_msgs
+  )
+  install(TARGETS tf_consumer_probe RUNTIME DESTINATION lib/${PROJECT_NAME})
+
   # End to end over synthetic bags. They need the datasets made by scripts/test_colcon.sh (see the tests).
   # Jazzy has no isolated launch test helper; add_launch_test passes RUNNER on to ament_add_test.
   find_package(launch_testing_ament_cmake REQUIRED)
   # test_launch_*: the installed launch files (launch/), headless (rviz:=false)
   foreach(launch_test test_r1_extension test_r1_initialpose_lead test_r2_node test_r2_imu_gap test_r2_wheel_odom
       test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_input_report
-      test_r2_single_instance test_r2_points_qos_warning
+      test_r2_single_instance test_r2_points_qos_warning test_r2_tf_consumer
       test_launch_r1 test_launch_r1_live test_launch_r2
       test_launch_r2_component test_launch_r2_component_mt)
     add_launch_test(test/${launch_test}.py TIMEOUT 300 RUNNER "${ros_isolated_runner}"
