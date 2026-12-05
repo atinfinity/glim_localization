@@ -117,7 +117,8 @@ struct CandidateSearchResult {
   bool accepted = false;
   CandidateSearchOutcome outcome = CandidateSearchOutcome::NO_CANDIDATE;
   std::optional<CandidateScore> best;       ///< The highest score among the scored candidates, also when rejected
-  std::optional<CandidateScore> runner_up;  ///< The highest score at a yaw more than distinct_yaw (or a position more than distinct_translation) from the best
+  /// The highest score at a yaw more than distinct_yaw (or a position more than distinct_translation) from the best
+  std::optional<CandidateScore> runner_up;
   /// The highest score among the registered poses beyond max_translation; empty without the bound. best and
   /// runner_up come only from the poses within it
   std::optional<CandidateScore> out_of_range;

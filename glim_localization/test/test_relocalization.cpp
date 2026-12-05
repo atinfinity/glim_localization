@@ -323,13 +323,28 @@ TEST(DecideCandidates, FarSameYawPoseIsTheRunnerUp) {
   EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
   ASSERT_TRUE(result.runner_up);
   EXPECT_EQ(result.runner_up->score, 0.85);
-  // The distance is to the best's registered pose, not to the origin or the hint
+  // The best need not be the first candidate: the earlier, lower one 6 m from it is the runner-up
   const Scores shifted = {scored_xy(0.93, 0.0, 10.0, 0.0), scored_xy(0.95, 0.0, 10.0, 6.0)};
   result = decide_candidates(shifted, 2, translation_params(5.0));
   EXPECT_EQ(result.outcome, CandidateSearchOutcome::AMBIGUOUS) << result.message;
   ASSERT_TRUE(result.best);
   EXPECT_EQ(result.best->score, 0.95);
+  ASSERT_TRUE(result.runner_up);
   EXPECT_EQ(result.runner_up->score, 0.93);
+  // The distance is to the best's registered pose, not the candidate's own distance from the origin: 1 m from a best
+  // 10 m out is the same place
+  const Scores near_far_best = {scored_xy(0.95, 0.0, 10.0, 0.0), scored_xy(0.94, 0.0, 10.0, 1.0)};
+  result = decide_candidates(near_far_best, 2, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
+  EXPECT_FALSE(result.runner_up);
+}
+
+TEST(DecideCandidates, NonFiniteTranslationIsNoSeparation) {
+  // A NaN registered position gives a NaN distance, which separates nothing: the same yaw stays the same hypothesis
+  const Scores scores = {scored_xy(0.95, 0.0, 0.0, 0.0), scored_xy(0.94, 0.0, std::nan(""), 0.0)};
+  const auto result = decide_candidates(scores, 2, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
+  EXPECT_FALSE(result.runner_up);
 }
 
 TEST(DecideCandidates, NearSameYawPoseIsNotDistinct) {
