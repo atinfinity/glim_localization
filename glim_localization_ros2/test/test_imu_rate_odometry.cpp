@@ -212,6 +212,8 @@ size_t feed(
 
 constexpr double kT0 = 100.0;
 
+}  // namespace
+
 // 1. At rest: N samples give N messages and N odom->base at the sample stamps, with the pose of
 // the frame; none at the frame stamp
 TEST(ImuRateOdometry, RestPublishesPerSampleAtSampleStamps)
@@ -659,6 +661,9 @@ TEST(ImuRateOdometry, TwoThreadsKeepStampsIncreasing)
     EXPECT_GT(key(tfs[i].header.stamp), key(tfs[i - 1].header.stamp)) << i;
   }
 }
+
+namespace
+{
 
 class RclcppEnvironment : public ::testing::Environment {
 public:
