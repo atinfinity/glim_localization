@@ -228,3 +228,7 @@ if(TARGET glim_localization_mapper)
   add_dependencies(test_mapper_tool glim_localization_mapper)
   gtest_discover_tests(test_mapper_tool PROPERTIES TIMEOUT 300)
 endif()
+
+add_executable(test_imu_propagator test_imu_propagator.cpp)
+target_link_libraries(test_imu_propagator PRIVATE glim_localization GTest::gtest_main)
+gtest_discover_tests(test_imu_propagator)
