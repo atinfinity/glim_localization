@@ -1815,6 +1815,31 @@ TEST(LocalizationPublisherImuRate, ExternalResetKeepsCompositionAndStepsByOneSam
   EXPECT_GT(pose_step(*map_odom_before, *map_odom_after), 1.0);
 }
 
+// A frame with a non-finite bias is dropped while the output is on, so the re-anchor of an external
+// reset waits for the next good frame instead of being consumed by a rejected correction
+TEST(LocalizationPublisherImuRate, NonFiniteBiasFrameKeepsThePendingReanchor) {
+  Fixture f(imu_params(), "publisher_imu_nan_bias");
+  prepare_imu(f);
+  f.feed(make_frame_at(kStart, make_pose(0.0, 0.0, 0.0)));
+  for (int k = 1; k <= 5; ++k) {
+    ASSERT_TRUE(feed_rest_sample(f, k));
+  }
+  f.reset(ResetReason::EXTERNAL);
+  FrameEstimate bad = make_frame_at(kStart + 0.055, make_pose(5.0, 5.0, M_PI / 2));
+  bad.imu_bias(0) = std::numeric_limits<double>::quiet_NaN();
+  f.feed(bad);
+  EXPECT_FALSE(feed_rest_sample(f, 6));
+  f.feed(make_frame_at(kStart + 0.065, make_pose(5.0, 5.0, M_PI / 2)));
+  ASSERT_TRUE(feed_rest_sample(f, 7));
+  ASSERT_TRUE(f.spin_until([&] {return odom_base_of(f).size() >= 6;}));
+  f.spin_for(300ms);
+  EXPECT_FALSE(f.find("map", "odom", key(to_msg(kStart + 0.055))));
+  const auto base = odom_base_of(f);
+  ASSERT_EQ(base.size(), 6u);
+  // At rest, odom->base does not move across the reset
+  EXPECT_LT(pose_step(to_eigen(base[4].transform), to_eigen(base[5].transform)), 1e-9);
+}
+
 TEST(LocalizationPublisherImuRate, StateTableAndNoLidarRateOdomBase) {
   Fixture f(imu_params());
   prepare_imu(f);

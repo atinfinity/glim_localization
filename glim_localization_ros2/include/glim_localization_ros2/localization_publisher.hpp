@@ -167,7 +167,8 @@ public:
   /// to it (on_imu); it takes only its own mutex
   std::shared_ptr<ImuRateOdometry> imu_rate() const {return imu_rate_;}
   /// Stop the IMU-rate output until the next paired frame (the node calls it at deactivate). No-op
-  /// when publish_odometry_imu is false
+  /// when publish_odometry_imu is false. A frame still in flight ends the suspension, so call it
+  /// after the estimator is detached
   void suspend_imu_rate();
   /// The buffer that listens to /tf in external_odom, otherwise null (for tests)
   const tf2_ros::Buffer * tf_buffer() const {return tf_buffer_.get();}

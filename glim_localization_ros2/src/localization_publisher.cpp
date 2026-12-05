@@ -359,10 +359,13 @@ size_t LocalizationPublisher::aligned_clouds() const
 void LocalizationPublisher::on_frame(const FrameEstimate & frame)
 {
   if (!std::isfinite(frame.stamp) || frame.stamp < 0.0 || !is_finite(frame.T_map_imu) ||
-    !frame.v_map_imu.allFinite() || !frame.w_imu.allFinite())
+    !frame.v_map_imu.allFinite() || !frame.w_imu.allFinite() ||
+    (imu_rate_ && !frame.imu_bias.allFinite()))
   {
+    // The bias is read only by the IMU-rate output: a frame it would reject must not consume a
+    // pending re-anchor
     RCLCPP_WARN_THROTTLE(node_.get_node_logging_interface()->get_logger(), *clock_, 5000,
-        "dropped a frame with a non-finite stamp, pose or velocity");
+        "dropped a frame with a non-finite stamp, pose, velocity or IMU bias");
     return;
   }
 
