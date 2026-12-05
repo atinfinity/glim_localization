@@ -164,8 +164,8 @@ def test_scale_and_palette_keep_drawing_colors(replay, monkeypatch):
     palettes = []
     gif_palette = render_demo.gif_palette
 
-    def capture(images, colors):
-        palette = gif_palette(images, colors)
+    def capture(images, colors, *rest):
+        palette = gif_palette(images, colors, *rest)
         palettes.append(palette.getpalette())
         return palette
 
@@ -289,6 +289,41 @@ def test_every_view_renders(replay, view):
 def test_bad_view_options_exit_2(replay):
     for extra in (["--view", "side"], ["--aspect", "5"], ["--elevation", "90"], ["--distance", "0"], ["--distance", "0.1"],
                   ["--intro-frames", "0"], ["--margin", "-1"], ["--colors", str(len(render_demo.fixed_colors()))]):
+        with pytest.raises(SystemExit) as error:
+            render_demo.parse_args(args(replay, replay / "bad.gif", *extra))
+        assert error.value.code == 2, extra
+
+
+def test_gray_map_and_scan_options_render_with_exact_colors(replay, monkeypatch):
+    palettes = []
+    gif_palette = render_demo.gif_palette
+
+    def capture(images, colors, *rest):
+        palette = gif_palette(images, colors, *rest)
+        palettes.append(palette.getpalette())
+        return palette
+
+    monkeypatch.setattr(render_demo, "gif_palette", capture)
+    out = replay / "gray.gif"
+    assert render_demo.main(args(replay, out, "--map-color", "gray", "--scan-color", "#D500F9", "--scan-size", "2")) == 0
+    entries = {tuple(palettes[-1][k:k + 3]) for k in range(0, len(palettes[-1]), 3)}
+    assert ImageColor.getrgb("#d500f9") in entries and ImageColor.getrgb(render_demo.MAP_GRAY_COLOR) in entries
+    for frame in ImageSequence.Iterator(Image.open(out)):
+        drawn = {color for _, color in frame.convert("RGB").getcolors(1 << 20)}
+        assert ImageColor.getrgb("#d500f9") in drawn  # the scan is drawn in its color
+
+
+def test_default_palette_does_not_change_with_the_new_options():
+    default = render_demo.parse_args(["--data", "d", "--run", "r", "--map", "m", "--out", "o.gif"])
+    assert (default.map_color, default.scan_color, default.scan_size) == ("height", render_demo.SCAN_COLOR, 1.0)
+    assert render_demo.fixed_colors(default) == render_demo.fixed_colors()
+    gray = render_demo.parse_args(["--data", "d", "--run", "r", "--map", "m", "--out", "o.gif", "--map-color", "gray", "--scan-color", "#D500F9"])
+    assert render_demo.fixed_colors(gray)[: len(render_demo.fixed_colors())] == render_demo.fixed_colors()
+    assert render_demo.fixed_colors(gray)[-2:] == ["#d500f9", render_demo.MAP_GRAY_COLOR]
+
+
+def test_bad_scan_options_exit_2(replay):
+    for extra in (["--scan-color", "red"], ["--scan-color", "#12345"], ["--scan-size", "0"], ["--map-color", "blue"]):
         with pytest.raises(SystemExit) as error:
             render_demo.parse_args(args(replay, replay / "bad.gif", *extra))
         assert error.value.code == 2, extra
