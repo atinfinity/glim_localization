@@ -35,7 +35,17 @@ done
 for v in out bag map cell bound rate run_index; do
   [[ -n "${!v}" ]] || { echo "${usage}" >&2; exit 2; }
 done
-[[ "${bound}" =~ ^[0-9]+$ && "${run_index}" =~ ^[0-9]+$ && "${attempt}" =~ ^[0-9]+$ ]] || { echo "${usage}" >&2; exit 2; }
+# The numbers go into JSON and into commands: only plain numbers (.5 and 4. are fine), the rate above 0
+number='^([0-9]+\.?[0-9]*|\.[0-9]+)$'
+for v in bound run_index attempt; do
+  [[ "${!v}" =~ ^[0-9]+$ ]] || { echo "FAIL: --${v//_/-} must be a non-negative integer, got '${!v}'" >&2; exit 2; }
+done
+for v in rate start_offset drain_timeout quiet; do
+  [[ "${!v}" =~ ${number} ]] || { echo "FAIL: --${v//_/-} must be a number, got '${!v}'" >&2; exit 2; }
+  printf -v "${v}" '%g' "${!v}"
+done
+awk -v r="${rate}" 'BEGIN { exit !(r > 0) }' || { echo "FAIL: --rate must be above 0, got '${rate}'" >&2; exit 2; }
+[[ "${cell}" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "FAIL: --cell must be letters, digits, _ and -, got '${cell}'" >&2; exit 2; }
 test -e "${bag}" || { echo "FAIL: ${bag} is missing" >&2; exit 1; }
 test -e "${map}" || { echo "FAIL: ${map} is missing" >&2; exit 1; }
 colcon_setup="${QUEUE_RUN_COLCON_SETUP:-/ws/build/colcon/install/setup.bash}"
