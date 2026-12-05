@@ -137,6 +137,13 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ccache \
     && rm -rf /var/lib/apt/lists/*
 
+# robot_localization: the integration test of issue 235 runs the real ekf_node on the pose and odometry
+# outputs. A separate layer after ccache, so the GLIM build above stays cached.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ros-jazzy-robot-localization \
+    && rm -rf /var/lib/apt/lists/* \
+    && test -x /opt/ros/jazzy/lib/robot_localization/ekf_node
+
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
