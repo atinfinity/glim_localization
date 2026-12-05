@@ -20,6 +20,10 @@ Suites:
   full   the whole grid, reported only (manual; the measured results are in
          docs/progress/2026-11-25-real-data-prep.md)
 
+Scenes (--scene): symmetric, the corridor of the localization tests (default; the quick suite's expectations were
+measured on it), or asymmetric, the scene of the relocalizer rule (docs/progress/2026-12-05-relocalizer-rule.md),
+full suite only.
+
 Outputs: <out>/results.json and <out>/results.md, also when a case fails. Exit codes: 0 ok, 1 an expectation
 failed, 2 bad arguments or a setup error.
 """
@@ -81,10 +85,17 @@ QUICK_POSES = (
 QUICK_MAP_CHANGES = (("drop50", "pass"), ("objects_added", "pass"))
 CASE_TIMEOUT_S = 120.0
 
-# Synthetic scene layout (glim_localization/test/synthetic/synthetic_map.cpp, cross_walls on): a corridor along x,
-# floor at z = 0, side walls at |y| = 5, thin walls across it every 5.3 m from x = -17, alternating sides.
-HALF_WIDTH = 5.0
-CROSS_WALL_START, CROSS_WALL_INTERVAL, CROSS_WALL_THICKNESS = -17.0, 5.3, 0.05
+# Synthetic scene layouts (glim_localization/test/synthetic/synthetic_map.cpp), both with the floor at z = 0.
+# symmetric (cross_walls on): a corridor along x with side walls at |y| = 5 and thin walls across it every 5.3 m from
+# x = -17 (start, interval, thickness), alternating sides; the objects are the pillars and the low boxes.
+# asymmetric: side walls at y = +5 and -8, a side branch beyond the -8 wall, no cross walls; the objects are the boxes.
+SCENES = {
+    "symmetric": {"walls": (-5.0, 5.0), "cross_walls": (-17.0, 5.3, 0.05), "objects": "pillars and low boxes"},
+    "asymmetric": {"walls": (-8.0, 5.0), "cross_walls": None, "objects": "boxes"},
+}
+# A map whose lowest point is below this y [m] is the asymmetric scene (its branch reaches y = -13; the symmetric
+# corridor stays within |y| <= 5)
+ASYMMETRIC_MIN_Y = -6.5
 
 
 def py(*args):
@@ -132,13 +143,22 @@ def box_surface(lo, hi, step=0.2):
     return grid[on_face]
 
 
-def object_mask(points):
-    """Points of the pillars and the low boxes: not the floor, the side walls or the cross walls."""
+def object_mask(points, scene="symmetric"):
+    """Points of the objects of the scene: not the floor, the side walls, the cross walls or the branch."""
     x, y, z = points[:, 0], points[:, 1], points[:, 2]
-    structure = (z < 0.05) | (np.abs(y) > HALF_WIDTH - 0.05)
-    phase = np.mod(x - CROSS_WALL_START, CROSS_WALL_INTERVAL)
-    cross_wall = (phase < CROSS_WALL_THICKNESS + 0.03) | (phase > CROSS_WALL_INTERVAL - 0.03)
-    return ~structure & ~cross_wall
+    y_min, y_max = SCENES[scene]["walls"]
+    # Everything beyond the side walls (the branch of the asymmetric scene) is structure too
+    structure = (z < 0.05) | (y < y_min + 0.05) | (y > y_max - 0.05)
+    if SCENES[scene]["cross_walls"] is not None:
+        start, interval, thickness = SCENES[scene]["cross_walls"]
+        phase = np.mod(x - start, interval)
+        structure |= (phase < thickness + 0.03) | (phase > interval - 0.03)
+    return ~structure
+
+
+def detect_scene(points):
+    """The scene of a synthetic map PCD, from how far it reaches in -y."""
+    return "asymmetric" if points[:, 1].min() < ASYMMETRIC_MIN_Y else "symmetric"
 
 
 def added_objects(rng, count=12):
@@ -155,9 +175,10 @@ def added_objects(rng, count=12):
     return np.concatenate([xyz, np.zeros((len(xyz), 1))], axis=1).astype(np.float32)
 
 
-def change_map(points, name, seed=7):
+def change_map(points, name, seed=7, scene="symmetric"):
     """Return (changed points, description)."""
     rng = np.random.default_rng(seed)
+    objects = SCENES[scene]["objects"]
     if name == "none":
         return points, "unchanged (compiled from the PCD)"
     if name.startswith("drop"):
@@ -165,17 +186,17 @@ def change_map(points, name, seed=7):
         keep = rng.random(len(points)) >= fraction
         return points[keep], f"{fraction:.0%} of the points removed at random"
     if name == "objects_removed":
-        mask = object_mask(points)
-        return points[~mask], f"pillars and low boxes removed ({mask.sum()} of {len(points)} points)"
+        mask = object_mask(points, scene)
+        return points[~mask], f"{objects} removed ({mask.sum()} of {len(points)} points)"
     if name == "objects_added":
         extra = added_objects(rng)
         return np.concatenate([points, extra]), f"12 boxes added beside the path ({len(extra)} points)"
     if name == "combined":
-        mask = object_mask(points)
+        mask = object_mask(points, scene)
         kept = points[~mask]
         kept = kept[rng.random(len(kept)) >= 0.3]
         extra = added_objects(rng)
-        return np.concatenate([kept, extra]), "pillars and low boxes removed, 12 boxes added, then 30% of the points removed"
+        return np.concatenate([kept, extra]), f"{objects} removed, 12 boxes added, then 30% of the points removed"
     raise ValueError(f"unknown map change {name}")
 
 
@@ -329,14 +350,18 @@ def prepare(args):
         if not os.access(tool, os.X_OK):
             raise RuntimeError(f"{tool} is not built (run scripts/build_core.sh first)")
 
-    synthetic = args.input or os.path.join(out, "input")
+    # One generated input per scene, so that a run of one scene never reuses the other's
+    synthetic = args.input or os.path.join(out, "input" if args.scene == "symmetric" else f"input_{args.scene}")
     if args.input:
         for path in ("data/meta.json", "data/traj_gt.txt", "map.pcd"):
             if not os.path.isfile(os.path.join(synthetic, path)):
                 raise RuntimeError(f"--input {synthetic} has no {path} (expected the output of synthetic_replay_dataset)")
     elif not os.path.isfile(os.path.join(synthetic, "data", "meta.json")):
         shutil.rmtree(synthetic, ignore_errors=True)
-        subprocess.run([generator, synthetic, str(args.duration)], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([generator, "--scene", args.scene, synthetic, str(args.duration)], check=True, stdout=subprocess.DEVNULL)
+    found = detect_scene(read_pcd(os.path.join(synthetic, "map.pcd")))
+    if found != args.scene:
+        raise RuntimeError(f"{synthetic} holds the {found} scene, not the {args.scene} one (--scene)")
 
     # Copies of the shipped config with the initial yaw search on, one per translation bound in use
     bounds = {args.search_max_translation}
@@ -352,6 +377,7 @@ def prepare(args):
         "map_dump": os.path.join(synthetic, "map"),  # The GLIM dump, used by the initial pose cases as in test_replay_e2e.sh
         "map_pcd": os.path.join(synthetic, "map.pcd"),
         "config_search": config_search,
+        "scene": args.scene,
         "settle": args.settle,
         "max_trans": args.max_trans,
         "max_rot_deg": args.max_rot_deg,
@@ -366,7 +392,7 @@ def build_map(ctx, name):
     The unchanged map ("none") also goes through map_compiler, so every row compares compiled PCD maps.
     """
     original = read_pcd(ctx["map_pcd"])
-    changed, description = change_map(original, name)
+    changed, description = change_map(original, name, scene=ctx["scene"])
     maps = os.path.join(ctx["out"], "maps")
     os.makedirs(maps, exist_ok=True)
     pcd = os.path.join(maps, f"{name}.pcd")
@@ -437,9 +463,13 @@ def map_table(records):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--suite", choices=("quick", "full"), default="quick")
+    parser.add_argument(
+        "--scene", choices=tuple(SCENES), default="symmetric",
+        help="the synthetic scene (default symmetric); asymmetric needs --suite full",
+    )
     parser.add_argument("--build-dir", default="/ws/build/core")
     parser.add_argument("--out", default="/ws/out/robustness")
-    parser.add_argument("--input", help="an existing synthetic_replay_dataset output to reuse (default: generate <out>/input)")
+    parser.add_argument("--input", help="an existing synthetic_replay_dataset output of --scene to reuse (default: generate <out>/input, or <out>/input_asymmetric)")
     parser.add_argument("--duration", type=float, default=12.0, help="length of a generated synthetic dataset [s] (default 12)")
     parser.add_argument("--jobs", type=int, default=1, help="replays run in parallel (default 1)")
     parser.add_argument("--settle", type=float, default=3.0)
@@ -457,6 +487,8 @@ def main(argv=None):
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.jobs < 1 or not args.duration > 0 or not args.timeout > 0 or not (math.isfinite(args.search_max_translation) and args.search_max_translation >= 0):
         parser.error("--jobs must be at least 1, --duration and --timeout positive, and --search-max-translation finite and not negative")
+    if args.scene != "symmetric" and args.suite == "quick":
+        parser.error("the quick suite's expectations were measured on the symmetric scene; use --suite full with --scene asymmetric")
 
     try:
         ctx = prepare(args)
@@ -527,6 +559,7 @@ def main(argv=None):
 
     report = {
         "suite": args.suite,
+        "scene": args.scene,
         "machine": platform.machine(),
         "criteria": {"settle_s": args.settle, "max_trans_m": args.max_trans, "max_rot_deg": args.max_rot_deg, "replay_exit": 0},
         "timeout_s": args.timeout,
@@ -538,7 +571,7 @@ def main(argv=None):
     with open(os.path.join(args.out, "results.json"), "w") as handle:
         json.dump(report, handle, indent=2)
         handle.write("\n")
-    lines = [f"# Replay robustness ({args.suite})", "", f"Search translation bound: {args.search_max_translation:g} m (0 = off)", ""] + pose_table(records) + map_table(records)
+    lines = [f"# Replay robustness ({args.suite}, {args.scene} scene)", "", f"Search translation bound: {args.search_max_translation:g} m (0 = off)", ""] + pose_table(records) + map_table(records)
     with open(os.path.join(args.out, "results.md"), "w") as handle:
         handle.write("\n".join(lines))
     print("\n".join(lines))
