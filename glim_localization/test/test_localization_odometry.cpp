@@ -18,6 +18,9 @@
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/linear/linearExceptions.h>
 
+#include <gtsam_points/features/covariance_estimation.hpp>
+#include <gtsam_points/types/gaussian_voxelmap_cpu.hpp>
+#include <gtsam_points/types/point_cloud_cpu.hpp>
 #include <glim/common/imu_integration.hpp>
 #include <glim/preprocess/cloud_preprocessor.hpp>
 #include <glim/util/config.hpp>
@@ -1211,4 +1214,62 @@ TEST_F(ObservabilityWiringTest, WeakestAxisFollowsTheCorridorThroughRotatedOverl
     EXPECT_LE(n.sum(), num_points) << "i=" << i << " n " << n.transpose();
     EXPECT_GT(n.sum(), 0.8 * num_points) << "i=" << i << " n " << n.transpose();
   }
+}
+
+namespace {
+
+MapTile::ConstPtr voxel_tile(int id, const Eigen::Isometry3d& T_world_origin, const std::vector<Eigen::Vector4d, Eigen::aligned_allocator<Eigen::Vector4d>>& points) {
+  auto cloud = std::make_shared<gtsam_points::PointCloudCPU>(points);
+  cloud->add_covs(gtsam_points::estimate_covariances(cloud->points, cloud->size()));
+  auto tile = std::make_shared<MapTile>();
+  tile->id = id;
+  tile->T_world_origin = T_world_origin;
+  tile->points = cloud;
+  auto voxelmap = std::make_shared<gtsam_points::GaussianVoxelMapCPU>(0.5);
+  voxelmap->insert(*cloud);
+  tile->voxelmaps.push_back(voxelmap);
+  return tile;
+}
+
+}  // namespace
+
+// The first tile in used order has an isotropic (non-planar) voxel where the points fall and the second one a plane there:
+// the points count, once, with the normal of the second tile in the world frame (#262, the once-per-point rule)
+TEST(ObservabilityWiring, PointCountsInTheFirstTileWithAPlanarVoxel) {
+  using Points = std::vector<Eigen::Vector4d, Eigen::aligned_allocator<Eigen::Vector4d>>;
+  Points cube;  // A lattice filling the voxels around the points
+  for (int ix = 0; ix <= 30; ix++) {
+    for (int iy = 0; iy <= 30; iy++) {
+      for (int iz = -10; iz <= 10; iz++) {
+        cube.emplace_back(0.1 * ix, 0.1 * iy, 0.1 * iz + 0.25, 1.0);
+      }
+    }
+  }
+  Points plane;  // z = 0.25, in a frame turned about z
+  for (int ix = -60; ix <= 60; ix++) {
+    for (int iy = -60; iy <= 60; iy++) {
+      plane.emplace_back(0.05 * ix, 0.05 * iy, 0.25, 1.0);
+    }
+  }
+  Eigen::Isometry3d T_turned = Eigen::Isometry3d::Identity();
+  T_turned.linear() = Eigen::AngleAxisd(0.3, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  const auto isotropic = voxel_tile(0, Eigen::Isometry3d::Identity(), cube);
+  const auto planar = voxel_tile(1, T_turned, plane);
+
+  Points scan;
+  for (int ix = 0; ix < 4; ix++) {
+    for (int iy = 0; iy < 4; iy++) {
+      scan.emplace_back(0.5 + 0.5 * ix, 0.5 + 0.5 * iy, 0.25, 1.0);
+    }
+  }
+  gtsam_points::PointCloudCPU cloud(scan);
+
+  for (const auto& tiles : {std::vector<MapTile::ConstPtr>{isotropic, planar}, std::vector<MapTile::ConstPtr>{planar, isotropic}}) {
+    const auto points = planar_map_points(tiles, cloud, Eigen::Isometry3d::Identity());
+    ASSERT_EQ(points.size(), scan.size()) << "first tile " << tiles.front()->id;  // Once each, in either order
+    for (const auto& p : points) {
+      EXPECT_NEAR(std::abs(p.normal.z()), 1.0, 1e-6);
+    }
+  }
+  EXPECT_TRUE(planar_map_points({isotropic}, cloud, Eigen::Isometry3d::Identity()).empty());  // The cube alone is no plane
 }

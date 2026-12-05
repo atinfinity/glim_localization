@@ -86,12 +86,7 @@ OdometryEstimationLocalization::MapQuality OdometryEstimationLocalizationCPU::ev
   return quality;
 }
 
-std::optional<MapObservability> OdometryEstimationLocalizationCPU::evaluate_observability(const glim::EstimationFrame::ConstPtr& frame) {
-  const auto& cloud = frame->frame;
-  if (!cloud || cloud->size() == 0 || !cloud->points) {
-    return std::nullopt;
-  }
-
+std::vector<PlanarPoint> planar_map_points(const std::vector<MapTile::ConstPtr>& tiles, const gtsam_points::PointCloud& cloud, const Eigen::Isometry3d& T_world_imu) {
   // The finest level of every used tile, as a CPU voxelmap
   struct Level {
     const gtsam_points::GaussianVoxelMapCPU* voxelmap;
@@ -99,20 +94,23 @@ std::optional<MapObservability> OdometryEstimationLocalizationCPU::evaluate_obse
     Eigen::Matrix3d R_world_origin;
   };
   std::vector<Level> levels;
-  for (const auto& tile : current_map_factors_.tiles) {
+  for (const auto& tile : tiles) {
     if (tile->voxelmaps.empty()) {
       continue;
     }
     if (const auto* voxelmap = dynamic_cast<const gtsam_points::GaussianVoxelMapCPU*>(tile->voxelmaps.front().get())) {
-      levels.push_back({voxelmap, tile->T_world_origin.inverse() * frame->T_world_imu, tile->T_world_origin.linear()});
+      levels.push_back({voxelmap, tile->T_world_origin.inverse() * T_world_imu, tile->T_world_origin.linear()});
     }
   }
 
   // Each point counts once: in the first tile that has a planar voxel for it, so that overlapping tiles do not double it
   std::vector<PlanarPoint> points;
-  points.reserve(cloud->size());
-  for (size_t i = 0; i < cloud->size(); i++) {
-    const Eigen::Vector4d p = cloud->points[i];
+  if (!cloud.points) {
+    return points;
+  }
+  points.reserve(cloud.size());
+  for (size_t i = 0; i < cloud.size(); i++) {
+    const Eigen::Vector4d p = cloud.points[i];
     for (const auto& level : levels) {
       const Eigen::Vector3d p_origin = level.T_origin_imu * p.head<3>();
       const int index = level.voxelmap->lookup_voxel_index(level.voxelmap->voxel_coord(Eigen::Vector4d(p_origin.x(), p_origin.y(), p_origin.z(), 1.0)));
@@ -126,6 +124,16 @@ std::optional<MapObservability> OdometryEstimationLocalizationCPU::evaluate_obse
       }
     }
   }
+  return points;
+}
+
+std::optional<MapObservability> OdometryEstimationLocalizationCPU::evaluate_observability(const glim::EstimationFrame::ConstPtr& frame) {
+  const auto& cloud = frame->frame;
+  if (!cloud || cloud->size() == 0 || !cloud->points) {
+    return std::nullopt;
+  }
+
+  const std::vector<PlanarPoint> points = planar_map_points(current_map_factors_.tiles, *cloud, frame->T_world_imu);
   if (points.empty()) {
     return std::nullopt;
   }

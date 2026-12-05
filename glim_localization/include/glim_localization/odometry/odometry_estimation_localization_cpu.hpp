@@ -42,6 +42,11 @@ struct OdometryEstimationLocalizationCPUParams : public OdometryEstimationLocali
 };
 
 /// CPU backend: unary CPU VGICP factors against the map tiles (libodometry_localization_cpu.so).
+/// The scan points (IMU frame at T_world_imu) with the world-frame normal of their map plane, looked up in the finest
+/// level of the tiles in the given order. A point counts once, in the first tile whose voxel for it is planar; a tile
+/// whose voxel is not planar (or has none) leaves it to the next one.
+std::vector<PlanarPoint> planar_map_points(const std::vector<MapTile::ConstPtr>& tiles, const gtsam_points::PointCloud& cloud, const Eigen::Isometry3d& T_world_imu);
+
 class OdometryEstimationLocalizationCPU : public OdometryEstimationLocalization {
 public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
