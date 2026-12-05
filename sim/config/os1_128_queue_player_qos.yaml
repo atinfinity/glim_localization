@@ -1,0 +1,15 @@
+# QoS override of `ros2 bag play` for the OS1-128 bag in scripts/r2_queue_run.sh (--player-qos). Reliable, keep_last,
+# volatile; depth 100 on the points topic and 1000 on the IMU topic. It is chosen to reduce drops on the player side
+# at 4x; the node subscribes best effort, so scans can still be lost before the node (the harness counts them as not
+# received). The keys are the played topics: for another bag write a file with its own topic names (this file is
+# named for the OS1-128 bag for that reason). The subscribers keep their own QoS.
+/os_cloud_node/points:
+  history: keep_last
+  depth: 100
+  reliability: reliable
+  durability: volatile
+/os_cloud_node/imu:
+  history: keep_last
+  depth: 1000
+  reliability: reliable
+  durability: volatile
