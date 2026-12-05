@@ -24,11 +24,14 @@
   Gate output, Tunnel1: `selected 4505 of 4559, max 29.674 m at stamp 1748860518.200171, median 22.841 m, p95 29.506 m, coverage ok`. Tunnel3: `selected 2470 of 2538, max 1.130 m at stamp 1761298652.899960, median 0.194 m, p95 0.927 m, coverage ok`. Posted on #5: [Tunnel1](https://github.com/atinfinity/glim_localization/issues/5#issuecomment-7428094851), [Tunnel3](https://github.com/atinfinity/glim_localization/issues/5#issuecomment-7428166378).
 
   > [!IMPORTANT]
-  > Tunnel3 missed the line narrowly (1.130 m against 1.0 m). The line was not moved after the result: by the rule, no localization run, sweep or yaw search was made on Tunnel, and none of the rule's predictions is tested.
+  > Tunnel3 missed the line narrowly (1.130 m against 1.0 m). The line was not moved after the result: by the rule, no localization run, sweep or yaw search was made on Tunnel. The rule's criteria (S, S_in, the yaw search at `out`) and all five of its predictions are untested: neither failed nor held.
 
 - **Observations** (checks of the map trajectories only, not part of the rule):
   - **Tunnel1: the tunnel is shortened by about 25 %.** Lengths over the reference poses paired with the GLIM poses (GLIM starts 3.1 s after the reference; the whole reference run is 408.7 m): GLIM 365.8 m against 403.1 m. Inside the tunnel (123 s to 319 s of Tunnel1, 125 s of it standing in stop-and-go traffic) GLIM covers 114.3 m against 151.8 m; before the tunnel 136.6 m against 136.3 m, after it 114.4 m against 114.6 m. All of the lost length is inside the tunnel. The maximum error, 29.674 m, is at 69.1 s, before the tunnel. A rigid fit cannot absorb a shortened section, hence the large error along the whole run. This is GLIM mapping, not localization, but it is the same weakness along a corridor as in [Status and limitations](../status.md) (long plain corridors).
   - **Tunnel3: the length is kept** (383.6 m against 384.9 m over the paired reference poses). The 95 poses above 1.0 m are all between 12.1 s and 21.5 s of Tunnel3, with the maximum at 20.7 s; from 60 s to the end the maximum is 0.41 m.
-  - The reference is inertial inside the tunnel: its sigma is up to 0.18 m in Tunnel1 and, over the whole of Tunnel3, up to 0.136, 0.144 and 0.135 m per axis, by the filter's own figures, not verified. Map errors below that are not resolved.
-- **Decisions**: nothing from these gate results is reused to pick a pass line. What #5 does next is a new decision with its own rule, posted on #5 before any run.
+  - The reference is inertial inside the tunnel: its sigma is up to 0.18 m in Tunnel1 and, over the whole of Tunnel3, up to 0.136, 0.144 and 0.135 m per axis, by the filter's own figures, not verified. Map errors below that are not resolved, so whether the Tunnel3 excess comes from the map or from the inertial reference is not established.
+- **Decisions**:
+  - Nothing from these gate results is reused to pick a pass line.
+  - Trimming the first 22 s of Tunnel3 and running the gate again was considered and rejected: the interval is known only from the failed gate's output, so it would be a rescue after the result, not a rule. Tunnel is not reused for #5 under any rule.
+  - What #5 does next is a new decision with its own rule, posted on #5 before any run.
 - **Open**: the next real-data route of [#5](https://github.com/atinfinity/glim_localization/issues/5); the map-form arms of [#223](https://github.com/atinfinity/glim_localization/issues/223) on real data wait for it.
