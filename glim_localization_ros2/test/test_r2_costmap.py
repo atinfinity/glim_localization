@@ -256,5 +256,8 @@ class TestShutdown(unittest.TestCase):
         # callback when it receives SIGINT after any configure, with or without a bond, after
         # deactivate and cleanup, and after shutdown (checked outside this test, with the node
         # alone); an unconfigured node exits with 0. It happens after the checks above.
+        # This allows -11 only here, at shutdown: a crash during the run still fails, before
+        # activation by C1 (the activation never completes) and after it by the get_state,
+        # DEACTIVATE and CLEANUP calls of the test, which raise when the node is gone.
         launch_testing.asserts.assertExitCodes(
             proc_info, allowable_exit_codes=ok + [-11], process=costmap)
