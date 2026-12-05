@@ -104,6 +104,11 @@ struct ReplayFrameRecord {
   int num_map_factors = 0;
   int num_tiles = 0;
   double map_conditioning = std::numeric_limits<double>::quiet_NaN();  ///< status map_conditioning when estimated
+  // The covariance fields of the status when estimated (estimate_covariance); NaN otherwise
+  Matrix6d pose_covariance = Matrix6d::Constant(std::numeric_limits<double>::quiet_NaN());
+  Eigen::Matrix3d twist_linear_covariance = Eigen::Matrix3d::Constant(std::numeric_limits<double>::quiet_NaN());
+  Eigen::Vector3d effective_points = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+  Eigen::Vector3d degenerate_axis = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
   std::optional<Eigen::Isometry3d> T_world_imu;  ///< Set when estimated
   /// Set when estimated: the IMU bias of the estimate insert_frame returned, acc x y z [m/s^2] then gyro x y z [rad/s]
   std::optional<Eigen::Matrix<double, 6, 1>> imu_bias;
@@ -206,7 +211,9 @@ public:
   /// Removes a summary.json left by an earlier run, so that an aborted run never looks complete.
   /// @throw std::runtime_error if the files cannot be created
   /// @param map_conditioning  Append the map_conditioning column to frames.csv (record_map_conditioning)
-  explicit ReplayOutputWriter(const std::string& out_dir, bool map_conditioning = false);
+  /// @param covariance        Append the columns cov_00..cov_55 (upper triangle of the pose covariance, row-major),
+  ///                          twist_cov_00..twist_cov_22, n_eff_0..2 and degenerate_axis_x/y/z (estimate_covariance)
+  explicit ReplayOutputWriter(const std::string& out_dir, bool map_conditioning = false, bool covariance = false);
 
   /// @throw std::runtime_error on a write failure
   void write(const ReplayFrameRecord& record);
@@ -222,6 +229,7 @@ private:
   std::ofstream frames_;
   std::ofstream bias_;
   bool map_conditioning_ = false;
+  bool covariance_ = false;
   int num_poses_ = 0;
 };
 

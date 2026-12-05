@@ -330,9 +330,9 @@ int main(int argc, char** argv) {
       options.initial_reset = reset;
     }
 
-    // The CPU module only (#205): the GPU module does not read the key
+    // The CPU module only (#205, #262): the GPU module does not read the keys
     const auto* cpu_params = dynamic_cast<const OdometryEstimationLocalizationCPU::Params*>(&params);
-    ReplayOutputWriter writer(args.out, cpu_params && cpu_params->record_map_conditioning);
+    ReplayOutputWriter writer(args.out, cpu_params && cpu_params->record_map_conditioning, cpu_params && cpu_params->estimate_covariance);
     {
       nlohmann::json json;
       json["argv"] = std::vector<std::string>(argv, argv + argc);

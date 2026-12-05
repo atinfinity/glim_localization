@@ -11,9 +11,16 @@
 #include <thread>
 #include <vector>
 
+#include <Eigen/Dense>
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <gtsam/inference/Symbol.h>
+#include <gtsam/linear/linearExceptions.h>
+
+#include <gtsam_points/features/covariance_estimation.hpp>
+#include <gtsam_points/types/gaussian_voxelmap_cpu.hpp>
+#include <gtsam_points/types/point_cloud_cpu.hpp>
 #include <glim/common/imu_integration.hpp>
 #include <glim/preprocess/cloud_preprocessor.hpp>
 #include <glim/util/config.hpp>
@@ -986,4 +993,283 @@ TEST_F(LocalizationOdometryTest, RejectsMissingMapPath) {
   OdometryEstimationLocalizationCPU::Params params;
   params.map_path = (*dir_ / "does_not_exist").string();
   EXPECT_THROW(OdometryEstimationLocalizationCPU{params}, std::runtime_error);
+}
+
+namespace {
+
+// A smoother whose marginal query fails for the variables of one symbol (0: for none): the singular system of a real
+// smoother, which throws IndeterminantLinearSystemException
+class SingularMarginalProbe : public OdometryEstimationLocalizationCPU {
+public:
+  using OdometryEstimationLocalizationCPU::OdometryEstimationLocalizationCPU;
+  char failing_symbol = 0;
+  mutable Eigen::MatrixXd last_x, last_v;  ///< The marginals that were returned for the last frame
+
+protected:
+  Eigen::MatrixXd marginal_covariance(gtsam::Key key) const override {
+    if (failing_symbol != 0 && gtsam::Symbol(key).chr() == failing_symbol) {
+      throw gtsam::IndeterminantLinearSystemException(key);
+    }
+    Eigen::MatrixXd marginal = OdometryEstimationLocalizationCPU::marginal_covariance(key);
+    (gtsam::Symbol(key).chr() == 'x' ? last_x : last_v) = marginal;
+    return marginal;
+  }
+};
+
+bool is_positive_definite(const Eigen::MatrixXd& m) {
+  return m.allFinite() && (m - m.transpose()).norm() <= 1e-12 * std::max(1.0, m.norm()) && Eigen::LLT<Eigen::MatrixXd>(m).info() == Eigen::Success;
+}
+
+}  // namespace
+
+// estimate_covariance reads the smoother after its update: no estimate changes, bit for bit (#262, L2 in miniature)
+TEST_F(LocalizationOdometryTest, EstimateCovarianceChangesNoEstimateAndGivesPositiveDefiniteCovariances) {
+  struct Run {
+    std::vector<double> bits;
+    std::vector<LocalizationStatus, Eigen::aligned_allocator<LocalizationStatus>> statuses;
+  };
+  const auto run = [&](bool estimate_covariance) {
+    auto params = reset_test_params();
+    params.estimate_init_state = false;
+    params.init_T_world_imu = synthetic_T_world_imu(0.0) * initial_error();
+    params.init_v_world_imu.setZero();
+    params.num_threads = 1;
+    params.map_factors.num_threads = 1;
+    EXPECT_FALSE(params.estimate_covariance);  // The default
+    params.estimate_covariance = estimate_covariance;
+    OdometryEstimationLocalizationCPU odometry(params, *map_);
+    Run result;
+    size_t imu_cursor = 0;
+    std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+    for (size_t i = 0; i < 40; i++) {
+      feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+      const auto estimate = odometry.insert_frame((*frames_)[i], marginalized);
+      if (!estimate) {
+        ADD_FAILURE() << "i=" << i;
+        return result;
+      }
+      const auto add = [&](const auto& matrix) { result.bits.insert(result.bits.end(), matrix.data(), matrix.data() + matrix.size()); };
+      add(estimate->T_world_imu.matrix());
+      add(estimate->v_world_imu);
+      add(estimate->imu_bias);
+      result.statuses.push_back(odometry.status());
+    }
+    return result;
+  };
+  const Run off = run(false);
+  const Run on = run(true);
+  ASSERT_EQ(off.statuses.size(), 40u);
+  ASSERT_EQ(on.bits.size(), off.bits.size());
+  EXPECT_EQ(std::memcmp(on.bits.data(), off.bits.data(), sizeof(double) * on.bits.size()), 0);
+
+  for (size_t i = 0; i < off.statuses.size(); i++) {
+    const auto& without = off.statuses[i];
+    EXPECT_TRUE(std::isnan(without.pose_covariance(0, 0)) && std::isnan(without.twist_linear_covariance(0, 0)) && std::isnan(without.effective_points(0)) &&
+                std::isnan(without.degenerate_axis(0)))
+      << "key off, i=" << i;
+
+    const auto& s = on.statuses[i];
+    EXPECT_TRUE(is_positive_definite(s.pose_covariance)) << "i=" << i << "\n" << s.pose_covariance;
+    EXPECT_TRUE(is_positive_definite(s.twist_linear_covariance)) << "i=" << i << "\n" << s.twist_linear_covariance;
+    ASSERT_TRUE(s.effective_points.allFinite()) << "i=" << i;
+    EXPECT_GE(s.effective_points(0), 0.0) << "i=" << i;
+    EXPECT_LE(s.effective_points(0), s.effective_points(1)) << "i=" << i;
+    EXPECT_LE(s.effective_points(1), s.effective_points(2)) << "i=" << i;
+    EXPECT_NEAR(s.degenerate_axis.norm(), 1.0, 1e-9) << "i=" << i;  // Written in every frame, flagged or not
+  }
+}
+
+// A singular system gives "no estimate" for the frame, not an exception out of insert_frame (#262). The observability does
+// not depend on the marginal.
+TEST_F(LocalizationOdometryTest, SingularMarginalGivesNoCovarianceEstimateAndNoThrow) {
+  for (const char failing : {'x', 'v'}) {  // The pose marginal, and only the velocity one
+    auto params = reset_test_params();
+    params.estimate_init_state = false;
+    params.init_T_world_imu = synthetic_T_world_imu(0.0);
+    params.init_v_world_imu.setZero();
+    params.estimate_covariance = true;
+    SingularMarginalProbe odometry(params, *map_);
+    odometry.failing_symbol = failing;
+    size_t imu_cursor = 0;
+    std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+    for (size_t i = 0; i < 10; i++) {
+      feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+      glim::EstimationFrame::ConstPtr estimate;
+      ASSERT_NO_THROW(estimate = odometry.insert_frame((*frames_)[i], marginalized)) << failing << " i=" << i;
+      ASSERT_TRUE(estimate) << failing << " i=" << i;
+      const auto status = odometry.status();
+      EXPECT_TRUE(status.pose_covariance.array().isNaN().all()) << failing << " i=" << i;
+      EXPECT_TRUE(status.twist_linear_covariance.array().isNaN().all()) << failing << " i=" << i;
+      EXPECT_TRUE(status.effective_points.allFinite()) << failing << " i=" << i;
+      EXPECT_NEAR(status.degenerate_axis.norm(), 1.0, 1e-9) << failing << " i=" << i;
+    }
+  }
+}
+
+// The recorded covariance is the marginal of the smoother as it is, in the ROS order: scale 1, no floor, no inflation (#262:
+// the NEES of the rule uses it raw and calibrates its scale from it)
+TEST_F(LocalizationOdometryTest, RecordedCovarianceIsTheRawMarginalInTheRosOrder) {
+  auto params = reset_test_params();
+  params.estimate_init_state = false;
+  params.init_T_world_imu = synthetic_T_world_imu(0.0);
+  params.init_v_world_imu.setZero();
+  params.estimate_covariance = true;
+  SingularMarginalProbe odometry(params, *map_);
+  size_t imu_cursor = 0;
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  for (size_t i = 0; i < 20; i++) {
+    feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+    const auto estimate = odometry.insert_frame((*frames_)[i], marginalized);
+    ASSERT_TRUE(estimate) << "i=" << i;
+    const auto status = odometry.status();
+    ASSERT_EQ(odometry.last_x.rows(), 6);
+    ASSERT_EQ(odometry.last_v.rows(), 3);
+
+    const Matrix6d J = pose_covariance_jacobian(estimate->T_world_imu, Eigen::Isometry3d::Identity());
+    const Matrix6d expected = J * odometry.last_x * J.transpose();
+    EXPECT_LE((status.pose_covariance - expected).norm(), 1e-9 * expected.norm()) << "i=" << i << "\n" << status.pose_covariance << "\nexpected\n" << expected;
+    const Eigen::Matrix3d expected_twist = twist_linear_covariance(
+      estimate->T_world_imu.linear(), Eigen::Matrix3d::Identity(), estimate->v_world_imu, odometry.last_v, odometry.last_x.topLeftCorner<3, 3>());
+    EXPECT_LE((status.twist_linear_covariance - expected_twist).norm(), 1e-9 * expected_twist.norm()) << "i=" << i;
+  }
+}
+
+namespace {
+
+// A plain corridor (floor and two walls along x, nothing across it) in tiles whose origins are rotated about z by
+// different angles and that overlap. Only the observability wiring is looked at, so the scene has one weak direction by
+// construction: the map frame x.
+class ObservabilityWiringTest : public testing::Test {
+protected:
+  static void SetUpTestSuite() {
+    glim::GlobalConfig::instance(GLIM_LOCALIZATION_CONFIG_DIR, true);
+    dir_ = new fs::path(fs::temp_directory_path() / ("glim_loc_obs_wiring_" + std::to_string(::getpid())));
+    fs::remove_all(*dir_);
+    SyntheticMapParams map_params;
+    map_params.num_submaps = 5;  // Origins turn by 0.1 rad each, from -0.3 rad; the radius of 15 m overlaps neighbours
+    map_params.plain = true;
+    write_synthetic_dump(dir_->string(), map_params);
+    auto map = std::make_shared<MapManager>();
+    ASSERT_TRUE(map->load(dir_->string()));
+    map_ = new std::shared_ptr<const MapManager>(map);
+
+    glim::CloudPreprocessorParams preprocess_params;
+    preprocess_params.global_shutter = true;
+    glim::CloudPreprocessor preprocessor(preprocess_params);
+    frames_ = new std::vector<glim::PreprocessedFrame::Ptr>();
+    for (const auto& scan : make_synthetic_scans(make_scene_boxes(map_params), 0.0, kEndTime)) {
+      frames_->push_back(preprocessor.preprocess(scan));
+    }
+    imu_ = new std::vector<SyntheticImuSample>(make_synthetic_imu(0.0, kEndTime + 0.05));
+  }
+
+  static void TearDownTestSuite() {
+    delete imu_;
+    delete frames_;
+    delete map_;
+    fs::remove_all(*dir_);
+    delete dir_;
+  }
+
+  static fs::path* dir_;
+  static std::shared_ptr<const MapManager>* map_;
+  static std::vector<glim::PreprocessedFrame::Ptr>* frames_;
+  static std::vector<SyntheticImuSample>* imu_;
+};
+
+fs::path* ObservabilityWiringTest::dir_ = nullptr;
+std::shared_ptr<const MapManager>* ObservabilityWiringTest::map_ = nullptr;
+std::vector<glim::PreprocessedFrame::Ptr>* ObservabilityWiringTest::frames_ = nullptr;
+std::vector<SyntheticImuSample>* ObservabilityWiringTest::imu_ = nullptr;
+
+}  // namespace
+
+// The weakest direction follows the corridor and its count is small, with the tile frame, the finest level, the rotation
+// back to the map frame and the once-per-point rule all in play (#262: the L4 numbers depend on this wiring)
+TEST_F(ObservabilityWiringTest, WeakestAxisFollowsTheCorridorThroughRotatedOverlappingTiles) {
+  auto params = reset_test_params();
+  params.estimate_init_state = false;
+  params.init_T_world_imu = synthetic_T_world_imu(0.0);
+  params.init_v_world_imu.setZero();
+  params.estimate_covariance = true;
+  OdometryEstimationLocalizationCPU odometry(params, *map_);
+  size_t imu_cursor = 0;
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  for (size_t i = 0; i < 15; i++) {
+    feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+    const auto estimate = odometry.insert_frame((*frames_)[i], marginalized);
+    ASSERT_TRUE(estimate) << "i=" << i;
+    const auto status = odometry.status();
+    const Eigen::Vector3d n = status.effective_points;
+    ASSERT_TRUE(n.allFinite()) << "i=" << i;
+    const double num_points = static_cast<double>(estimate->frame->size());
+
+    // The corridor runs along the map x axis, though no tile frame is aligned with it: the weak axis is x, within 3 degrees
+    EXPECT_GT(std::abs(status.degenerate_axis.x()), std::cos(3.0 * M_PI / 180.0)) << "i=" << i << " axis " << status.degenerate_axis.transpose();
+    // and much weaker than the two others (this map gives about 1 against 1600 and 2200)
+    EXPECT_LT(n(0), 0.01 * n(1)) << "i=" << i << " n " << n.transpose();
+    EXPECT_GT(n(1), 0.25 * num_points) << "i=" << i << " n " << n.transpose();
+    // Each point adds at most 1 to the trace: a point counted in two overlapping tiles would push it above the cloud, and a
+    // lookup that misses the voxels would drop it far below the 0.93 of this scene
+    EXPECT_LE(n.sum(), num_points) << "i=" << i << " n " << n.transpose();
+    EXPECT_GT(n.sum(), 0.8 * num_points) << "i=" << i << " n " << n.transpose();
+  }
+}
+
+namespace {
+
+MapTile::ConstPtr voxel_tile(int id, const Eigen::Isometry3d& T_world_origin, const std::vector<Eigen::Vector4d, Eigen::aligned_allocator<Eigen::Vector4d>>& points) {
+  auto cloud = std::make_shared<gtsam_points::PointCloudCPU>(points);
+  cloud->add_covs(gtsam_points::estimate_covariances(cloud->points, cloud->size()));
+  auto tile = std::make_shared<MapTile>();
+  tile->id = id;
+  tile->T_world_origin = T_world_origin;
+  tile->points = cloud;
+  auto voxelmap = std::make_shared<gtsam_points::GaussianVoxelMapCPU>(0.5);
+  voxelmap->insert(*cloud);
+  tile->voxelmaps.push_back(voxelmap);
+  return tile;
+}
+
+}  // namespace
+
+// The first tile in used order has an isotropic (non-planar) voxel where the points fall and the second one a plane there:
+// the points count, once, with the normal of the second tile in the world frame (#262, the once-per-point rule)
+TEST(ObservabilityWiring, PointCountsInTheFirstTileWithAPlanarVoxel) {
+  using Points = std::vector<Eigen::Vector4d, Eigen::aligned_allocator<Eigen::Vector4d>>;
+  Points cube;  // A lattice filling the voxels around the points
+  for (int ix = 0; ix <= 30; ix++) {
+    for (int iy = 0; iy <= 30; iy++) {
+      for (int iz = -10; iz <= 10; iz++) {
+        cube.emplace_back(0.1 * ix, 0.1 * iy, 0.1 * iz + 0.25, 1.0);
+      }
+    }
+  }
+  Points plane;  // z = 0.25, in a frame turned about z
+  for (int ix = -60; ix <= 60; ix++) {
+    for (int iy = -60; iy <= 60; iy++) {
+      plane.emplace_back(0.05 * ix, 0.05 * iy, 0.25, 1.0);
+    }
+  }
+  Eigen::Isometry3d T_turned = Eigen::Isometry3d::Identity();
+  T_turned.linear() = Eigen::AngleAxisd(0.3, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  const auto isotropic = voxel_tile(0, Eigen::Isometry3d::Identity(), cube);
+  const auto planar = voxel_tile(1, T_turned, plane);
+
+  Points scan;
+  for (int ix = 0; ix < 4; ix++) {
+    for (int iy = 0; iy < 4; iy++) {
+      scan.emplace_back(0.5 + 0.5 * ix, 0.5 + 0.5 * iy, 0.25, 1.0);
+    }
+  }
+  gtsam_points::PointCloudCPU cloud(scan);
+
+  for (const auto& tiles : {std::vector<MapTile::ConstPtr>{isotropic, planar}, std::vector<MapTile::ConstPtr>{planar, isotropic}}) {
+    const auto points = planar_map_points(tiles, cloud, Eigen::Isometry3d::Identity());
+    ASSERT_EQ(points.size(), scan.size()) << "first tile " << tiles.front()->id;  // Once each, in either order
+    for (const auto& p : points) {
+      EXPECT_NEAR(std::abs(p.normal.z()), 1.0, 1e-6);
+    }
+  }
+  EXPECT_TRUE(planar_map_points({isotropic}, cloud, Eigen::Isometry3d::Identity()).empty());  // The cube alone is no plane
 }

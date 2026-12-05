@@ -296,6 +296,10 @@ ReplaySummary ReplayRunner::run(const std::function<void(const ReplayFrameRecord
       record.num_map_factors = status.num_map_factors;
       record.num_tiles = status.num_tiles;
       record.map_conditioning = status.map_conditioning;
+      record.pose_covariance = status.pose_covariance;
+      record.twist_linear_covariance = status.twist_linear_covariance;
+      record.effective_points = status.effective_points;
+      record.degenerate_axis = status.degenerate_axis;
       summary.estimated_by_state[to_string(record.state)]++;
     }
     summary.frames_by_result[to_string(record.result)]++;
@@ -313,8 +317,8 @@ ReplaySummary ReplayRunner::run(const std::function<void(const ReplayFrameRecord
   return summary;
 }
 
-ReplayOutputWriter::ReplayOutputWriter(const std::string& out_dir, bool map_conditioning)
-: out_dir_(out_dir), map_conditioning_(map_conditioning) {
+ReplayOutputWriter::ReplayOutputWriter(const std::string& out_dir, bool map_conditioning, bool covariance)
+: out_dir_(out_dir), map_conditioning_(map_conditioning), covariance_(covariance) {
   std::error_code ec;
   std::filesystem::create_directories(out_dir, ec);
   if (ec) {
@@ -332,7 +336,21 @@ ReplayOutputWriter::ReplayOutputWriter(const std::string& out_dir, bool map_cond
   }
   frames_ << "stamp_ns,result,frame_id,state,reset_count,num_points_raw,num_points_preprocessed,num_imu_fed,t_load_ms,t_preprocess_ms,t_odometry_ms,"
              "inlier_ratio,residual,num_map_factors,num_tiles,num_wheel_fed,wheel"
-          << (map_conditioning_ ? ",map_conditioning\n" : "\n");
+          << (map_conditioning_ ? ",map_conditioning" : "");
+  if (covariance_) {
+    for (int i = 0; i < 6; i++) {
+      for (int j = i; j < 6; j++) {
+        frames_ << ",cov_" << i << j;
+      }
+    }
+    for (int i = 0; i < 3; i++) {
+      for (int j = i; j < 3; j++) {
+        frames_ << ",twist_cov_" << i << j;
+      }
+    }
+    frames_ << ",n_eff_0,n_eff_1,n_eff_2,degenerate_axis_x,degenerate_axis_y,degenerate_axis_z";
+  }
+  frames_ << '\n';
   frames_.flush();
   bias_ << "stamp_ns,acc_x,acc_y,acc_z,gyro_x,gyro_y,gyro_z\n";
   bias_.flush();
@@ -349,6 +367,29 @@ void ReplayOutputWriter::write(const ReplayFrameRecord& r) {
     // nan when the frame was not estimated or had no map factor
     std::snprintf(line, sizeof(line), ",%.6g", r.map_conditioning);
     frames_ << line;
+  }
+  if (covariance_) {
+    // nan in every column when the frame was not estimated; the covariance columns also when the marginal failed
+    for (int i = 0; i < 6; i++) {
+      for (int j = i; j < 6; j++) {
+        std::snprintf(line, sizeof(line), ",%.9g", r.pose_covariance(i, j));
+        frames_ << line;
+      }
+    }
+    for (int i = 0; i < 3; i++) {
+      for (int j = i; j < 3; j++) {
+        std::snprintf(line, sizeof(line), ",%.9g", r.twist_linear_covariance(i, j));
+        frames_ << line;
+      }
+    }
+    for (int i = 0; i < 3; i++) {
+      std::snprintf(line, sizeof(line), ",%.9g", r.effective_points(i));
+      frames_ << line;
+    }
+    for (int i = 0; i < 3; i++) {
+      std::snprintf(line, sizeof(line), ",%.9g", r.degenerate_axis(i));
+      frames_ << line;
+    }
   }
   frames_ << '\n';
   frames_.flush();

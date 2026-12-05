@@ -2,6 +2,7 @@
 #include <glim_localization/odometry/odometry_estimation_localization_cpu.hpp>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -38,6 +39,7 @@ OdometryEstimationLocalizationCPUParams::OdometryEstimationLocalizationCPUParams
   vgicp_voxelmap_levels = config.param<int>(section, "vgicp_voxelmap_levels", 1);
   vgicp_voxelmap_scaling_factor = config.param<double>(section, "vgicp_voxelmap_scaling_factor", 2.0);
   record_map_conditioning = config.param<bool>(section, "record_map_conditioning", false);
+  degenerate_min_effective_points = config.param<double>(section, "degenerate_min_effective_points", std::numeric_limits<double>::quiet_NaN());
 }
 
 OdometryEstimationLocalizationCPUParams::~OdometryEstimationLocalizationCPUParams() {}
@@ -82,6 +84,60 @@ OdometryEstimationLocalization::MapQuality OdometryEstimationLocalizationCPU::ev
     quality.conditioning = map_conditioning_ratio(current_map_factors_.tiles, frame->frame, frame->T_world_imu, cpu_params().map_factors.num_threads);
   }
   return quality;
+}
+
+std::vector<PlanarPoint> planar_map_points(const std::vector<MapTile::ConstPtr>& tiles, const gtsam_points::PointCloud& cloud, const Eigen::Isometry3d& T_world_imu) {
+  // The finest level of every used tile, as a CPU voxelmap
+  struct Level {
+    const gtsam_points::GaussianVoxelMapCPU* voxelmap;
+    Eigen::Isometry3d T_origin_imu;
+    Eigen::Matrix3d R_world_origin;
+  };
+  std::vector<Level> levels;
+  for (const auto& tile : tiles) {
+    if (tile->voxelmaps.empty()) {
+      continue;
+    }
+    if (const auto* voxelmap = dynamic_cast<const gtsam_points::GaussianVoxelMapCPU*>(tile->voxelmaps.front().get())) {
+      levels.push_back({voxelmap, tile->T_world_origin.inverse() * T_world_imu, tile->T_world_origin.linear()});
+    }
+  }
+
+  // Each point counts once: in the first tile that has a planar voxel for it, so that overlapping tiles do not double it
+  std::vector<PlanarPoint> points;
+  if (!cloud.points) {
+    return points;
+  }
+  points.reserve(cloud.size());
+  for (size_t i = 0; i < cloud.size(); i++) {
+    const Eigen::Vector4d p = cloud.points[i];
+    for (const auto& level : levels) {
+      const Eigen::Vector3d p_origin = level.T_origin_imu * p.head<3>();
+      const int index = level.voxelmap->lookup_voxel_index(level.voxelmap->voxel_coord(Eigen::Vector4d(p_origin.x(), p_origin.y(), p_origin.z(), 1.0)));
+      if (index < 0) {
+        continue;
+      }
+      const auto normal = planar_normal(level.voxelmap->lookup_voxel(index).cov.topLeftCorner<3, 3>(), 0.1);
+      if (normal) {
+        points.push_back({p.head<3>(), level.R_world_origin * *normal});
+        break;
+      }
+    }
+  }
+  return points;
+}
+
+std::optional<MapObservability> OdometryEstimationLocalizationCPU::evaluate_observability(const glim::EstimationFrame::ConstPtr& frame) {
+  const auto& cloud = frame->frame;
+  if (!cloud || cloud->size() == 0 || !cloud->points) {
+    return std::nullopt;
+  }
+
+  const std::vector<PlanarPoint> points = planar_map_points(current_map_factors_.tiles, *cloud, frame->T_world_imu);
+  if (points.empty()) {
+    return std::nullopt;
+  }
+  return compute_map_observability(frame->T_world_imu, points);
 }
 
 gtsam::NonlinearFactorGraph OdometryEstimationLocalizationCPU::create_factors(

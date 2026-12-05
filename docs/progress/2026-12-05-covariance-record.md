@@ -1,0 +1,28 @@
+# Smoother covariance and map observability, recorded only ([#262](https://github.com/atinfinity/glim_localization/issues/262), PR C)
+
+- **Change**: a core key `estimate_covariance` (CPU config, default false). With it on, every estimated frame reads the marginals of the newest pose and velocity from the smoother after the frame's update (`marginalCovariance`, which forwards to ISAM2; no `calculateEstimate`, no fallback path) and looks up each scan point in the finest level of the used tiles to get the effective point counts per direction (`n_eff_0..2`, ascending) and the weakest direction (`degenerate_axis_x/y/z`). `frames.csv` gets these and the covariances `cov_00..cov_55` and `twist_cov_00..twist_cov_22` (upper triangles, `%.9g`) after its other columns. The status gets the same fields, NaN when there is no estimate. Nothing is published, nothing reads the values, and `degenerate_min_effective_points` is read but not used yet: the ROS side ships only if the rule of [#262](https://github.com/atinfinity/glim_localization/issues/262#issuecomment-7436810555) (amended in [this comment](https://github.com/atinfinity/glim_localization/issues/262#issuecomment-7437020415)) passes.
+- **Decisions**:
+  - The recorded pose covariance is the raw estimate, `J Sigma J^T` with s = 1, no configured floor and no inflation along weak directions. The rule's NEES and the scale s are computed from it; the floor and inflation belong to the published value only.
+  - The frame is the IMU pose in the map frame, which is what `evaluate.py --nees` compares (`[p_est - p_gt; Log(R_est R_gt^T)]`). The rotation block is about the map axes, the ROS convention. The base-frame extrinsic is applied only when the value is published.
+  - A failed marginal query (an indeterminant system) leaves the covariances NaN and does not throw. `n_eff` and the axis come from an independent path and are still written.
+  - A scan point counts once, in the first used tile whose finest voxel for it is planar (ratio 0.1). A tile whose voxel for it is not planar, or that has none, leaves the point to the next tile.
+  - The GPU module warns once at start and records nothing.
+- **Verification** (arm64 Docker, CPU build, Release):
+  - The config, pose covariance, map observability, odometry and replay tool tests pass, 86 of 86.
+  - With the key on, the trajectory is bit-identical to the key off. With the key off, `frames.csv` is byte-identical to before.
+  - Each recorded 6x6 and 3x3 covariance is symmetric positive definite. On a rotated plain corridor with overlapping tiles, the weakest axis follows the corridor.
+  - Mutants, all killed:
+    - the catch removed;
+    - the columns written with the key off;
+    - the axis written only when flagged;
+    - a floor in the recorded covariance;
+    - a lookup in world coordinates;
+    - the coarsest level instead of the finest;
+    - a point counted twice;
+    - no rotation of the normal;
+    - the search stopped at the first tile with any voxel.
+  - Informal cost on the symmetric scene, 20 s, one thread, 2 runs each: `t_odometry_ms` median 9.4 off, 10.9 on; P99 11.1 off, 12.6 on. This is not the L5 measurement.
+- **Open**: the rule runs L1 to L5, once each, with the notes from the reviews:
+  - Every corridor run uses `--submaps 16`; check the map x extent before any run.
+  - The L4 fractions need every frame in the window estimated.
+  - Stop if the plain x error is over 5 m inside the window.
