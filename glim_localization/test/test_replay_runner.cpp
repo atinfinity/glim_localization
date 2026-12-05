@@ -2702,7 +2702,7 @@ TEST_P(ReplayRunnerRandomStreamsTest, RandomGapsResetsAndReplayedFramesNeverMake
   std::cout << std::setprecision(6) << "two old frames: " << two_old_frames << ", random streams: " << streams << " in " << seconds << " s" << std::endl;
 }
 
-TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactlyOneClassAndNoneIsAnOracleBug) {
+TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactlyOneClass) {
   // Item 5 of the plan on #8. The module's gap policy is off, so upstream integrates across the holes of the same seeded streams;
   // the stream model (ProbeOdometry::classes) lists the frames it expects a hold above max_imu_gap for and sorts them into C1 to C6.
   const unsigned chunk = GetParam();
@@ -2728,7 +2728,7 @@ TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactl
     // a reset applied at an earlier frame), which the classes of the plan have no place for. This and the two checks against the probe
     // oracle below guard the classifier's own consistency only: the probe oracle and the classes read one hold measure, so they hold by
     // construction and do not detect a fault in the module or in the oracle.
-    EXPECT_EQ(classes.c[6], classes.c6_without_prior_pose) << "seed " << seed << ": an oracle bug, first at " << classes.first_c6;
+    EXPECT_EQ(classes.c[6], classes.c6_without_prior_pose) << "seed " << seed << ": a C6 frame not of the no-prior-pose form, first at " << classes.first_c6;
     total.c6_without_prior_pose += classes.c6_without_prior_pose;
     EXPECT_EQ(stream.run.odometry->hold_check_trips(), 0u) << "seed " << seed;  // Nothing is checked with the policy off
     // The classes agree with the probe oracle's own count: every integration above the limit that it recorded is in C5 (covered) or C4

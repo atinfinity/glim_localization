@@ -20,7 +20,7 @@
 
 ## Results
 
-- **Run**: `test_replay_runner` in Docker (amd64, `glim_localization:main-4f81643`), 10 chunks of 10 seeds (`Seeds/ReplayRunnerRandomStreamsTest.EveryFrameTheStreamModelFlagsFallsInExactlyOneClassAndNoneIsAnOracleBug`). 100 streams, 13 frames each (the frames from 3.8 s to 5.0 s), 1300 frames in all. 8113 is not reproduced: this stream set is not the earlier one.
+- **Run**: `test_replay_runner` in Docker (amd64, `glim_localization:main-4f81643`), 10 chunks of 10 seeds (`Seeds/ReplayRunnerRandomStreamsTest.EveryFrameTheStreamModelFlagsFallsInExactlyOneClass`). 100 streams, 13 frames each (the frames from 3.8 s to 5.0 s), 1300 frames in all. 8113 is not reproduced: this stream set is not the earlier one.
 - **Counts** (sum over the 10 chunks):
 
 | H | C1 | C2 | C3 | C4 | C5 | C6 |
