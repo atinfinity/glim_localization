@@ -164,6 +164,8 @@ bool ImuRateOdometry::on_imu(
   if (!std::isfinite(stamp) || !acc.allFinite() || !gyro.allFinite()) {
     return false;
   }
+  // The clock stepped back. A late correction still stamped in the old time base then lies ahead
+  // of every new sample, so output stays off until a correction in the new time base.
   if (newest_stamp_ && stamp < *newest_stamp_ - kBufferDuration) {
     propagator_.clear();
     has_state_ = false;

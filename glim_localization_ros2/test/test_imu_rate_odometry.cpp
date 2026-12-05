@@ -326,6 +326,19 @@ TEST(ImuRateOdometry, YawRateTwistWithLeverArmAndBias)
     EXPECT_NEAR(msg.twist.twist.angular.y, w_base.y(), kTol);
     EXPECT_NEAR(msg.twist.twist.angular.z, w_base.z(), kTol);
   }
+  // Independent of the formula above: the central difference of the published base positions,
+  // in the base frame, pins the sign and frame of the lever arm
+  for (int k = 2; k < kN; ++k) {
+    const Eigen::Isometry3d prev = to_eigen(f.odometries[k - 2].pose.pose);
+    const Eigen::Isometry3d cur = to_eigen(f.odometries[k - 1].pose.pose);
+    const Eigen::Isometry3d next = to_eigen(f.odometries[k].pose.pose);
+    const Eigen::Vector3d fd =
+      cur.rotation().transpose() * (next.translation() - prev.translation()) / (2.0 * kDt);
+    const auto & linear = f.odometries[k - 1].twist.twist.linear;
+    EXPECT_NEAR(linear.x, fd.x(), 1e-5) << k;
+    EXPECT_NEAR(linear.y, fd.y(), 1e-5) << k;
+    EXPECT_NEAR(linear.z, fd.z(), 1e-5) << k;
+  }
 }
 
 /// A moving state: 1 m/s along map x at constant velocity (the IMU z axis is the map z axis)
