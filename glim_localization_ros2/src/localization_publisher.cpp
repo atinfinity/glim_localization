@@ -254,11 +254,13 @@ LocalizationPublisher::LocalizationPublisher(
     throw std::invalid_argument("frame names must not be empty");
   }
   if (!is_finite(params_.T_base_imu) || !std::isfinite(params_.diagnostics_period) ||
-    params_.diagnostics_period < 0.0 || !std::isfinite(params_.aligned_points_voxel) ||
+    params_.diagnostics_period < 0.0 || !std::isfinite(params_.pose_age_warn) ||
+    params_.pose_age_warn < 0.0 || !std::isfinite(params_.aligned_points_voxel) ||
     params_.aligned_points_voxel < 0.0)
   {
     throw std::invalid_argument(
-        "T_base_imu, diagnostics_period and aligned_points_voxel must be finite and not negative");
+        "T_base_imu, diagnostics_period, pose_age_warn and aligned_points_voxel must be finite and "
+        "not negative");
   }
   if (!valid_diagonal(params_.pose_covariance_diagonal) ||
     !valid_diagonal(params_.twist_covariance_diagonal))
@@ -596,6 +598,10 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
   msg.first_pose_wait_drops = status.first_pose_wait_drops;
   msg.header.frame_id = params_.map_frame;
   msg.pose_age = std::numeric_limits<double>::quiet_NaN();
+  msg.input_backlog_drops = params_.input_backlog_drops ?
+    static_cast<int32_t>(std::min<size_t>(
+      params_.input_backlog_drops(), std::numeric_limits<int32_t>::max())) :
+    0;
 
   std::lock_guard<std::mutex> lock(mutex_);
   // A reset status is stamped with min_stamp, which may be 0 and is not a frame time: use the last
@@ -648,7 +654,12 @@ void LocalizationPublisher::publish_diagnostics(const LocalizationStatus & msg)
   // The largest pose age since the previous message, this frame included: /diagnostics is
   // throttled, so only the maximum keeps a spike visible there. fmax ignores NaN
   pose_age_max_ = std::fmax(pose_age_max_, msg.pose_age);
-  const uint8_t level = diagnostic_level(msg.state);
+  // Only a WARN from the age: it never lowers the level of the state. NaN compares false
+  const bool age_warn = params_.pose_age_warn > 0.0 && pose_age_max_ > params_.pose_age_warn;
+  uint8_t level = diagnostic_level(msg.state);
+  if (age_warn && level < DiagnosticStatus::WARN) {
+    level = DiagnosticStatus::WARN;
+  }
   const auto now = clock_->now();
   const bool changed = !last_diag_level_ || *last_diag_level_ != level;
   // A clock that stepped back (a sim clock restarted) restarts the period
@@ -669,6 +680,10 @@ void LocalizationPublisher::publish_diagnostics(const LocalizationStatus & msg)
   if (msg.init_search == LocalizationStatus::INIT_SEARCH_REJECTED) {
     status.message += ": the initial pose search rejected the given pose (" +
       init_search_rejection_reason(msg) + ")";
+  }
+  if (age_warn) {
+    status.message += ": pose age " + std::to_string(pose_age_max_) + " s is above pose_age_warn " +
+      std::to_string(params_.pose_age_warn) + " s";
   }
   status.values.push_back(key_value("state", state_name));
   status.values.push_back(key_value("reset_count", std::to_string(msg.reset_count)));
@@ -703,6 +718,8 @@ void LocalizationPublisher::publish_diagnostics(const LocalizationStatus & msg)
   status.values.push_back(key_value("wheel_missing", std::to_string(msg.wheel_missing)));
   status.values.push_back(key_value("pose_age", std::to_string(msg.pose_age)));
   status.values.push_back(key_value("pose_age_max", std::to_string(pose_age_max_)));
+  status.values.push_back(key_value("input_backlog_drops",
+      std::to_string(msg.input_backlog_drops)));
   pose_age_max_ = std::numeric_limits<double>::quiet_NaN();
 
   diagnostic_msgs::msg::DiagnosticArray array;

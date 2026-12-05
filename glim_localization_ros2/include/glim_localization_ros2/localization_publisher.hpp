@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <array>
 #include <limits>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -66,6 +67,13 @@ struct LocalizationPublisherParams
   /// Minimum time between /diagnostics messages [s]. A change of level is published at once, and a
   /// clock that steps back restarts the period
   double diagnostics_period = 1.0;
+  /// Pose age [s] above which /diagnostics is WARN (pose_age_max since the previous message, so a
+  /// spike between two throttled messages counts). 0 (the default) means no level. Finite and not
+  /// negative
+  double pose_age_warn = 0.0;
+  /// Frames the input queue dropped since activate, for ~/status (input_backlog_drops). Unset (R1)
+  /// reports 0. Called on the odometry thread, so it must be thread-safe
+  std::function<size_t()> input_backlog_drops;
   /// Publish ~/aligned_points: the scan of each published frame in the map frame
   bool publish_aligned_points = true;
   /// Downsampling voxel of ~/aligned_points [m]: one point (the centroid) per voxel. 0 keeps every

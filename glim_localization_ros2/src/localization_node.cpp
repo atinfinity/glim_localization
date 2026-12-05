@@ -390,6 +390,7 @@ private:
     wheel_odom_qos_ = read_qos(config_ros, "wheel_odom_qos", get_logger(), default_wheel_odom_qos,
         "localization_ros");
     publisher_params_ = read_publisher_params(config_ros);
+    publisher_params_.input_backlog_drops = [this] {return num_points_dropped_backlog_.load();};
     const MapPublisherParams map_publisher_params = read_map_publisher_params(config_ros);
 
     // CPU or GPU, as selected by the so_name of the odometry config

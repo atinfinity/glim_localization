@@ -61,6 +61,10 @@ LocalizationPublisherParams read_publisher_params(const glim::Config & config)
       to_string(params.tf_mode)));
   params.diagnostics_period = config.param<double>(section, "diagnostics_period",
       params.diagnostics_period);
+  params.pose_age_warn = config.param<double>(section, "pose_age_warn", params.pose_age_warn);
+  if (!std::isfinite(params.pose_age_warn) || params.pose_age_warn < 0.0) {
+    throw std::invalid_argument("pose_age_warn must be finite and not negative");
+  }
   params.publish_aligned_points = config.param<bool>(section, "publish_aligned_points",
       params.publish_aligned_points);
   params.aligned_points_voxel = config.param<double>(section, "aligned_points_voxel",

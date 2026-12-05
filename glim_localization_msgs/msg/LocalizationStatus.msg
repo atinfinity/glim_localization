@@ -121,3 +121,8 @@ int32 first_pose_wait_drops
 # unpaired) and while a sim clock reads 0. Not clamped: a negative or very large value means that the stamps and the
 # node clock disagree (for example a bag played without --clock).
 float64 pose_age
+
+# Frames the input queue dropped so far because max_queued_frames was reached (R2 node only; 0 when it is 0, and in
+# R1). Counted since the node was activated. A dropped frame gets no status of its own, so the count shows in the next
+# status: the poses are thinned by this many frames, which is the price of the bound on the latency.
+int32 input_backlog_drops
