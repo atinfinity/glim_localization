@@ -3,7 +3,7 @@
 # dev container, after build_colcon.sh:
 #   scripts/r2_queue_run.sh --out <dir> --bag <bag> --map <map> --cell <name> --bound <n> --rate <r> --run <i> \
 #     [--attempt <n>] [--start-offset <s>] [--config <dir>] [--points-topic <t>] [--play-topics "<t> ..."] \
-#     [--drain-timeout <s>] [--quiet <s>]
+#     [--drain-timeout <s>] [--quiet <s>] [--player-qos <file>]
 # Steps: the shipped launch with use_sim_time and a copy of the shipped parameter file whose max_queued_frames is
 # --bound (shipped QoS, shipped config unless --config); sim/scripts/queue_recorder.py; wait until the node is active;
 # `ros2 bag play --clock 200 --rate R --start-offset S` started paused, resumed once it is visible and the node has
@@ -11,6 +11,8 @@
 # after the player ended, or --drain-timeout s); deactivate and stop the node, then the recorder.
 # Writes <out>/{status.csv,pose.csv,run.json,node.log,play.log,launch.txt} (the 7 columns of status.csv, how to count its frame statuses and the run.json keys are in queue_recorder.py, plus
 # run.json "drain": last_stamp, quiet or timeout, and "player_exit"). <out> is emptied of these names first.
+# --player-qos: a QoS override file for the player (`ros2 bag play --qos-profile-overrides-path`); its topics must be the
+# played topics (sim/config/os1_128_queue_player_qos.yaml is for the OS1-128 bag). run.json "player_qos": its path and SHA-256, or null.
 # A run that did not play (the node was not active, or the player failed) still has a run.json, with scans_played 0.
 # scans_played is the count of the bag from the start offset, assumed from the exit 0 of the player (not measured); drain
 # can show quiet when the status stamp differs from the header stamp of the last scan (a point time offset).
@@ -18,8 +20,8 @@
 set -eo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-usage="usage: r2_queue_run.sh --out <dir> --bag <bag> --map <map> --cell <name> --bound <n> --rate <r> --run <i> [--attempt <n>] [--start-offset <s>] [--config <dir>] [--points-topic <t>] [--play-topics \"<t> ...\"] [--drain-timeout <s>] [--quiet <s>]"
-out="" bag="" map="" cell="" bound="" rate="" run_index="" attempt=1 start_offset=0 config=""
+usage="usage: r2_queue_run.sh --out <dir> --bag <bag> --map <map> --cell <name> --bound <n> --rate <r> --run <i> [--attempt <n>] [--start-offset <s>] [--config <dir>] [--points-topic <t>] [--play-topics \"<t> ...\"] [--drain-timeout <s>] [--quiet <s>] [--player-qos <file>]"
+out="" bag="" map="" cell="" bound="" rate="" run_index="" attempt=1 start_offset=0 config="" player_qos=""
 points_topic=/points play_topics="/imu /points /initialpose" drain_timeout=180 quiet=5
 while [[ $# -gt 0 ]]; do
   [[ $# -ge 2 ]] || { echo "${usage}" >&2; exit 2; }
@@ -27,7 +29,7 @@ while [[ $# -gt 0 ]]; do
     --out) out="$2" ;; --bag) bag="$2" ;; --map) map="$2" ;; --cell) cell="$2" ;; --bound) bound="$2" ;;
     --rate) rate="$2" ;; --run) run_index="$2" ;; --attempt) attempt="$2" ;; --start-offset) start_offset="$2" ;;
     --config) config="$2" ;; --points-topic) points_topic="$2" ;; --play-topics) play_topics="$2" ;;
-    --drain-timeout) drain_timeout="$2" ;; --quiet) quiet="$2" ;;
+    --drain-timeout) drain_timeout="$2" ;; --quiet) quiet="$2" ;; --player-qos) player_qos="$2" ;;
     *) echo "${usage}" >&2; exit 2 ;;
   esac
   shift 2
@@ -49,6 +51,7 @@ done
 awk -v r="${rate}" 'BEGIN { exit !(r > 0) }' || { echo "FAIL: --rate must be above 0, got '${rate}'" >&2; exit 2; }
 [[ "${cell}" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "FAIL: --cell must be letters, digits, _ and -, got '${cell}'" >&2; exit 2; }
 test -e "${bag}" || { echo "FAIL: ${bag} is missing" >&2; exit 1; }
+[[ -z "${player_qos}" || -f "${player_qos}" ]] || { echo "FAIL: --player-qos ${player_qos} is not a file" >&2; exit 1; }
 test -e "${map}" || { echo "FAIL: ${map} is missing" >&2; exit 1; }
 colcon_setup="${QUEUE_RUN_COLCON_SETUP:-/ws/build/colcon/install/setup.bash}"
 test -f "${colcon_setup}" || { echo "FAIL: the ROS packages are not built (run build_colcon.sh)" >&2; exit 1; }
@@ -80,6 +83,16 @@ launch=(ros2 launch glim_localization_ros2 localization.launch.py use_sim_time:=
 [[ -z "${config}" ]] || launch+=(config_path:="${config}")
 printf '%q ' "${launch[@]}" > "${out}/launch.txt"
 echo >> "${out}/launch.txt"
+
+# The override file of the player: path and SHA-256 for run.json (null without one)
+player_qos_json="$(python3 - "${player_qos}" << 'PY'
+import hashlib, json, os, sys
+path = sys.argv[1]
+print(json.dumps({"path": os.path.realpath(path), "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()} if path else None))
+PY
+)"
+player_qos_args=()
+[[ -z "${player_qos}" ]] || player_qos_args=(--qos-profile-overrides-path "${player_qos}")
 
 # What the player plays: the scans from the start offset, and the stamp of the last one
 info="$(python3 "${recorder}" bag-info "${bag}" "${points_topic}" "${start_offset}")"
@@ -122,7 +135,7 @@ trap 'exit 130' INT TERM
 launch_pid=$!
 # Replaced before the recorder stops; a harness that fails first leaves this: run.json then says harness_failed
 cat > "${out}/meta.json" << JSON
-{"cell": "${cell}", "rate": ${rate}, "bound": ${bound}, "run_index": ${run_index}, "attempt": ${attempt}, "harness_failed": true}
+{"cell": "${cell}", "rate": ${rate}, "bound": ${bound}, "run_index": ${run_index}, "attempt": ${attempt}, "player_qos": ${player_qos_json}, "harness_failed": true}
 JSON
 python3 "${recorder}" record --out "${out}" --meta "${out}/meta.json" --node-log "${out}/node.log" --node "${node}" \
   --last-stamp "${last_stamp}" --done-file "${out}/.done" --progress-file "${out}/.progress" --ready-file "${out}/.ready" \
@@ -143,7 +156,7 @@ scans_played=0 player_exit=null drain=none load1=null
 if [[ "${active}" == true ]]; then
   # shellcheck disable=SC2086
   ros2 bag play "${bag}" --clock 200 --rate "${rate}" --start-offset "${start_offset}" --start-paused \
-    --disable-keyboard-controls --topics ${play_topics} > "${out}/play.log" 2>&1 &
+    ${player_qos_args[@]+"${player_qos_args[@]}"} --disable-keyboard-controls --topics ${play_topics} > "${out}/play.log" 2>&1 &
   player_pid=$!
   ready=false
   for _ in $(seq 120); do
@@ -181,12 +194,13 @@ if [[ "${active}" == true ]]; then
 fi
 
 stop_all  # the node writes its stopping line; the recorder reads it
-python3 - "${out}/meta.json" << PY
+python3 - "${out}/meta.json" "${player_qos_json}" << PY
 import json, sys
 json.dump({
     "cell": "${cell}", "rate": float("${rate}"), "bound": int("${bound}"), "run_index": int("${run_index}"),
     "attempt": int("${attempt}"), "scans_played": int("${scans_played}"), "active_before_play": "${active}" == "true",
     "load1": json.loads("${load1}"), "player_exit": json.loads("${player_exit}"), "drain": "${drain}", "start_offset": float("${start_offset}"),
+    "player_qos": json.loads(sys.argv[2]),
 }, open(sys.argv[1], "w"), indent=2)
 PY
 sleep 1

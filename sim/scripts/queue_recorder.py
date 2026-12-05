@@ -42,7 +42,7 @@ run.json (written at the stop; the node log is read then, so stop the node first
 "drain" (in the meta) is last_stamp when a status stamp reached the header stamp of the last scan; it shows quiet
 when the status stamp differs from the header stamp (a point time offset or a rewritten stamp), though the queue
 drained. scans_played is the bag's count from the start offset, assumed from the exit 0 of the player, not measured.
-The meta fields (cell, rate, bound, run_index, attempt, scans_played, active_before_play, load1, ...) come from
+The meta fields (cell, player_qos: {path, sha256} of the player's QoS override file or null, rate, bound, run_index, attempt, scans_played, active_before_play, load1, ...) come from
 the caller. rclpy only (the ROS setup of the container must be sourced).
 """
 import argparse
@@ -91,7 +91,7 @@ def build_result(meta, status_count, pose_count, final_state, ages, input_receiv
     "harness_failed": true (the caller puts cell, rate, bound, run_index and attempt in it from the start).
     """
     result = {"harness_failed": "scans_played" not in meta, "scans_played": 0, "active_before_play": False,
-              "load1": None, "final_state": None}
+              "load1": None, "final_state": None, "player_qos": None}
     result.update(meta)
     summary = stopping_summary(log_text)
     if summary:
