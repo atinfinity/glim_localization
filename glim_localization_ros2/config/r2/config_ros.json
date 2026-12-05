@@ -42,7 +42,7 @@
   //                             Default 0: stamped with the frame. A consumer that looks the transform up at the
   //                             current time (Nav2) needs it larger than the processing delay plus one LiDAR period
   //                             (see ~/status processing_time); the cost is that a correction is attributed that much
-  //                             late, and after the localizer stops map->base keeps following odom for that long
+  //                             late, and after the localizer stops map->base keeps following odom up to that long
   //                             (TF never reports the stop; ~/status does). A negative or a non-finite value is an
   //                             error
   // wheel_odom_topic          : nav_msgs/Odometry input of wheel_odom_enabled (odometry config); empty: none. Only
