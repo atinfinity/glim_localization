@@ -1,6 +1,8 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -176,6 +178,236 @@ TEST_F(MapFactorTest, InlierRatioReadsAFixedLevel) {
 
 namespace {
 
+using Cpu = gtsam_points::GaussianVoxelMapCPU;
+
+/// The definition of the overlap, written out without bounds: a point counts when the voxel of its transformed
+/// position is occupied. The fast path must give this count exactly.
+int reference_count(const Cpu& voxelmap, const gtsam_points::PointCloud& frame, const Eigen::Isometry3d& T_target_source) {
+  int count = 0;
+  for (size_t i = 0; i < frame.size(); i++) {
+    const Eigen::Vector4d p = T_target_source * frame.points[i];
+    if (voxelmap.lookup_voxel_index(voxelmap.voxel_coord(p)) >= 0) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/// 200 world poses of the IMU: near the scan pose, at the tile borders, 30 m outside the map, and rotated
+std::vector<Eigen::Isometry3d> oracle_poses(const std::vector<MapTile::ConstPtr>& tiles) {
+  std::mt19937 rng(271);
+  const auto uniform = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+  const Eigen::Isometry3d T_truth = synthetic_T_world_imu(kScanTime);
+
+  std::vector<Eigen::Isometry3d> poses;
+  while (poses.size() < 200) {
+    const auto& tile = tiles[poses.size() % tiles.size()];
+    Eigen::Isometry3d T = T_truth;
+    switch (poses.size() % 5) {
+      case 0:  // Inside: near the scan pose
+        T = T_truth * perturbation(uniform(-1.0, 1.0), uniform(-1.0, 1.0), uniform(-0.5, 0.5), uniform(-5.0, 5.0), uniform(-2.0, 2.0));
+        break;
+      case 1:  // On a border of a tile box, scan pose height
+        T.translation() = Eigen::Vector3d(tile->bbox_min.x(), uniform(tile->bbox_min.y(), tile->bbox_max.y()), T_truth.translation().z());
+        break;
+      case 2:  // On the other border
+        T.translation() = Eigen::Vector3d(uniform(tile->bbox_min.x(), tile->bbox_max.x()), tile->bbox_max.y(), T_truth.translation().z());
+        break;
+      case 3:  // 30 m outside the map
+        T.translation() = T_truth.translation() + Eigen::Vector3d(0.0, (poses.size() % 2 == 0 ? 1.0 : -1.0) * (30.0 + uniform(0.0, 5.0)), uniform(0.0, 3.0));
+        break;
+      default:  // Rotated by 0 to 180 degrees about z, near the scan pose
+        T = T_truth * perturbation(uniform(-2.0, 2.0), uniform(-2.0, 2.0), 0.0, uniform(0.0, 180.0), 0.0);
+        break;
+    }
+    poses.push_back(T);
+  }
+  return poses;
+}
+
+}  // namespace
+
+TEST_F(MapFactorTest, OverlapIsALookupOfTheTransformedVoxel) {
+  const auto& tiles = manager_->tiles();
+  ASSERT_GE(tiles.size(), 3u);
+  size_t nonzero = 0;
+  size_t partial = 0;
+  for (const auto& T_world_imu : oracle_poses(tiles)) {
+    std::vector<gtsam_points::GaussianVoxelMap::ConstPtr> voxelmaps;
+    std::vector<Eigen::Isometry3d> transforms;
+    for (const auto& tile : tiles) {
+      const Eigen::Isometry3d T_origin_imu = tile->T_world_origin.inverse() * T_world_imu;
+      const auto voxelmap = std::dynamic_pointer_cast<const Cpu>(tile->voxelmaps.back());
+      ASSERT_TRUE(voxelmap);
+      const double expected = static_cast<double>(reference_count(*voxelmap, **frame_, T_origin_imu)) / (*frame_)->size();
+      EXPECT_EQ(gtsam_points::overlap(tile->voxelmaps.back(), *frame_, T_origin_imu), expected);
+      voxelmaps.push_back(tile->voxelmaps.back());
+      transforms.push_back(T_origin_imu);
+    }
+    const double multi = gtsam_points::overlap(voxelmaps, *frame_, transforms);
+    nonzero += multi > 0.0;
+    partial += multi > 0.0 && multi < 1.0;
+  }
+  // The poses reach both the occupied and the empty voxels, so the equalities above are not trivial.
+  EXPECT_GT(nonzero, 50u);
+  EXPECT_GT(partial, 20u);
+}
+
+namespace {
+
+/// The ratio of the multi-target overlap of gtsam_points at the level map_inlier_ratio reads (the 0.5 m level of the
+/// default list, the first)
+double reference_inlier_ratio(const std::vector<MapTile::ConstPtr>& tiles, const gtsam_points::PointCloud::ConstPtr& frame, const Eigen::Isometry3d& T_world_imu) {
+  std::vector<gtsam_points::GaussianVoxelMap::ConstPtr> voxelmaps;
+  std::vector<Eigen::Isometry3d> transforms;
+  for (const auto& tile : tiles) {
+    voxelmaps.push_back(tile->voxelmaps.front());
+    transforms.push_back(tile->T_world_origin.inverse() * T_world_imu);
+  }
+  return gtsam_points::overlap(voxelmaps, frame, transforms);
+}
+
+/// select_map_tiles as it was before the prefilter
+std::vector<int> reference_selection(const MapManager& map, const gtsam_points::PointCloud::ConstPtr& frame, const Eigen::Isometry3d& T_world_imu, const MapFactorParams& params) {
+  std::vector<int> ids;
+  for (const auto& tile : map.query(T_world_imu, params.search_radius, params.max_submaps)) {
+    if (gtsam_points::overlap(tile->voxelmaps.back(), frame, tile->T_world_origin.inverse() * T_world_imu) >= params.min_overlap) {
+      ids.push_back(tile->id);
+    }
+  }
+  return ids;
+}
+
+std::vector<int> ids_of(const std::vector<MapTile::ConstPtr>& tiles) {
+  std::vector<int> ids;
+  for (const auto& tile : tiles) {
+    ids.push_back(tile->id);
+  }
+  return ids;
+}
+
+/// A tile with the same voxelmaps and no bounds
+MapTile::ConstPtr without_bounds(const MapTile& tile) {
+  auto copy = std::make_shared<MapTile>(tile);
+  copy->voxel_bounds.clear();
+  return copy;
+}
+
+/// Reads the occupied voxel coordinates, which the voxelmap keeps protected
+struct OpenVoxelMap : Cpu {
+  using Cpu::Cpu;
+  std::vector<Eigen::Vector3i> occupied() const {
+    std::vector<Eigen::Vector3i> coords;
+    for (const auto& voxel : flat_voxels) {
+      coords.push_back(voxel->first.coord);
+    }
+    return coords;
+  }
+};
+
+}  // namespace
+
+TEST_F(MapFactorTest, InlierRatioEqualsTheOverlapOfGtsamPoints) {
+  const auto& tiles = manager_->tiles();
+  ASSERT_EQ(tiles[0]->voxel_bounds.size(), tiles[0]->voxelmaps.size());
+  size_t partial = 0;
+  for (const auto& T_world_imu : oracle_poses(tiles)) {
+    const double all = reference_inlier_ratio(tiles, *frame_, T_world_imu);
+    EXPECT_EQ(map_inlier_ratio(tiles, *frame_, T_world_imu), all);
+    partial += all > 0.0 && all < 1.0;
+    for (const auto& tile : tiles) {
+      EXPECT_EQ(map_inlier_ratio({tile}, *frame_, T_world_imu), reference_inlier_ratio({tile}, *frame_, T_world_imu));
+    }
+  }
+  EXPECT_GT(partial, 20u);
+  EXPECT_EQ(map_inlier_ratio({}, *frame_, Eigen::Isometry3d::Identity()), 0.0);
+}
+
+TEST_F(MapFactorTest, SelectionKeepsTheTilesAndTheirOrder) {
+  std::set<size_t> sizes;
+  for (const auto& T_world_imu : oracle_poses(manager_->tiles())) {
+    for (const double min_overlap : {0.0, 0.1, 0.3, 0.6}) {
+      MapFactorParams params;
+      params.min_overlap = min_overlap;
+      params.search_radius = 100.0;
+      params.max_submaps = 5;
+      const auto expected = reference_selection(*manager_, *frame_, T_world_imu, params);
+      EXPECT_EQ(ids_of(select_map_tiles(*manager_, *frame_, T_world_imu, params)), expected);
+      sizes.insert(expected.size());
+    }
+  }
+  // Some poses select none, some a few, some every tile
+  EXPECT_GE(sizes.size(), 3u);
+  EXPECT_TRUE(select_map_tiles(*manager_, nullptr, Eigen::Isometry3d::Identity(), MapFactorParams()).empty());
+}
+
+TEST_F(MapFactorTest, TilesWithoutBoundsGiveTheSameResults) {
+  std::vector<MapTile::ConstPtr> plain;
+  for (const auto& tile : manager_->tiles()) {
+    plain.push_back(without_bounds(*tile));
+    EXPECT_TRUE(plain.back()->voxel_bounds.empty());
+  }
+  for (const auto& T_world_imu : oracle_poses(plain)) {
+    EXPECT_EQ(map_inlier_ratio(plain, *frame_, T_world_imu), reference_inlier_ratio(plain, *frame_, T_world_imu));
+    EXPECT_EQ(map_inlier_ratio(plain, *frame_, T_world_imu), map_inlier_ratio(manager_->tiles(), *frame_, T_world_imu));
+  }
+}
+
+TEST_F(MapFactorTest, RotatedTilesGiveTheSameResults) {
+  // Two tiles whose origins are turned and moved, so the transform to the origin frame is not a translation
+  std::vector<MapTile::ConstPtr> tiles;
+  for (const auto& source : manager_->tiles()) {
+    auto tile = std::make_shared<MapTile>(*source);
+    const Eigen::Isometry3d turn = Eigen::Translation3d(0.0, 0.5 * tile->id, 0.0) * Eigen::AngleAxisd((30.0 + 40.0 * tile->id) * M_PI / 180.0, Eigen::Vector3d::UnitZ());
+    tile->T_world_origin = source->T_world_origin * turn;
+    tiles.push_back(tile);
+  }
+  size_t partial = 0;
+  for (const auto& T_world_imu : oracle_poses(tiles)) {
+    const double expected = reference_inlier_ratio(tiles, *frame_, T_world_imu);
+    EXPECT_EQ(map_inlier_ratio(tiles, *frame_, T_world_imu), expected);
+    partial += expected > 0.0 && expected < 1.0;
+  }
+  EXPECT_GT(partial, 10u);
+}
+
+TEST_F(MapFactorTest, VoxelBoundsHoldEveryOccupiedVoxel) {
+  for (const auto& tile : manager_->tiles()) {
+    ASSERT_EQ(tile->voxel_bounds.size(), tile->voxelmaps.size());
+    for (size_t level = 0; level < tile->voxelmaps.size(); level++) {
+      OpenVoxelMap voxelmap(tile->voxelmaps[level]->voxel_resolution());
+      voxelmap.insert(*tile->points);
+      const auto occupied = voxelmap.occupied();
+      ASSERT_FALSE(occupied.empty());
+      Eigen::Vector3i min = occupied.front();
+      Eigen::Vector3i max = occupied.front();
+      for (const auto& coord : occupied) {
+        min = min.cwiseMin(coord);
+        max = max.cwiseMax(coord);
+        EXPECT_TRUE((coord.array() >= tile->voxel_bounds[level].min.array()).all() && (coord.array() <= tile->voxel_bounds[level].max.array()).all());
+      }
+      // The box is also tight, so the prefilter removes what it can
+      EXPECT_EQ(tile->voxel_bounds[level].min, min);
+      EXPECT_EQ(tile->voxel_bounds[level].max, max);
+    }
+  }
+}
+
+TEST(VoxelBoundsTest, AnEmptyLevelContainsNothingAndNoPointsLeaveNoBounds) {
+  MapTile tile;
+  tile.points = std::make_shared<gtsam_points::PointCloudCPU>();
+  tile.voxelmaps.push_back(std::make_shared<Cpu>(0.5));
+  compute_voxel_bounds(tile);
+  ASSERT_EQ(tile.voxel_bounds.size(), 1u);
+  EXPECT_TRUE((tile.voxel_bounds[0].min.array() > tile.voxel_bounds[0].max.array()).all());
+  // No points: nothing to bound
+  tile.points = nullptr;
+  compute_voxel_bounds(tile);
+  EXPECT_TRUE(tile.voxel_bounds.empty());
+}
+
+namespace {
+
 /// A cloud with covariances, sampled every 0.1 m on the axis-aligned faces given by (axis, offset) of a square of
 /// half size `half` centred on the origin
 gtsam_points::PointCloud::ConstPtr faces(const std::vector<std::pair<int, double>>& planes, double half) {
@@ -206,6 +438,7 @@ MapTile::ConstPtr tile_of(const gtsam_points::PointCloud::ConstPtr& cloud) {
     voxelmap->insert(*cloud);
     tile->voxelmaps.push_back(voxelmap);
   }
+  compute_voxel_bounds(*tile);
   return tile;
 }
 

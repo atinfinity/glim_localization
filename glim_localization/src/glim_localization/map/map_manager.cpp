@@ -25,6 +25,32 @@ struct MapManager::State {
 
 namespace {
 
+void fill_voxel_bounds(MapTile& tile) {
+  tile.voxel_bounds.clear();
+  if (!tile.points) {
+    return;
+  }
+  std::vector<VoxelBounds> bounds;
+  for (const auto& level : tile.voxelmaps) {
+    const auto voxelmap = std::dynamic_pointer_cast<const gtsam_points::GaussianVoxelMapCPU>(level);
+    if (!voxelmap) {
+      return;
+    }
+    // Points that insert() put in no voxel would only widen the box, which stays exact. An empty level keeps
+    // min > max, so every point is outside it.
+    VoxelBounds box;
+    box.min = Eigen::Vector3i::Constant(std::numeric_limits<int>::max());
+    box.max = Eigen::Vector3i::Constant(std::numeric_limits<int>::min());
+    for (size_t i = 0; i < tile.points->size(); i++) {
+      const Eigen::Vector3i coord = voxelmap->voxel_coord(tile.points->points[i]);
+      box.min = box.min.cwiseMin(coord);
+      box.max = box.max.cwiseMax(coord);
+    }
+    bounds.push_back(box);
+  }
+  tile.voxel_bounds = std::move(bounds);
+}
+
 MapTile::ConstPtr make_tile(const LoadedSubmap& submap, const std::vector<double>& resolutions) {
   auto tile = std::make_shared<MapTile>();
   tile->id = submap.id;
@@ -46,10 +72,15 @@ MapTile::ConstPtr make_tile(const LoadedSubmap& submap, const std::vector<double
   }
   tile->bbox_min = min;
   tile->bbox_max = max;
+  fill_voxel_bounds(*tile);
   return tile;
 }
 
 }  // namespace
+
+void compute_voxel_bounds(MapTile& tile) {
+  fill_voxel_bounds(tile);
+}
 
 MapManager::MapManager(const MapManagerParams& params) : params_(params) {}
 
