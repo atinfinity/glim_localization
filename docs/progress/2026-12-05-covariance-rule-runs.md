@@ -1,6 +1,6 @@
 # Covariance rule runs L1 to L5 ([#262](https://github.com/atinfinity/glim_localization/issues/262))
 
-- **Result**: the rule does not pass. L1, L2, L3 and L5 pass, the L4 gap passes, but L4 hits its stop condition (the plain position error along x is over 5 m inside the window from the first frame on), so the L4 lines with the threshold were not evaluated. **PR D may proceed only if all of L1 to L5 pass; it does not proceed.** The issue closes as a documented limitation unless the owner decides otherwise; PRs A to C stay as record-only tools.
+- **Result**: the rule does not pass. L1, L2, L3 and L5 pass, the L4 gap passes, but L4 hits its stop condition (the plain position error along x is over 5 m in every frame of the window), so the L4 lines with the threshold were not evaluated. The amendment states that stop as a check of the setup (the 6 m map margin), not as a pass line; this entry reads "stopped" as "L4 not met". **PR D may proceed only if all of L1 to L5 pass; it does not proceed.** PRs A to C stay as record-only tools; what #262 does next is the owner's decision on the issue.
 - **Rule**: [the frozen rule](https://github.com/atinfinity/glim_localization/issues/262#issuecomment-7436810555), [the amendment before any run](https://github.com/atinfinity/glim_localization/issues/262#issuecomment-7437020415) and [the reading of "room e2e"](https://github.com/atinfinity/glim_localization/issues/262#issuecomment-7437889766). No pass line, band, percentage, window or threshold method moved. Each run was made once; nothing was rerun after its output was read.
 - **Setup**:
   - NEW = origin/main `7b0050b` (PR C merged); REF = `4b8a521` (main before PR C). Mac arm64 Docker (8 GB), CPU build, Release, `BUILD_TESTS=ON`, `BUILD_WITH_CUDA=OFF`.
@@ -48,16 +48,16 @@ Window: settle 3 s on the feature runs, 10 s on plain.
 | Item | Value |
 | --- | --- |
 | P95 of `N_min` on plain seed 1 (501 frames) | 0.96 |
-| P5 of `N_min`, four feature runs (symmetric 1 and 2, asymmetric 2 and 3), pooled | 254.3 |
+| P5 of `N_min`, four feature runs, pooled (reading: the four L3 test runs, symmetric 1 and 2 and asymmetric 2 and 3; with the calibration run as a fifth, see below) | 254.3 |
 | P5 per run | symmetric 1 320.2, symmetric 2 324.5, asymmetric 2 232.8, asymmetric 3 241.7 |
 | Gap, pooled / worst per run | 264.9x / 242.5x (at least 3x: pass) |
 | Threshold, geometric mean of pooled P5 and P95 | 15.62 (not used, see the stop below) |
 | With asymmetric seed 1 as a fifth run (informational) | pooled P5 250.7, gap 261.1x, threshold 15.51 |
 | Plain P5 / median of `N_min` (informational) | 0.6 / 0.7 (seed 1), 0.6 / 0.7 (seed 2) |
 
-- **Stop condition hit: the plain position error along x is over 5 m inside the window.** Plain seed 1: x error from 5.37 m at the first window frame (10 s) up to 70.1 m (ATE translation mean 43.5 m, 501 frames evaluated, coverage 1.000, all frames TRACKING or INITIALIZING with a pose). Plain seed 2: from 13.3 m up to 69.1 m (ATE mean 44.4 m). The estimate drifts along the corridor from the start, so the 6 m margin of the amendment does not hold. As the rule says, the run is not repeated and the lines with the threshold (`--degenerate-threshold`, `--corridor-axis`, the flagged fractions and the plain NEES line) were not evaluated. For the record only, the plain raw NEES mean is 7.1e7 and 6.99e7 with 0 % of frames below 16.81 in both seeds, so the plain NEES line would fail too.
-- **Hard case on the earlier plain-corridor recordings: not run (recordings not on the host).**
-- **L4: stopped, so it fails.**
+- **Stop condition hit: the plain position error along x is over 5 m inside the window.** Plain seed 1: x error 13.4 m at the first window frame (10 s), between 5.37 m (at 60 s) and 70.1 m over the window (ATE translation mean 43.5 m, 501 frames evaluated, coverage 1.000, all frames TRACKING or INITIALIZING with a pose). Plain seed 2: between 13.3 m and 69.1 m (ATE mean 44.4 m). The error is not monotone: it falls again near the end of the run, where the estimate is held by the far end of the map and the ground truth catches up. The estimate drifts along the corridor from the start, so the 6 m margin of the amendment does not hold. As the rule says, the run is not repeated and the lines with the threshold (`--degenerate-threshold`, `--corridor-axis`, the flagged fractions and the plain NEES line) were not evaluated. For the record only, the plain raw NEES mean is 7.1e7 and 6.99e7 with 0 % of frames below 16.81 in both seeds, so the plain NEES line would fail too. This uses the recorded covariance; the published one would add the degenerate-direction variance, which `evaluate.py` does not apply.
+- **Hard case on the plain-corridor recordings of [#168](https://github.com/atinfinity/glim_localization/issues/168): not run (recordings not on the host).**
+- **L4: stopped; read as not met** (see Result).
 
 ## L5: cost
 
@@ -86,4 +86,4 @@ Symmetric seed 1, 60 s, one thread, 601 frames, runs back to back (key off, then
 - **Stop conditions checked**: s above 100 (no, 12.285); L4 gap below 3x (no, 265x); plain x error over 5 m in the window (yes); map extent (passes).
 - **Not run**: `sim_eval_room` (Gazebo world, not the replay e2e); the L4 hard case (recordings not on the host); the L4 lines with the threshold (stop); the ROS half of L1 and L6 (PR D); the twist NEES; the Jetson.
 - **Raw output**: `i262runs/` in the session scratchpad (`raw/{ref_off,new_off,new_on}/<dataset>` with `traj_localization.txt`, `frames.csv` and the replay logs, `ev1.json` with the per-frame NEES, `l12.txt`, `an1.txt`, `l5.txt`). It is not part of the repository.
-- **Open**: why the plain corridor drifts 5 m by 10 s on the synthetic scene (the unobservable direction the estimate is not constrained along), and whether the stop condition, which the amendment set from the 6 m map margin, should be restated before a new rule is written. A new rule is a decision for the owner on the issue, not part of this entry.
+- **Open**: why the plain corridor drifts past 5 m by 5 s (13.4 m at 10 s) on the synthetic scene (the unobservable direction the estimate is not constrained along), and whether the stop condition, which the amendment set from the 6 m map margin, should be restated before a new rule is written. A new rule is a decision for the owner on the issue, not part of this entry.
