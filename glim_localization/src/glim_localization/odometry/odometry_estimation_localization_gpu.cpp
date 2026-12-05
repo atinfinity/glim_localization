@@ -125,6 +125,9 @@ OdometryEstimationLocalizationGPU::OdometryEstimationLocalizationGPU(const Param
 
 OdometryEstimationLocalizationGPU::OdometryEstimationLocalizationGPU(const Params& params, std::shared_ptr<const MapManager> map)
 : OdometryEstimationLocalization(gpu_params_with_hook(params), std::move(map)) {
+  if (params.estimate_covariance) {
+    spdlog::warn("estimate_covariance is on, but the GPU module records no covariance: the CPU module does");
+  }
   // Errors raised by earlier work on this thread (for example by another module) are reported as such, not as ours.
   clear_earlier_cuda_error("setting up the GPU localization module");
   stream.reset(new gtsam_points::CUDAStream());

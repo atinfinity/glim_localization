@@ -237,6 +237,8 @@ OdometryEstimationLocalizationParams::OdometryEstimationLocalizationParams() {
   wheel_odom.gate_angular_velocity = config.param<double>(section, "wheel_odom_gate_angular_velocity", 0.5);
   wheel_odom.gate_readmit_frames = config.param<int>(section, "wheel_odom_gate_readmit_frames", 20);
   wheel_odom.reset_extrapolation = config.param<bool>(section, "wheel_odom_reset_extrapolation", false);
+
+  estimate_covariance = config.param<bool>(section, "estimate_covariance", false);
 }
 
 OdometryEstimationLocalizationParams::~OdometryEstimationLocalizationParams() {}
@@ -1161,9 +1163,53 @@ LocalizationStatus OdometryEstimationLocalization::status() const {
   return status_;
 }
 
+Eigen::MatrixXd OdometryEstimationLocalization::marginal_covariance(const gtsam::Key key) const {
+  return smoother->marginalCovariance(key);
+}
+
+void OdometryEstimationLocalization::record_covariance(const glim::EstimationFrame::ConstPtr& frame, LocalizationStatus& status) {
+  using gtsam::symbol_shorthand::V;
+  using gtsam::symbol_shorthand::X;
+
+  // Observability does not depend on the marginal: a frame whose system is singular still gets its effective counts
+  if (const auto observability = evaluate_observability(frame)) {
+    status.effective_points = observability->effective_points;
+    status.degenerate_axis = observability->axes.col(0);
+  }
+
+  // The marginal of the smoother after the update of this frame. Reading it changes no state (the clique caches are
+  // mutable): no calculateEstimate here, which can run the fallback. A singular system throws, and then the frame has no
+  // estimate.
+  Matrix6d sigma_x;
+  Eigen::Matrix3d sigma_v;
+  try {
+    sigma_x = marginal_covariance(X(frame->id));
+    sigma_v = marginal_covariance(V(frame->id));
+  } catch (const std::exception& e) {
+    spdlog::debug("no covariance estimate at frame {}: {}", frame->id, e.what());
+    return;
+  }
+  if (!sigma_x.allFinite() || !sigma_v.allFinite()) {
+    return;
+  }
+
+  // The IMU frame is the base frame here: the extrinsic of a publisher is applied there
+  const Eigen::Isometry3d T_base_imu = Eigen::Isometry3d::Identity();
+  const Matrix6d J = pose_covariance_jacobian(frame->T_world_imu, T_base_imu);
+  status.pose_covariance = combine_pose_covariance(J, sigma_x, 1.0, Vector6d::Zero(), {}, 0.0);
+  const Eigen::Matrix3d sigma_theta = sigma_x.topLeftCorner<3, 3>();  // Pose3 tangent order: rotation first
+  status.twist_linear_covariance =
+    twist_linear_covariance(frame->T_world_imu.linear(), T_base_imu.linear(), frame->v_world_imu, 0.5 * (sigma_v + sigma_v.transpose()), sigma_theta);
+}
+
 void OdometryEstimationLocalization::update_status(const glim::EstimationFrame::ConstPtr& frame, const double processing_time) {
   const MapQuality quality = evaluate_map_quality(frame);
   const LocalizationState state = quality_.update(quality.inlier_ratio);
+
+  LocalizationStatus covariance;  // The covariance fields only; the defaults are NaN
+  if (localization_params().estimate_covariance && supports_covariance()) {
+    record_covariance(frame, covariance);
+  }
 
   LocalizationStatus snapshot;
   {
@@ -1176,6 +1222,10 @@ void OdometryEstimationLocalization::update_status(const glim::EstimationFrame::
     status_.inlier_ratio = quality.inlier_ratio;
     status_.residual = quality.residual;
     status_.map_conditioning = quality.conditioning;
+    status_.pose_covariance = covariance.pose_covariance;
+    status_.twist_linear_covariance = covariance.twist_linear_covariance;
+    status_.effective_points = covariance.effective_points;
+    status_.degenerate_axis = covariance.degenerate_axis;
     status_.processing_time = processing_time;
     snapshot = status_;
   }

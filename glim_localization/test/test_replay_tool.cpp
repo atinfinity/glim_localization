@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Dense>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <sys/wait.h>
@@ -291,6 +292,99 @@ TEST_F(ReplayToolTest, MapConditioningColumnOnlyWhenEnabled) {
     const double ratio = std::stod(frames_on[i].substr(frames_on[i].rfind(',') + 1));
     EXPECT_GT(ratio, 0.0) << frames_on[i];
     EXPECT_LE(ratio, 1.0) << frames_on[i];
+  }
+  EXPECT_EQ(read_lines(out_ / "traj_localization.txt"), traj_off);
+}
+
+// estimate_covariance adds the covariance columns, and only then; it changes no estimate (#262)
+TEST_F(ReplayToolTest, CovarianceColumnsOnlyWhenEnabled) {
+  const auto config_with = [&](const std::string& name, bool estimate) {
+    const fs::path config = *root_ / name;
+    fs::remove_all(config);
+    fs::copy(GLIM_LOCALIZATION_CONFIG_DIR, config, fs::copy_options::recursive);
+    const auto path = config / "config_odometry_localization_cpu.json";
+    std::stringstream buffer;
+    buffer << std::ifstream(path).rdbuf();
+    std::string text = buffer.str();
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"\"num_threads\": 2", "\"num_threads\": 1"},
+                                   {"\"estimate_covariance\": false", estimate ? "\"estimate_covariance\": true" : "\"estimate_covariance\": false"}}) {
+      const auto pos = text.find(from);
+      EXPECT_NE(pos, std::string::npos) << from;
+      if (pos != std::string::npos) {
+        text.replace(pos, from.size(), to);
+      }
+    }
+    std::ofstream(path, std::ios::trunc) << text;
+    return config;
+  };
+  const auto split = [](const std::string& line) {
+    std::vector<std::string> fields;
+    std::stringstream stream(line);
+    for (std::string field; std::getline(stream, field, ',');) {
+      fields.push_back(field);
+    }
+    return fields;
+  };
+
+  ASSERT_EQ(run(init_pose_args() + " --max-frames 10", fs::path(), config_with("config_covariance_off", false)), 0);
+  const auto frames_off = read_lines(out_ / "frames.csv");
+  const auto traj_off = read_lines(out_ / "traj_localization.txt");
+  ASSERT_EQ(frames_off.size(), 11u);
+  EXPECT_EQ(frames_off[0].find("cov_"), std::string::npos);
+  EXPECT_EQ(frames_off[0].find("n_eff"), std::string::npos);
+  EXPECT_EQ(frames_off[0].find("degenerate_axis"), std::string::npos);
+
+  ASSERT_EQ(run(init_pose_args() + " --max-frames 10", fs::path(), config_with("config_covariance_on", true)), 0);
+  const auto frames_on = read_lines(out_ / "frames.csv");
+  ASSERT_EQ(frames_on.size(), 11u);
+  const auto header = split(frames_on[0]);
+  const size_t base_columns = split(frames_off[0]).size();
+  ASSERT_EQ(header.size(), base_columns + 21 + 6 + 3 + 3);
+  EXPECT_EQ(frames_on[0].substr(0, frames_off[0].size()), frames_off[0]);
+  EXPECT_EQ(header[base_columns], "cov_00");
+  EXPECT_EQ(header[base_columns + 1], "cov_01");
+  EXPECT_EQ(header[base_columns + 20], "cov_55");
+  EXPECT_EQ(header[base_columns + 21], "twist_cov_00");
+  EXPECT_EQ(header[base_columns + 26], "twist_cov_22");
+  EXPECT_EQ(header[base_columns + 27], "n_eff_0");
+  EXPECT_EQ(header[base_columns + 32], "degenerate_axis_z");
+
+  for (size_t i = 1; i < frames_on.size(); i++) {
+    const auto fields = split(frames_on[i]);
+    ASSERT_EQ(fields.size(), header.size()) << frames_on[i];
+    // The columns before the new ones are those of key off, but for the timings
+    const auto fields_off = split(frames_off[i]);
+    for (size_t c = 0; c < base_columns; c++) {
+      if (header[c].rfind("t_", 0) != 0) {
+        EXPECT_EQ(fields[c], fields_off[c]) << header[c] << " row " << i;
+      }
+    }
+    Eigen::MatrixXd P(6, 6);
+    size_t column = base_columns;
+    for (int a = 0; a < 6; a++) {
+      for (int b = a; b < 6; b++) {
+        P(a, b) = P(b, a) = std::stod(fields[column++]);
+      }
+    }
+    EXPECT_TRUE(P.allFinite()) << frames_on[i];
+    EXPECT_EQ(Eigen::LLT<Eigen::MatrixXd>(P).info(), Eigen::Success) << "row " << i << "\n" << P;
+    Eigen::MatrixXd Q(3, 3);
+    for (int a = 0; a < 3; a++) {
+      for (int b = a; b < 3; b++) {
+        Q(a, b) = Q(b, a) = std::stod(fields[column++]);
+      }
+    }
+    EXPECT_EQ(Eigen::LLT<Eigen::MatrixXd>(Q).info(), Eigen::Success) << "row " << i << "\n" << Q;
+    Eigen::Vector3d n_eff, axis;
+    for (int a = 0; a < 3; a++) {
+      n_eff(a) = std::stod(fields[column++]);
+    }
+    for (int a = 0; a < 3; a++) {
+      axis(a) = std::stod(fields[column++]);
+    }
+    EXPECT_TRUE(n_eff.allFinite()) << frames_on[i];
+    EXPECT_LE(n_eff(0), n_eff(2));
+    EXPECT_NEAR(axis.norm(), 1.0, 1e-6) << frames_on[i];
   }
   EXPECT_EQ(read_lines(out_ / "traj_localization.txt"), traj_off);
 }

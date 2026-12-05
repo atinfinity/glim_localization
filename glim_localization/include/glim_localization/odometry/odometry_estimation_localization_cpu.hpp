@@ -1,7 +1,9 @@
 // Derived from koide3/glim include/glim/odometry/odometry_estimation_cpu.hpp at commit 1a197c999e4865f5cab7c9cd25474128413ebbca (MIT License, Copyright (c) 2024 koide3)
 #pragma once
 
+#include <limits>
 #include <memory>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -23,6 +25,12 @@ struct OdometryEstimationLocalizationCPUParams : public OdometryEstimationLocali
   /// Record map_conditioning_ratio at the estimate of every frame (status map_conditioning, a frames.csv column of the
   /// replay). Costs one more linearization of every map factor per frame; changes no estimate (#205).
   bool record_map_conditioning;
+
+  /// With estimate_covariance: the weakest direction counts as degenerate below this many effective points
+  /// (config: degenerate_min_effective_points). NaN (the default) flags nothing: n_eff and the axis are recorded in every
+  /// frame anyway, and the threshold is applied to them afterwards (evaluate.py --degenerate-threshold). Not read by the
+  /// core yet (#262).
+  double degenerate_min_effective_points = std::numeric_limits<double>::quiet_NaN();
 
   // Local model (use_keyframes)
   int max_iterations;
@@ -60,6 +68,8 @@ protected:
 
   void reset_backend() override;
   MapQuality evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) override;
+  bool supports_covariance() const override { return true; }
+  std::optional<MapObservability> evaluate_observability(const glim::EstimationFrame::ConstPtr& frame) override;
 
 private:
   const Params& cpu_params() const;

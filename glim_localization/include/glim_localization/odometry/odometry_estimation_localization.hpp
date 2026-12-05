@@ -19,6 +19,8 @@
 #include <glim_localization/odometry/gyro_bridge.hpp>
 #include <glim_localization/odometry/imu_gap.hpp>
 #include <glim_localization/odometry/map_factor_builder.hpp>
+#include <glim_localization/odometry/map_observability.hpp>
+#include <glim_localization/odometry/pose_covariance.hpp>
 #include <glim_localization/odometry/quality_monitor.hpp>
 #include <glim_localization/odometry/wheel_odometry.hpp>
 #include <glim_localization/relocalization/candidate_search.hpp>
@@ -72,6 +74,8 @@ enum class InitSearchReason : uint8_t {
 const char* to_string(InitSearchReason reason);
 
 struct LocalizationStatus {
+  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
   LocalizationState state = LocalizationState::INITIALIZING;
   double stamp = 0.0;
   int frame_id = -1;
@@ -85,6 +89,20 @@ struct LocalizationStatus {
   /// there is no map factor. Reported only
   double map_conditioning = std::numeric_limits<double>::quiet_NaN();
   ResetReason last_reset_reason = ResetReason::NONE;  ///< NONE while reset_count is 0
+
+  // Estimated covariance and map observability (estimate_covariance, CPU module only, #262). Reported only: nothing
+  // reads them. NaN when they are not recorded or the frame has no estimate.
+  /// Covariance of the IMU pose in the map frame, in the ROS order [position, rotation about the map axes]:
+  /// J Sigma_X J^T with the marginal of the smoother, scale 1, no floor and no inflation. NaN when the marginal query
+  /// failed (a singular system) or the key is off.
+  Matrix6d pose_covariance = Matrix6d::Constant(std::numeric_limits<double>::quiet_NaN());
+  /// Covariance of the linear velocity in the IMU frame (see twist_linear_covariance in pose_covariance.hpp), NaN as above
+  Eigen::Matrix3d twist_linear_covariance = Eigen::Matrix3d::Constant(std::numeric_limits<double>::quiet_NaN());
+  /// Effective point counts of the translation, ascending (MapObservability::effective_points). Written in every
+  /// estimated frame with the key on, also when the marginal query failed; NaN with no scan point in a planar voxel
+  Eigen::Vector3d effective_points = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+  /// Unit direction (map frame) of the smallest effective point count, the weakest direction, in every such frame
+  Eigen::Vector3d degenerate_axis = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 
   // Yaw search of the current run (init_yaw_search). Cleared by a reset, set when the search runs on the first frame.
   InitSearchResult init_search = InitSearchResult::NONE;
@@ -141,6 +159,11 @@ struct OdometryEstimationLocalizationParams : public glim::OdometryEstimationIMU
   MapFactorParams map_factors;
   double map_factor_weight;
   double degraded_weight_scale;
+
+  /// Record the covariance of the smoother and the map observability at every estimate (status pose_covariance,
+  /// twist_linear_covariance, effective_points, degenerate_axis). CPU module only: the GPU module warns and records
+  /// nothing. Reads the smoother after its update, so no estimate changes. Off by default.
+  bool estimate_covariance = false;
   QualityMonitorParams quality;
 
   /// What to do when the IMU data has a gap (see imu_gap.hpp). "reset": drop the frames that span the gap,
@@ -324,6 +347,16 @@ protected:
   /// correspondences of their last linearization.
   virtual MapQuality evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) = 0;
 
+  /// true if the backend can record the map observability of a frame (evaluate_observability). The marginal of the
+  /// smoother is queried only when it does and estimate_covariance is on.
+  virtual bool supports_covariance() const { return false; }
+  /// The marginal covariance of key in the smoother, after the last update. Reads only: no calculateEstimate, which can run
+  /// the fallback. Throws (gtsam::IndeterminantLinearSystemException) when the system is singular. A seam for tests.
+  virtual Eigen::MatrixXd marginal_covariance(gtsam::Key key) const;
+  /// Point-to-plane information of the scan of an estimated frame against the finest level of current_map_factors_.tiles
+  /// (called only when supports_covariance() and estimate_covariance), none without a planar point.
+  virtual std::optional<MapObservability> evaluate_observability(const glim::EstimationFrame::ConstPtr& /*frame*/) { return std::nullopt; }
+
   /// The wheel odometry factor between frames current - 1 and current (empty if disabled, the first frame, without
   /// wheel data, or gated). Call from create_factors before the backend changes frames[current]->T_world_imu: the gate
   /// compares the wheel motion with the IMU prediction.
@@ -378,6 +411,8 @@ private:
   void publish_lost();
   void trim_imu_queue(double stamp);
   void update_status(const glim::EstimationFrame::ConstPtr& frame, double processing_time);
+  /// Fill the covariance fields of status from the smoother after the update of frame, and the observability
+  void record_covariance(const glim::EstimationFrame::ConstPtr& frame, LocalizationStatus& status);
   /// Run the initial pose search on the first frame and set the initial state to the best candidate.
   /// @return false if no candidate passed (the state is then LOST until a new pose)
   bool run_init_search(const glim::PreprocessedFrame::Ptr& frame);
