@@ -59,6 +59,10 @@ add_executable(test_gyro_bridge test_gyro_bridge.cpp)
 target_link_libraries(test_gyro_bridge PRIVATE glim_localization GTest::gtest_main)
 gtest_discover_tests(test_gyro_bridge)
 
+add_executable(test_imu_propagator test_imu_propagator.cpp)
+target_link_libraries(test_imu_propagator PRIVATE glim_localization GTest::gtest_main)
+gtest_discover_tests(test_imu_propagator)
+
 add_executable(test_bias_observability test_bias_observability.cpp)
 target_compile_definitions(test_bias_observability PRIVATE
   GLIM_LOCALIZATION_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config"
