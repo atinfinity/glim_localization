@@ -65,7 +65,7 @@ The G-load guard is reported as `"pass": true`, with UL ages (median of the last
 > - `ros2 bag play --clock` publishes the bag's receive time (epoch time, July 2022);
 > - the OS1 header stamps are sensor time since boot (593 s to 624 s).
 >
-> The rule assumed one time base for both, without stating or guarding it. [2026-12-05-pose-age.md](2026-12-05-pose-age.md) already calls a very large age the sign of a clock mismatch, so these values are not ages. The P2 age fail and the G-load "pass" both come from the offset, not from the queue. The rule gives undetermined priority over fail. The node issue is 285.
+> The rule assumed one time base for both, without stating or guarding it. [2026-12-05-pose-age.md](2026-12-05-pose-age.md) already calls a very large age the sign of a clock mismatch, so these values are not ages. The P2 age fail and the G-load "pass" both come from the offset, not from the queue. The rule gives undetermined priority over fail. The node issue is [#285](https://github.com/atinfinity/glim_localization/issues/285).
 
 ## Results in three classes
 
@@ -107,7 +107,7 @@ Relative to c, the G-load medians of UL are 0.399, 0.440 and 0.402 s, under the 
 
 In UL, 296 to 299 scans were received and none was dropped by the bound, yet only 93 to 97 have a pose. The stopping summary counts 201, 205 and 200 frames `without gyro`, and the node logs "a frame has no IMU sample within 0.02 s of its stamp: it is not published". Their statuses say TRACKING, with no pose and a NaN age. BL, U1 and B1 have none.
 
-The poses of UL come in blocks of 7 to 10 frames (about 1 s of scans) separated by gaps that grow with the backlog. That matches the 1 s window of the node's gyro buffer, which is trimmed from the newest IMU sample while the odometry thread works through a batch of older frames. The issue, with the code reading and what is confirmed, is 286. So with an unbounded queue under overload, most poses are not published late but not published at all.
+The poses of UL come in blocks of 7 to 10 frames (about 1 s of scans) separated by gaps that grow with the backlog. That matches the 1 s window of the node's gyro buffer, which is trimmed from the newest IMU sample while the odometry thread works through a batch of older frames. The issue, with the code reading and what is confirmed, is [#286](https://github.com/atinfinity/glim_localization/issues/286). So with an unbounded queue under overload, most poses are not published late but not published at all.
 
 ## Deviations
 
@@ -129,6 +129,6 @@ The code default of `max_queued_frames` stays 0, as fixed before the run, and `c
 
 ## Open
 
-- 285: `pose_age` and `pose_age_warn` when the stamps are not on the node clock, a fixture bag with offset stamps, and a `clock_mismatch` guard in `r2_queue_verdict.py`.
-- 286: poses lost under a backlog (gyro buffer window).
-- The age line returns in the rule of the next real-data session, after 285, with a guard on the time base (for example, the 1x unbounded cell must show a median age between 0 and 0.5 s, else undetermined). Whether [#260](https://github.com/atinfinity/glim_localization/issues/260) closes before that is the owner's call.
+- [#285](https://github.com/atinfinity/glim_localization/issues/285): `pose_age` and `pose_age_warn` when the stamps are not on the node clock, a fixture bag with offset stamps, and a `clock_mismatch` guard in `r2_queue_verdict.py`.
+- [#286](https://github.com/atinfinity/glim_localization/issues/286): poses lost under a backlog (gyro buffer window).
+- The age line returns in the rule of the next real-data session, after [#285](https://github.com/atinfinity/glim_localization/issues/285), with a guard on the time base (for example, the 1x unbounded cell must show a median age between 0 and 0.5 s, else undetermined). Whether [#260](https://github.com/atinfinity/glim_localization/issues/260) closes before that is the owner's call.
