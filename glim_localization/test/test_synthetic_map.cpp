@@ -312,6 +312,64 @@ TEST(SyntheticSceneTest, PlainHasNoStructureAlongX) {
   }
 }
 
+// A long corridor (the --submaps 16 of the long runs): still nothing along x from -15 to 164 m
+TEST(SyntheticSceneTest, PlainWithSixteenSubmapsHasNoStructureAlongX) {
+  auto params = plain_params();
+  params.num_submaps = 16;
+  const auto points = make_synthetic_world_points(noise_free(params));
+  double min_x = 1e9, max_x = -1e9;
+  for (const auto& p : points) {
+    min_x = std::min(min_x, p.x());
+    max_x = std::max(max_x, p.x());
+    if (p.z() > 0.1) {
+      EXPECT_NEAR(std::abs(p.y()), 5.0, 1e-6) << p.transpose();
+    }
+  }
+  EXPECT_NEAR(min_x, -20.0, 1e-6);
+  EXPECT_NEAR(max_x, 15 * params.submap_spacing + 20.0, 0.25);
+  EXPECT_LE(min_x, -15.0);
+  EXPECT_GE(max_x, 164.0);
+
+  // 10 m slices from -10 to 160: the same number of points in each, within the step of the grid
+  size_t first = 0;
+  for (int slice = 0; slice < 17; slice++) {
+    const double x0 = -10.0 + slice * 10.0;
+    size_t n = 0;
+    for (const auto& p : points) {
+      n += p.x() >= x0 && p.x() < x0 + 10.0;
+    }
+    if (slice == 0) {
+      first = n;
+    }
+    EXPECT_NEAR(static_cast<double>(n), static_cast<double>(first), 0.02 * first) << "slice " << slice;
+  }
+  // No box: three rectangles over the whole length
+  const auto boxes = make_scene_boxes(params);
+  ASSERT_EQ(boxes.size(), 3u);
+  for (const auto& b : boxes) {
+    EXPECT_NEAR(b.max.x(), 15 * params.submap_spacing + 20.0, 1e-9);
+  }
+}
+
+// asymmetric takes precedence: with both flags the scene is the asymmetric one
+TEST(SyntheticSceneTest, PlainIsIgnoredWhenAsymmetric) {
+  auto both = asymmetric_params();
+  both.plain = true;
+  const auto expected = make_synthetic_world_points(asymmetric_params());
+  const auto actual = make_synthetic_world_points(both);
+  ASSERT_EQ(actual.size(), expected.size());
+  for (size_t i = 0; i < actual.size(); i++) {
+    EXPECT_EQ(actual[i], expected[i]);
+  }
+  const auto expected_boxes = make_scene_boxes(asymmetric_params());
+  const auto actual_boxes = make_scene_boxes(both);
+  ASSERT_EQ(actual_boxes.size(), expected_boxes.size());
+  for (size_t i = 0; i < actual_boxes.size(); i++) {
+    EXPECT_EQ(actual_boxes[i].min, expected_boxes[i].min);
+    EXPECT_EQ(actual_boxes[i].max, expected_boxes[i].max);
+  }
+}
+
 // The flag off keeps the replay corridor: plain is a strict subset of it
 TEST(SyntheticSceneTest, PlainIsTheCorridorWithoutObstacles) {
   const auto plain = make_synthetic_world_points(noise_free(plain_params()));
