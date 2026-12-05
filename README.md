@@ -2,7 +2,7 @@
 
 LiDAR-IMU localization on a prebuilt 3D map, built on top of [GLIM](https://github.com/koide3/glim) and [gtsam_points](https://github.com/koide3/gtsam_points). Instead of forking GLIM, it uses GLIM as a library: GLIM itself is not modified, and a localization module replaces GLIM's odometry module, adding scan-to-map VGICP factors against a fixed, prebuilt map to GLIM's tightly coupled LiDAR-IMU fixed-lag smoother. The core library is ROS-independent and drives an offline replay tool as well as two ROS 2 integrations: a GLIM extension module (R1, for evaluation) and a dedicated lifecycle node (R2, for deployment).
 
-<img src="docs/media/replay_os1_128.gif" width="720" alt="Localization on a real Ouster OS1-128 sequence in an oblique 3D view: the prebuilt map colored by height, the current scan in red, the current pose in orange and the estimated path in blue, with the tracking state and the inlier ratio above">
+<img src="docs/media/replay_os1_128.gif" width="720" alt="Localization on a real Ouster OS1-128 sequence in an oblique 3D view: the prebuilt map in light gray, the current scan in magenta, the current pose in orange and the estimated path in blue, with the tracking state and the inlier ratio above">
 
 *Offline replay on a real sequence, oblique 3D view: the last 30 s of a run, localized on a map built from its first 80 s (scans not used for the map). Each scan (red) is placed on the prebuilt map (colored by height) by the estimated pose (orange dot), the estimated path is blue, and the tracking state and inlier ratio are above. Regenerate with [`scripts/render_demo.py`](docs/replay.md#real-data-clip). The [synthetic-data version](docs/replay.md#demo-animation) has a ground truth.*
 
