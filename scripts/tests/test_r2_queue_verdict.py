@@ -421,24 +421,29 @@ def test_strict_replaces_nested_non_finite_numbers():
 
 
 # ---- frame status count, unknown scans_received, harness failures -----------------------------------
-def test_frame_count_skips_reset_and_wait_rows(tmp_path):
-    # 302 rows, two resets (rows 100 and 200) and two wait-drop rows (5 and 6): 298 frame statuses
-    build(tmp_path, {("BL", 1, 1): dict(reset_at=(100, 200), wait_at=(5, 6), summary=N - 4)})
+def test_frame_count_skips_reset_rows_and_keeps_wait_rows(tmp_path):
+    # 302 rows, two resets (rows 100 and 200) and two wait-drop rows (5 and 6): 300 frame statuses
+    build(tmp_path, {("BL", 1, 1): dict(reset_at=(100, 200), wait_at=(5, 6), summary=N - 2)})
     run = rv.load_run(str(tmp_path / "BL_1_1"))
-    assert rv.frame_status_count(run) == N - 4
+    assert rv.frame_status_count(run) == N - 2
     assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["status_count_matches"] is True
 
 
-@pytest.mark.parametrize("kw", [dict(reset_at=(100,), summary=N), dict(wait_at=(5,), summary=N),
-                                dict(reset_at=(100,), wait_at=(5,), summary=N - 1),
-                                dict(reset_at=(100,), wait_at=(5,), summary=N - 3)])
+@pytest.mark.parametrize("kw", [dict(reset_at=(100,), summary=N), dict(wait_at=(5,), summary=N - 1),
+                                dict(reset_at=(100,), wait_at=(5,), summary=N - 2),
+                                dict(reset_at=(100,), wait_at=(5,), summary=N)])
 def test_frame_count_mismatch_fails(tmp_path, kw):
     build(tmp_path, {("BL", 1, 1): kw})
     assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["status_count_matches"] is False
 
 
-def test_a_row_that_is_both_reset_and_wait_is_removed_once(tmp_path):
+def test_a_row_that_is_both_reset_and_wait_is_a_reset_row(tmp_path):
     build(tmp_path, {("BL", 1, 1): dict(reset_at=(5,), wait_at=(5,), summary=N - 1)})
+    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["status_count_matches"] is True
+
+
+def test_wait_row_stays_in_the_count(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(wait_at=(5,), reset_at=(50,), summary=N - 1)})
     assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["status_count_matches"] is True
 
 

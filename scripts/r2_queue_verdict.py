@@ -20,10 +20,12 @@ Input: ROOT holds one directory per run (any name), each with these three files.
 Output: the verdict JSON (--out, and on stdout). Exit code 0 pass, 1 fail, 2 undetermined.
 
 Choices the rule text must state:
-  - Frame statuses are counted as all rows, minus the rows with first_pose_wait_drops > 0, minus each row whose
-    reset_count differs from the previous row's (0 before the first row; that row is the reset status). P2
-    compares this count with stopping_summary_status_count. Missing columns or a missing summary: the check fails
-    (the run is not void).
+  - Frame statuses are all rows minus each row whose reset_count differs from the previous row's (0 before the
+    first row; that row is the reset status). A frame dropped while waiting for the first pose was received and
+    is in clouds, not in backlog; its wait row is its only status and stays in the count. P2 compares this count
+    with stopping_summary_status_count. Missing reset_count or a missing summary: the check fails (the run is not
+    void). The count is known to be put off by an extra status from publish_lost() (LOST, which fails P3 anyway)
+    and by a cloud the TimeKeeper rejected (it has no status).
   - Void runs also include: scans_received_source "none" or scans_received null (scans_received_unknown), and
     harness_failed true.
   - Only finite pose_age values are judged (P2, G-load, reported ages, predictions). A P2 window without a
@@ -191,12 +193,12 @@ def check_p1(run, ref):
 
 
 def frame_status_count(run):
-    """Statuses of frames: rows minus first-pose-wait rows minus reset rows; None without the columns."""
-    if any(s["reset"] is None or s["wait"] is None for s in run["status"]):
+    """Statuses of frames: rows minus reset rows (wait rows stay); None without the reset column."""
+    if any(s["reset"] is None for s in run["status"]):
         return None
     n, prev = 0, 0
     for s in run["status"]:
-        if s["wait"] == 0 and s["reset"] == prev:
+        if s["reset"] == prev:
             n += 1
         prev = s["reset"]
     return n
