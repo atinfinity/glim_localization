@@ -26,8 +26,11 @@
 
 - Cases: hint offsets {0, 2, 4, 8, 12, 20} m x yaw {0, 90, 180} deg x 5 frames = 90 cases; radius 30 m; 4 threads.
 - recall@8 = the share of cases with a candidate within 1.0 m and 10 deg of the truth.
-- Predictions: recall@8 of 0.90 on the clean scene and 0.70 with `drop50`; generation 2 s on x86 and 4 s on arm64; under 300 MB of added RSS.
-- **Go** only if all three hold: recall@8 >= 0.80 on the clean scene; generation <= 5 s on arm64 (8 GB Docker); added peak RSS <= 500 MB. Otherwise stop after PR 2, write the entry and record the item as not planned.
+- Generation time = the largest generation time over the 90 cases, measured by the recall tool with 4 threads; on arm64 in the 8 GB arm64 Docker.
+- Added peak RSS = the peak RSS of the recall tool with the generator minus the peak RSS of the same tool on the same inputs with generation disabled.
+- These two definitions were fixed in PR 0, before any run, and apply to the predictions and to the go line alike.
+- Predictions: recall@8 of 0.90 on the clean scene and 0.70 with `drop50`; generation time 2 s on x86 and 4 s on arm64; added peak RSS under 300 MB.
+- **Go** only if all three hold: recall@8 >= 0.80 on the clean scene; generation time <= 5 s on arm64 (8 GB Docker); added peak RSS <= 500 MB. Otherwise stop after PR 2, write the entry and record the item as not planned.
 
 **Stage 2, end to end** (`replay_robustness.py`; both scenes; translation bound 25 m; `distinct_translation` 2 m).
 
