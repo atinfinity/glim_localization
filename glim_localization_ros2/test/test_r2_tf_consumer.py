@@ -143,9 +143,22 @@ class TestR2TfConsumer(unittest.TestCase):
         response = c.call(
             c.node.create_client(Initialize, f'{r2_helpers.NODE}/initialize'), request)
         self.assertTrue(response.success, response.message)
+        node_matched = r2_helpers.wait_for_node_matched(proc_output)
+
+        def all_matched(topics):
+            # The probe also subscribes to the bag; a probe that has not yet matched the player
+            # loses the first frames (seen in CI on a loaded runner), like the node of issue #20
+            node_matched(topics)
+            self.reports.clear()
+            c.wait_until(
+                lambda: self.reports and all(
+                    int(integration_helpers.parse_report(self.reports[-1])[key]) >= 1
+                    for key in ('imu_publishers', 'points_publishers')),
+                'the probe did not match the player', REPORT_TIMEOUT_S)
+
         c.play_and_wait(
             r2_helpers.require_env('GLIM_R1_BAG'), ['/imu', '/points'],
-            node_matched=r2_helpers.wait_for_node_matched(proc_output))
+            node_matched=all_matched)
         # The probe reports every 0.5 s of wall time; take one that has seen the whole bag
         num_frames = len(c.gt)
         self.reports.clear()

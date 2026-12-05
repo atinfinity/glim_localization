@@ -312,6 +312,9 @@ private:
       std::lock_guard<std::mutex> lock(mutex_);
       add("imu_received", std::to_string(imu_received_));
       add("points_received", std::to_string(points_received_));
+      // Matched publishers, so that the test starts the bag only once the probe has matched it
+      add("imu_publishers", std::to_string(imu_sub_->get_publisher_count()));
+      add("points_publishers", std::to_string(points_sub_->get_publisher_count()));
       add("lookup_calls", std::to_string(lookup_calls_));
       add("lookup_failures", std::to_string(lookup_failures_));
       add("filter_pending", std::to_string(added_.size()));
