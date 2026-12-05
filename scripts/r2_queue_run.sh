@@ -13,7 +13,7 @@
 # run.json "drain": last_stamp, quiet or timeout, and "player_exit"). <out> is emptied of these names first.
 # --player-qos: a QoS override file for the player (`ros2 bag play --qos-profile-overrides-path`); its topics must be the
 # played topics (sim/config/os1_128_queue_player_qos.yaml is for the OS1-128 bag). run.json "player_qos": its path, SHA-256 and "applied" (an override line in play.log for every played topic; else
-# harness_failed is true), or null. A key of the file that is not a played topic is exit 2 before the launch.
+# harness_failed is true), or null. The keys of the file must equal the played topics (exit 2 before the launch).
 # A run that did not play (the node was not active, or the player failed) still has a run.json, with scans_played 0.
 # scans_played is the count of the bag from the start offset, assumed from the exit 0 of the player (not measured); drain
 # can show quiet when the status stamp differs from the header stamp of the last scan (a point time offset).
@@ -53,13 +53,16 @@ awk -v r="${rate}" 'BEGIN { exit !(r > 0) }' || { echo "FAIL: --rate must be abo
 [[ "${cell}" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "FAIL: --cell must be letters, digits, _ and -, got '${cell}'" >&2; exit 2; }
 test -e "${bag}" || { echo "FAIL: ${bag} is missing" >&2; exit 1; }
 [[ -z "${player_qos}" || -f "${player_qos}" ]] || { echo "FAIL: --player-qos ${player_qos} is not a file" >&2; exit 1; }
-if [[ -n "${player_qos}" ]]; then  # every key of the override file must be a played topic, or the player ignores it
+if [[ -n "${player_qos}" ]]; then  # the keys of the override file must be exactly the played topics (an extra key is ignored, a missing one is not overridden)
   python3 - "${player_qos}" "${play_topics}" << 'PY' || exit 2
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
-bad = [str(k) for k in d if k not in sys.argv[2].split()] if isinstance(d, dict) and d else ["(not a mapping)"]
-if bad:
-    sys.exit("FAIL: --player-qos keys that are not played topics (" + sys.argv[2] + "): " + " ".join(bad))
+if not isinstance(d, dict) or not d:
+    sys.exit("FAIL: --player-qos is not a mapping of topics")
+keys, topics = {str(k) for k in d}, set(sys.argv[2].split())
+if keys != topics:
+    sys.exit("FAIL: --player-qos keys differ from the played topics: only in the file: " + " ".join(sorted(keys - topics))
+             + "; only played: " + " ".join(sorted(topics - keys)))
 PY
 fi
 test -e "${map}" || { echo "FAIL: ${map} is missing" >&2; exit 1; }
@@ -209,7 +212,12 @@ qos_applied=null
 if [[ -n "${player_qos}" ]]; then
   qos_applied=true
   for t in ${play_topics}; do
-    grep -Fq "Overriding QoS profile for topic ${t}" "${out}/play.log" 2> /dev/null || qos_applied=false
+    found=false  # the topic ends the line: /imu_raw does not satisfy /imu
+    while IFS= read -r line; do
+      line="${line%"${line##*[![:space:]]}"}"
+      [[ "${line}" == *"Overriding QoS profile for topic ${t}" ]] && found=true
+    done < <(cat "${out}/play.log" 2> /dev/null)
+    [[ "${found}" == true ]] || qos_applied=false
   done
   [[ "${qos_applied}" == true ]] || echo "FAIL: the player did not override the QoS of every played topic: the run is void" >&2
 fi
