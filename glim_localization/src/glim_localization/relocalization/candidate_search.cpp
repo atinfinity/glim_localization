@@ -40,6 +40,11 @@ double wrap_angle(double angle) {
   return std::atan2(std::sin(angle), std::cos(angle));
 }
 
+/// Distance between the registered positions of two scores in the xy plane
+double xy_distance(const CandidateScore& a, const CandidateScore& b) {
+  return (a.T_world_imu.translation() - b.T_world_imu.translation()).head<2>().norm();
+}
+
 }  // namespace
 
 CandidateScore score_candidate(
@@ -125,14 +130,25 @@ std::optional<size_t> select_best_candidate(const std::vector<CandidateScore, Ei
   return best;
 }
 
-std::optional<size_t> select_runner_up(const std::vector<CandidateScore, Eigen::aligned_allocator<CandidateScore>>& scores, size_t best, double distinct_yaw) {
+std::optional<size_t> select_runner_up(
+  const std::vector<CandidateScore, Eigen::aligned_allocator<CandidateScore>>& scores,
+  size_t best,
+  double distinct_yaw,
+  double distinct_translation) {
   std::optional<size_t> runner_up;
   if (best >= scores.size()) {
     return runner_up;
   }
+  const auto distinct = [&](const CandidateScore& score) {
+    if (std::abs(wrap_angle(score.yaw_offset - scores[best].yaw_offset)) > distinct_yaw) {
+      return true;
+    }
+    // Off at 0 (and for NaN). A non-finite distance is not a separation
+    return distinct_translation > 0.0 && xy_distance(score, scores[best]) > distinct_translation;
+  };
   for (size_t i = 0; i < scores.size(); i++) {
     const double score = scores[i].score;
-    if (i == best || !std::isfinite(score) || std::abs(wrap_angle(scores[i].yaw_offset - scores[best].yaw_offset)) <= distinct_yaw) {
+    if (i == best || !std::isfinite(score) || !distinct(scores[i])) {
       continue;
     }
     if (!runner_up || score > scores[*runner_up].score) {
@@ -214,7 +230,7 @@ CandidateSearchResult decide_candidates(
   const auto best = select_best_candidate(within, -std::numeric_limits<double>::infinity());
   if (best) {
     result.best = within[*best];
-    const auto runner_up = select_runner_up(within, *best, params.distinct_yaw);
+    const auto runner_up = select_runner_up(within, *best, params.distinct_yaw, params.distinct_translation);
     if (runner_up) {
       result.runner_up = within[*runner_up];
     }
@@ -278,9 +294,16 @@ CandidateSearchResult decide_candidates(
       }
       break;
     case CandidateSearchOutcome::AMBIGUOUS:
-      std::snprintf(
-        text, sizeof(text), "ambiguous: inlier ratio %.3f at a yaw correction of %.1f deg and %.3f at %.1f deg differ by no more than %.3f (%s)", best_score, best_yaw, runner_up_score,
-        runner_up_yaw, params.min_score_gap, counts);
+      if (params.distinct_translation > 0.0) {
+        // The runner-up may be at the same yaw, so say how far apart the two poses are
+        std::snprintf(
+          text, sizeof(text), "ambiguous: inlier ratio %.3f at a yaw correction of %.1f deg and %.3f at %.1f deg, %.2f m apart, differ by no more than %.3f (%s)", best_score, best_yaw,
+          runner_up_score, runner_up_yaw, xy_distance(*result.best, *result.runner_up), params.min_score_gap, counts);
+      } else {
+        std::snprintf(
+          text, sizeof(text), "ambiguous: inlier ratio %.3f at a yaw correction of %.1f deg and %.3f at %.1f deg differ by no more than %.3f (%s)", best_score, best_yaw, runner_up_score,
+          runner_up_yaw, params.min_score_gap, counts);
+      }
       break;
     case CandidateSearchOutcome::OUT_OF_RANGE:
       std::snprintf(

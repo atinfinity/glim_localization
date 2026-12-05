@@ -246,6 +246,162 @@ TEST(DecideCandidates, TruncationAndNoCandidateComeFirst) {
   EXPECT_EQ(decide_candidates({}, 0, bounded_params(2.5)).outcome, CandidateSearchOutcome::NO_CANDIDATE);
 }
 
+// A score whose registered pose ended at (x, y, z)
+CandidateScore scored_xy(double score, double yaw_offset, double x, double y, double z = 0.0) {
+  CandidateScore result = scored_at(score, yaw_offset, x, z);
+  result.T_world_imu.translation().y() = y;
+  return result;
+}
+
+CandidateSearchParams translation_params(double distinct_translation) {
+  CandidateSearchParams params;
+  params.distinct_yaw = 30.0 * kDeg;
+  params.distinct_translation = distinct_translation;
+  return params;
+}
+
+TEST(DecideCandidates, DistinctTranslationOffByDefaultKeepsEveryOutcome) {
+  EXPECT_EQ(CandidateSearchParams().distinct_translation, 0.0);
+  // Every outcome of the other decision tests, with a far same-yaw pose added where it would change one if it counted
+  struct Case {
+    Scores scores;
+    int num_candidates;
+    CandidateSearchParams params;
+  };
+  const std::vector<Case> cases = {
+    {{scored_at(0.95, 0.0, 0.0), scored_at(0.94, 0.0, 30.0)}, 2, translation_params(0.0)},                                         // ACCEPTED
+    {{scored_at(0.95, 0.0, 0.0), scored_at(0.94, 0.0, 30.0), scored_at(0.93, M_PI, 0.0)}, 3, translation_params(0.0)},            // AMBIGUOUS
+    {{scored_at(0.6, 0.0, 0.0), scored_at(0.59, 0.0, 30.0), scored_at(0.4, 90.0 * kDeg, 0.0)}, 3, translation_params(0.0)},        // LOW_SCORE
+    {{scored_at(0.95, 0.0, 0.0), scored_at(0.94, 0.0, 2.0)}, 3, translation_params(0.0)},                                          // TRUNCATED
+    {{scored_at(0.95, 0.0, 0.0), scored_at(0.96, 0.0, 3.0), scored_at(0.94, 0.0, 2.0)}, 3, bounded_params(2.5)},                    // OUT_OF_RANGE
+    {{scored_at(0.95, 0.0, 0.0), scored_at(0.94, 0.0, 2.0), scored_at(0.5, M_PI, 1.0)}, 3, bounded_params(2.5)},                   // ACCEPTED, bounded
+    {{}, 0, translation_params(0.0)},                                                                                              // NO_CANDIDATE
+  };
+  const std::vector<CandidateSearchOutcome> expected = {
+    CandidateSearchOutcome::ACCEPTED,  CandidateSearchOutcome::AMBIGUOUS, CandidateSearchOutcome::LOW_SCORE,    CandidateSearchOutcome::TRUNCATED,
+    CandidateSearchOutcome::OUT_OF_RANGE, CandidateSearchOutcome::ACCEPTED, CandidateSearchOutcome::NO_CANDIDATE};
+  for (size_t i = 0; i < cases.size(); i++) {
+    const auto reference = decide_candidates(cases[i].scores, cases[i].num_candidates, cases[i].params, 1.5);
+    EXPECT_EQ(reference.outcome, expected[i]) << i << ": " << reference.message;
+    // 0, a negative value and NaN all leave the decision, the runner-up and the message as they were
+    for (const double off : {0.0, -1.0, std::nan("")}) {
+      auto params = cases[i].params;
+      params.distinct_translation = off;
+      const auto result = decide_candidates(cases[i].scores, cases[i].num_candidates, params, 1.5);
+      EXPECT_EQ(result.outcome, reference.outcome) << i << " at " << off;
+      EXPECT_EQ(result.message, reference.message) << i << " at " << off;
+      EXPECT_EQ(result.runner_up.has_value(), reference.runner_up.has_value()) << i << " at " << off;
+      if (result.runner_up && reference.runner_up) {
+        EXPECT_EQ(result.runner_up->score, reference.runner_up->score) << i << " at " << off;
+      }
+    }
+  }
+  // The far same-yaw pose of the first case is not the runner-up when off
+  EXPECT_FALSE(decide_candidates(cases[0].scores, 2, translation_params(0.0)).runner_up);
+  // ... and it is when on, so the first case would change if the default were not off
+  EXPECT_EQ(decide_candidates(cases[0].scores, 2, translation_params(1.0)).outcome, CandidateSearchOutcome::AMBIGUOUS);
+  // The message of an ambiguous search is today's
+  EXPECT_EQ(
+    decide_candidates(cases[1].scores, 3, translation_params(0.0), 1.5).message,
+    "ambiguous: inlier ratio 0.950 at a yaw correction of 0.0 deg and 0.930 at 180.0 deg differ by no more than 0.050 (3 of 3 candidates in 1.500 s)");
+}
+
+TEST(DecideCandidates, FarSameYawPoseIsTheRunnerUp) {
+  // The same yaw 6 m away in y scores within the gap: another place that looks alike
+  const Scores scores = {scored_xy(0.95, 0.0, 0.0, 0.0), scored_xy(0.93, 0.0, 0.0, 6.0), scored_xy(0.5, M_PI, 0.0, 0.0)};
+  auto result = decide_candidates(scores, 3, translation_params(5.0), 1.5);
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::AMBIGUOUS) << result.message;
+  EXPECT_FALSE(result.accepted);
+  ASSERT_TRUE(result.runner_up);
+  EXPECT_EQ(result.runner_up->score, 0.93);
+  EXPECT_EQ(
+    result.message,
+    "ambiguous: inlier ratio 0.950 at a yaw correction of 0.0 deg and 0.930 at 0.0 deg, 6.00 m apart, differ by no more than 0.050 (3 of 3 candidates in 1.500 s)");
+  // Outside the gap it is still the runner-up, and the search is accepted
+  const Scores clear = {scored_xy(0.95, 0.0, 0.0, 0.0), scored_xy(0.85, 0.0, 0.0, 6.0), scored_xy(0.5, M_PI, 0.0, 0.0)};
+  result = decide_candidates(clear, 3, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
+  ASSERT_TRUE(result.runner_up);
+  EXPECT_EQ(result.runner_up->score, 0.85);
+  // The distance is to the best's registered pose, not to the origin or the hint
+  const Scores shifted = {scored_xy(0.93, 0.0, 10.0, 0.0), scored_xy(0.95, 0.0, 10.0, 6.0)};
+  result = decide_candidates(shifted, 2, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::AMBIGUOUS) << result.message;
+  ASSERT_TRUE(result.best);
+  EXPECT_EQ(result.best->score, 0.95);
+  EXPECT_EQ(result.runner_up->score, 0.93);
+}
+
+TEST(DecideCandidates, NearSameYawPoseIsNotDistinct) {
+  const auto result = decide_candidates({scored_xy(0.95, 0.0, 0.0, 0.0), scored_xy(0.94, 0.0, 4.9, 0.0)}, 2, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
+  EXPECT_FALSE(result.runner_up);
+}
+
+TEST(DecideCandidates, DistinctTranslationIsExclusiveAndIgnoresZ) {
+  // Exactly at the distance (3-4-5 in xy) is the same hypothesis, as a yaw exactly distinct_yaw apart is
+  auto result = decide_candidates({scored_xy(0.95, 0.0, 0.0, 0.0), scored_xy(0.94, 0.0, 3.0, 4.0)}, 2, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
+  EXPECT_FALSE(result.runner_up);
+  // Just beyond it is distinct
+  result = decide_candidates({scored_xy(0.95, 0.0, 0.0, 0.0), scored_xy(0.94, 0.0, 3.0, 4.01)}, 2, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::AMBIGUOUS) << result.message;
+  // z is not compared: 10 m above is the same place
+  result = decide_candidates({scored_xy(0.95, 0.0, 0.0, 0.0), scored_xy(0.94, 0.0, 0.0, 1.0, 10.0)}, 2, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
+  EXPECT_FALSE(result.runner_up);
+}
+
+TEST(DecideCandidates, DistinctTranslationAddsToDistinctYaw) {
+  // Either separation makes a different hypothesis; the runner-up is the highest of all of them
+  const Scores scores = {
+    scored_xy(0.95, 0.0, 0.0, 0.0),           // best
+    scored_xy(0.94, 10.0 * kDeg, 1.0, 0.0),   // near and at a close yaw: the same hypothesis
+    scored_xy(0.80, 90.0 * kDeg, 0.0, 0.0),   // distinct by yaw only
+    scored_xy(0.85, 10.0 * kDeg, 0.0, 8.0)};  // distinct by position only (the yaw is within distinct_yaw)
+  auto result = decide_candidates(scores, 4, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
+  ASSERT_TRUE(result.runner_up);
+  EXPECT_EQ(result.runner_up->score, 0.85);
+  // Off, only the yaw counts
+  result = decide_candidates(scores, 4, translation_params(0.0));
+  ASSERT_TRUE(result.runner_up);
+  EXPECT_EQ(result.runner_up->score, 0.80);
+  // A near pose at a distinct yaw stays distinct with the translation check on
+  result = decide_candidates({scored_xy(0.95, 0.0, 0.0, 0.0), scored_xy(0.93, M_PI, 1.0, 0.0)}, 2, translation_params(5.0));
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::AMBIGUOUS) << result.message;
+  // The same through select_runner_up; its default compares the yaw only
+  ASSERT_TRUE(select_runner_up(scores, 0, 30.0 * kDeg, 5.0));
+  EXPECT_EQ(*select_runner_up(scores, 0, 30.0 * kDeg, 5.0), 3u);
+  EXPECT_EQ(*select_runner_up(scores, 0, 30.0 * kDeg), 2u);
+}
+
+TEST(DecideCandidates, DistinctTranslationOnlyAmongPosesWithinTheBound) {
+  // Hint at the origin, bound 2.5 m, distinct beyond 1 m
+  auto params = bounded_params(2.5);
+  params.distinct_translation = 1.0;
+  // Within the bound and 2 m from the best: the runner-up
+  auto result = decide_candidates({scored_at(0.95, 0.0, 0.0), scored_at(0.93, 0.0, 2.0)}, 2, params);
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::AMBIGUOUS) << result.message;
+  // Two poses within the bound on either side of the hint, 4 m apart
+  result = decide_candidates({scored_at(0.95, 0.0, 2.0), scored_at(0.93, 0.0, -2.0)}, 2, params);
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::AMBIGUOUS) << result.message;
+  // Beyond the bound and lower than the best: ignored as before, never the runner-up
+  result = decide_candidates({scored_at(0.95, 0.0, 0.0), scored_at(0.93, 0.0, 3.0)}, 2, params);
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::ACCEPTED) << result.message;
+  EXPECT_FALSE(result.runner_up);
+  ASSERT_TRUE(result.out_of_range);
+  EXPECT_EQ(result.out_of_range->score, 0.93);
+  // Beyond the bound and at least as high: OUT_OF_RANGE still comes before AMBIGUOUS
+  result = decide_candidates({scored_at(0.95, 0.0, 0.0), scored_at(0.94, 0.0, 2.0), scored_at(0.96, 0.0, 3.0)}, 3, params);
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::OUT_OF_RANGE) << result.message;
+  ASSERT_TRUE(result.runner_up);
+  EXPECT_EQ(result.runner_up->score, 0.94);
+  // And TRUNCATED before both
+  result = decide_candidates({scored_at(0.95, 0.0, 0.0), scored_at(0.94, 0.0, 2.0)}, 3, params);
+  EXPECT_EQ(result.outcome, CandidateSearchOutcome::TRUNCATED) << result.message;
+}
+
 // Scoring against the corridor of the localization tests, with one synthetic scan at rest
 class CandidateScoringTest : public testing::Test {
 protected:
