@@ -50,6 +50,14 @@
   //                             wx, wy, wz [rad^2/s^2]
   // degraded_covariance_scale : factor (>= 1) on both diagonals while the state is INITIALIZING or DEGRADED; TRACKING
   //                             is not scaled. Default 1 (no change)
+  // map_odom_transform_tolerance : [s, >= 0] added to the stamp of the map->odom transform only (tf_mode internal_odom
+  //                             and external_odom); odom->base, ~/pose, ~/odometry and ~/status keep the frame stamp.
+  //                             Default 0: stamped with the frame. A consumer that looks the transform up at the
+  //                             current time (Nav2) needs it larger than the processing delay plus one LiDAR period
+  //                             (see ~/status processing_time); the cost is that a correction is attributed that much
+  //                             late, and after the localizer stops map->base keeps following odom up to that long
+  //                             (TF never reports the stop; ~/status does). A negative or a non-finite value is an
+  //                             error
   // max_init_pose_lead : an /initialpose stamped more than this [s] ahead of the newest IMU sample the extension has
   //                      received (a second subscription on glim_ros.imu_topic, depth 10) is applied at the next frame
   //                      instead, with a warning: its clock differs, for example a bag played without --clock under an
@@ -77,6 +85,7 @@
     "pose_covariance_diagonal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     "twist_covariance_diagonal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     "degraded_covariance_scale": 1.0,
+    "map_odom_transform_tolerance": 0.0,
     "max_init_pose_lead": 60.0,
     "wheel_odom_topic": "",
     "wheel_odom_child_frame_id": "base_link",

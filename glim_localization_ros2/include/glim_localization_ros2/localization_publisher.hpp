@@ -78,6 +78,10 @@ struct LocalizationPublisherParams
   std::array<double, 6> twist_covariance_diagonal{};
   /// Factor (>= 1) on both diagonals while the state is INITIALIZING or DEGRADED. 1 changes nothing
   double degraded_covariance_scale = 1.0;
+  /// Added to the stamp of the map->odom transform only [s] (>= 0): each correction is declared
+  /// valid until this long after its frame. 0 (the default) stamps it with the frame. odom->base,
+  /// ~/pose, ~/odometry and ~/status are never shifted
+  double map_odom_transform_tolerance = 0.0;
   std::string diagnostics_name = "glim_localization: localization";
   std::string diagnostics_hardware_id = "glim_localization";
 };

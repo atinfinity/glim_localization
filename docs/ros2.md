@@ -136,6 +136,24 @@ Only the diagonal is set (indices 0, 7, 14, 21, 28, 35 of the row-major 6x6 matr
 > [!WARNING]
 > These are tuning values you choose, not an estimate: they do not depend on the scene, the map, the inlier ratio or the geometry of the scan, and none is measured. The package ships zeros. A covariance estimated from the smoother, and degenerate directions, are not implemented.
 
+## Post-dating map->odom
+
+`map_odom_transform_tolerance` in `localization_ros` (seconds, default `0`) is added to the stamp of the `map->odom` transform, and to nothing else: not to `odom->base_link`, `~/pose`, `~/odometry`, `~/status` or any other message. It applies in `internal_odom` and `external_odom`, the two modes that publish `map->odom`; with `tf_mode` `none` it does nothing. No mode publishes `map->base_link` itself. The value must be finite and not negative, otherwise the start fails with an error (R2: at configure). At `0` the output is the same as before the key existed.
+
+Why: `map->odom` carries the stamp of its frame but reaches TF only after the processing delay, so the newest `map->odom` is always older than now, while `odom->base_link` is current. Nav2 asks for the robot pose at time 0, which means the latest common time of the chain, so it silently gets the pose as of the last correction and loses the motion since. A lookup at a recent stamp or at now must extrapolate and fails (for example, scans in a map-frame costmap are dropped once the delay exceeds about 0.25 s). Post-dating declares each correction valid until its stamp plus the tolerance, as AMCL does with `transform_tolerance`; the lookups then interpolate and use the current `odom->base_link`. The sources are in [the research comment on #233](https://github.com/atinfinity/glim_localization/issues/233#issuecomment-7429342274).
+
+The cost: every correction is attributed to a time later by the tolerance, so a jump of the correction shows up that much late in a lookup at a past stamp. TF does not report a localizer that stops, with or without the tolerance (in LOST, `map->odom` is no longer published, so this is the case there too). A lookup at time 0 (the latest common time, as Nav2's `getCurrentPose` does) does not fail on age at first: `map->base` follows `odom->base` until the last stamp plus the tolerance, then stays at that time without an error. It fails only once the consumer's TF buffer has dropped `odom->base` at that time, after its cache time (10 s by default), with the tolerance or without it. A lookup at a given stamp (a message filter, for example) succeeds up to the last stamp plus the tolerance and fails after it. A stopped localizer is seen in `~/status`.
+
+The tolerance must exceed the processing delay plus one LiDAR period. No value is measured or recommended here; read the delay from `processing_time` of `~/status` on your hardware and choose from it.
+
+Example (syntax only, not a recommendation):
+
+```json
+"localization_ros": {
+  "map_odom_transform_tolerance": 1.0
+}
+```
+
 ## Initial pose yaw search
 
 A pose given from outside can have a large yaw error, for example from a 2D Pose Estimate click, and scan-to-map registration alone does not recover from one: on the synthetic map a 75 deg error ends 69 deg off while the state still says TRACKING. With `init_yaw_search: true`, the first scan after the pose is registered to the map from several yaw candidates around it, and the estimation starts from the registered pose with the highest inlier ratio.

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <string>
@@ -34,6 +35,26 @@ builtin_interfaces::msg::Time to_time_msg(double stamp)
   msg.sec = static_cast<int32_t>(sec);
   msg.nanosec = static_cast<uint32_t>(std::min(std::round((stamp - sec) * 1e9), 999999999.0));
   return msg;
+}
+
+/// `stamp` + `seconds` (>= 0), in integer nanoseconds so that the shift is exact. Saturates at
+/// the largest representable stamp, so the result never decreases
+builtin_interfaces::msg::Time add_seconds(builtin_interfaces::msg::Time stamp, double seconds)
+{
+  if (seconds == 0.0) {
+    return stamp;
+  }
+  constexpr int64_t kNs = 1000000000LL;
+  const int64_t add_ns = std::llround(std::min(seconds, 1e9) * 1e9);
+  const int64_t total = static_cast<int64_t>(stamp.sec) * kNs + stamp.nanosec + add_ns;
+  if (total / kNs > std::numeric_limits<int32_t>::max()) {
+    stamp.sec = std::numeric_limits<int32_t>::max();
+    stamp.nanosec = static_cast<uint32_t>(kNs - 1);
+    return stamp;
+  }
+  stamp.sec = static_cast<int32_t>(total / kNs);
+  stamp.nanosec = static_cast<uint32_t>(total % kNs);
+  return stamp;
 }
 
 geometry_msgs::msg::Pose to_pose_msg(const Eigen::Isometry3d & T)
@@ -249,6 +270,11 @@ LocalizationPublisher::LocalizationPublisher(
     params_.degraded_covariance_scale < 1.0)
   {
     throw std::invalid_argument("degraded_covariance_scale must be finite and at least 1");
+  }
+  if (!std::isfinite(params_.map_odom_transform_tolerance) ||
+    params_.map_odom_transform_tolerance < 0.0)
+  {
+    throw std::invalid_argument("map_odom_transform_tolerance must be finite and not negative");
   }
   if (params_.tf_mode == TfMode::NONE &&
     std::all_of(params_.pose_covariance_diagonal.begin(), params_.pose_covariance_diagonal.end(),
@@ -478,8 +504,9 @@ void LocalizationPublisher::publish_tf(
 {
   std::vector<geometry_msgs::msg::TransformStamped> transforms;
   if (with_map_odom) {
-    transforms.push_back(to_transform_msg(stamp, params_.map_frame, params_.odom_frame,
-        T_map_odom));
+    // Only map->odom is post-dated; odom->base keeps the frame stamp
+    transforms.push_back(to_transform_msg(add_seconds(stamp, params_.map_odom_transform_tolerance),
+        params_.map_frame, params_.odom_frame, T_map_odom));
   }
   if (params_.tf_mode == TfMode::INTERNAL_ODOM) {
     transforms.push_back(to_transform_msg(stamp, params_.odom_frame, params_.base_frame,
