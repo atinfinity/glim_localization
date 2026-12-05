@@ -164,8 +164,8 @@ def test_scale_and_palette_keep_drawing_colors(replay, monkeypatch):
     palettes = []
     gif_palette = render_demo.gif_palette
 
-    def capture(images, colors):
-        palette = gif_palette(images, colors)
+    def capture(images, colors, *rest):
+        palette = gif_palette(images, colors, *rest)
         palettes.append(palette.getpalette())
         return palette
 
@@ -289,6 +289,47 @@ def test_every_view_renders(replay, view):
 def test_bad_view_options_exit_2(replay):
     for extra in (["--view", "side"], ["--aspect", "5"], ["--elevation", "90"], ["--distance", "0"], ["--distance", "0.1"],
                   ["--intro-frames", "0"], ["--margin", "-1"], ["--colors", str(len(render_demo.fixed_colors()))]):
+        with pytest.raises(SystemExit) as error:
+            render_demo.parse_args(args(replay, replay / "bad.gif", *extra))
+        assert error.value.code == 2, extra
+
+
+def count_pixels(path, color, top=0):
+    """Pixels of an exact color from row top on (the plot starts below the 64 px header at --scale 1)."""
+    rgb = np.asarray(Image.open(path).convert("RGB"))[top:]
+    return int((rgb == np.array(ImageColor.getrgb(color))).all(axis=2).sum())
+
+
+@pytest.mark.parametrize("view", ["oblique", "top"])
+def test_scan_color_and_size_change_the_drawn_scan(replay, view):
+    color = "#d500f9"
+    sizes = {}
+    for size in ("1", "2"):
+        out = replay / f"size{size}_{view}.gif"
+        assert render_demo.main(args(replay, out, "--view", view, "--scan-color", color, "--scan-size", size, "--max-frames", "1", "--scale", "2")) == 0
+        sizes[size] = count_pixels(out, color)
+    assert sizes["1"] > 0
+    assert sizes["2"] > 1.1 * sizes["1"]
+
+
+def test_default_render_draws_height_colors_and_the_default_scan_color(replay):
+    out = replay / "default.gif"
+    assert render_demo.main(args(replay, out, "--max-frames", "1")) == 0
+    assert count_pixels(out, render_demo.SCAN_COLOR) > 0
+    assert sum(count_pixels(out, c, top=64) for c in render_demo.HEIGHT_COLORS) > 0  # not the header key
+
+
+def test_default_palette_does_not_change_with_the_new_options():
+    default = render_demo.parse_args(["--data", "d", "--run", "r", "--map", "m", "--out", "o.gif"])
+    assert (default.scan_color, default.scan_size) == (render_demo.SCAN_COLOR, 1.0)
+    assert render_demo.fixed_colors(default) == render_demo.fixed_colors()
+    custom = render_demo.parse_args(["--data", "d", "--run", "r", "--map", "m", "--out", "o.gif", "--scan-color", "#D500F9"])
+    assert render_demo.fixed_colors(custom)[: len(render_demo.fixed_colors())] == render_demo.fixed_colors()
+    assert render_demo.fixed_colors(custom)[-1] == "#d500f9"
+
+
+def test_bad_scan_options_exit_2(replay):
+    for extra in (["--scan-color", "red"], ["--scan-color", "#12345"], ["--scan-size", "0"]):
         with pytest.raises(SystemExit) as error:
             render_demo.parse_args(args(replay, replay / "bad.gif", *extra))
         assert error.value.code == 2, extra

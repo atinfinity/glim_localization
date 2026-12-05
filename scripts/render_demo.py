@@ -29,6 +29,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import struct
 import sys
 
@@ -416,14 +417,16 @@ def select_font(family):
         return FALLBACK_FONT
 
 
-def fixed_colors():
-    """The colors that gif_palette puts first, in this order."""
+def fixed_colors(args=None):
+    """The colors that gif_palette puts first, in this order (the options' colors after the defaults')."""
     colors = [TEXT_COLOR, "#ffffff", MAP_COLOR, FRAME_COLOR, LEGEND_EDGE_COLOR, ESTIMATE_COLOR, SCAN_COLOR, GT_COLOR, POSE_COLOR,
               POSE_EDGE_COLOR, *STATE_COLORS.values(), INIT_GUESS_COLOR, GROUND_COLOR, *HEIGHT_COLORS]
+    if args is not None:
+        colors.append(args.scan_color)
     return list(dict.fromkeys(color.lower() for color in colors))  # each once (the estimate is INITIALIZING blue)
 
 
-def gif_palette(images, colors):
+def gif_palette(images, colors, fixed=None):
     """One palette for all frames: the drawing colors exactly, plus adaptive colors from sample frames.
 
     The fixed entries keep black, white, the text and state colors and the plot colors exact in every
@@ -435,7 +438,7 @@ def gif_palette(images, colors):
     image = Image.new("RGB", (samples[0].width, sum(sample.height for sample in samples)))
     for k, sample in enumerate(samples):
         image.paste(sample.convert("RGB"), (0, k * samples[0].height))
-    entries = [tuple(int(c[k:k + 2], 16) for k in (1, 3, 5)) for c in fixed_colors()]
+    entries = [tuple(int(c[k:k + 2], 16) for k in (1, 3, 5)) for c in (fixed_colors() if fixed is None else fixed)]
     adaptive = image.quantize(colors=max(colors - len(entries), 2), method=Image.Quantize.MEDIANCUT)
     values = adaptive.getpalette()[: 3 * len(adaptive.getcolors())]
     for k in range(0, len(values) - 2, 3):
@@ -495,7 +498,7 @@ class TopView:
         if gt_xyz is not None:
             (self.gt_line,) = axes.plot(gt_xyz[:, 0], gt_xyz[:, 1], color=GT_COLOR, linewidth=1.0, linestyle=(0, (3, 2)), label="ground truth")
         (self.est_line,) = axes.plot([], [], color=ESTIMATE_COLOR, linewidth=1.8, label="estimate")
-        self.scan_artist = axes.scatter([], [], s=2.0, c=SCAN_COLOR, linewidths=0, antialiased=False)
+        self.scan_artist = axes.scatter([], [], s=2.0 * args.scan_size**2, c=args.scan_color, linewidths=0, antialiased=False)
         (self.pose_marker,) = axes.plot([], [], marker="o", markersize=7, color=POSE_COLOR, markeredgecolor=POSE_EDGE_COLOR,
                                         markeredgewidth=0.8, linestyle="none", zorder=5, label="pose")
         self.heading = axes.annotate(
@@ -553,7 +556,7 @@ class PerspectiveView:
         self.map_ground = self.map_points[:, 2] < cut
         self.map_rgba = palette[height_levels(self.map_points[:, 2], *self.z_range)]
         self.map_rgba[self.map_ground] = rgba_of(GROUND_COLOR)
-        self.scan_rgba = rgba_of(SCAN_COLOR)
+        self.scan_rgba = rgba_of(args.scan_color)
         self.surface = SurfaceHeights(cropped)
         self.support = self.surface(est_xyz)
         travelled = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(est_xyz, axis=0), axis=1))])
@@ -633,7 +636,7 @@ class PerspectiveView:
         uv = np.concatenate([map_uv, scan_uv])
         depth = np.concatenate([map_depth, scan_depth - self.SCAN_DEPTH_BIAS])
         rgba = np.concatenate([self.map_rgba, np.tile(self.scan_rgba, (len(scan), 1))])
-        diameter = np.concatenate([np.where(self.map_ground, GROUND_SIZE, 1.0), np.ones(len(scan))])
+        diameter = np.concatenate([np.where(self.map_ground, GROUND_SIZE, 1.0), np.full(len(scan), self.args.scan_size)])
         visible = np.isfinite(uv).all(axis=1)
         order = painter_order(depth[visible])
         reference = float(np.median(map_depth[np.isfinite(map_uv).all(axis=1)])) if np.any(np.isfinite(map_uv)) else 1.0
@@ -708,7 +711,7 @@ def render(args):
 
     # Proxy handles: the scan dots are tiny on the plot but need a visible legend marker
     handles = [view.pose_marker, view.est_line] + ([view.gt_line] if view.gt_line is not None else []) + [
-        Line2D([], [], marker="o", markersize=4, color=SCAN_COLOR, linestyle="none", label="scan")]
+        Line2D([], [], marker="o", markersize=4, color=args.scan_color, linestyle="none", label="scan")]
     if isinstance(view, PerspectiveView):
         handles.append(Line2D([], [], marker="s", markersize=5, color=GROUND_COLOR, linestyle="none", label="floor"))
     legend = view.axes.legend(handles=handles, loc="lower right", fontsize=8.6, framealpha=1.0, fancybox=False)
@@ -785,7 +788,7 @@ def render(args):
     try:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         if args.out.lower().endswith(".gif"):
-            palette = gif_palette(images, args.colors)
+            palette = gif_palette(images, args.colors, fixed_colors(args))
             frames_p = [to_palette(image, palette) for image in images]
             frames_p[0].save(args.out, save_all=True, append_images=frames_p[1:], duration=duration_ms, loop=0, optimize=True)
         else:
@@ -826,10 +829,17 @@ def parse_args(argv):
     parser.add_argument("--max-frames", type=int, default=0, help="stop after this many animation frames (default 0: all)")
     parser.add_argument("--max-map-points", type=int, default=60000, help="random subset of the map points drawn (default 60000, 0: all)")
     parser.add_argument("--max-scan-points", type=int, help="random subset of each scan drawn (default 4000 for top, 1000 for the 3D views; 0: all)")
+    parser.add_argument("--scan-color", default=SCAN_COLOR, metavar="#RRGGBB", help=f"scan point color (default {SCAN_COLOR})")
+    parser.add_argument("--scan-size", type=float, default=1.0, help="scan point size as a multiple of the default (default 1; 1.4 in the README clip)")
     parser.add_argument("--font", default="Noto Sans", help="font family for all text (default Noto Sans, in the image; DejaVu Sans if missing)")
     parser.add_argument("--title", default="glim_localization: replay on a prebuilt map", help="title line")
     args = parser.parse_args(argv)
-    min_colors = len(fixed_colors()) + 8  # the fixed drawing colors and a few adaptive ones
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", args.scan_color):
+        parser.error("--scan-color must be #rrggbb")
+    args.scan_color = args.scan_color.lower()
+    if not 0.2 <= args.scan_size <= 10:
+        parser.error("--scan-size must be in [0.2, 10]")
+    min_colors = len(fixed_colors(args)) + 8  # the fixed drawing colors and a few adaptive ones
     if args.stride < 1 or args.fps <= 0 or args.width < 160 or args.scale <= 0 or not min_colors <= args.colors <= 256:
         parser.error(f"--stride must be >= 1, --fps > 0, --width >= 160, --scale > 0 and --colors in [{min_colors}, 256]")
     if args.z_min is not None and args.z_max is not None and args.z_min >= args.z_max:
