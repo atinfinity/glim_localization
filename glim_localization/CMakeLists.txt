@@ -42,10 +42,12 @@ add_library(glim_localization SHARED
   src/glim_localization/odometry/cached_factor.cpp
   src/glim_localization/odometry/imu_propagator.cpp
   src/glim_localization/odometry/map_factor_builder.cpp
+  src/glim_localization/odometry/map_observability.cpp
   src/glim_localization/odometry/localization_backend.cpp
   src/glim_localization/odometry/map_initial_state_estimation.cpp
   src/glim_localization/odometry/odometry_estimation_localization.cpp
   src/glim_localization/odometry/odometry_estimation_localization_cpu.cpp
+  src/glim_localization/odometry/pose_covariance.cpp
   src/glim_localization/odometry/quality_monitor.cpp
   src/glim_localization/odometry/weighted_factor.cpp
   src/glim_localization/odometry/wheel_odometry.cpp
