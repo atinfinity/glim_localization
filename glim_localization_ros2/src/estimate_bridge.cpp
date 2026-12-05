@@ -68,7 +68,7 @@ LocalizationPublisherParams read_publisher_params(const glim::Config & config)
   if (!std::isfinite(params.aligned_points_voxel) || params.aligned_points_voxel < 0.0) {
     throw std::invalid_argument("aligned_points_voxel must be finite and not negative");
   }
-  // Checked here too, not only in the LocalizationPublisher constructor, so that R2 fails at configure
+  // Also checked in the LocalizationPublisher constructor; here so that R2 fails at configure
   params.pose_covariance_diagonal = parse_diagonal(config.param<std::vector<double>>(section,
       "pose_covariance_diagonal", std::vector<double>(6, 0.0)), "pose_covariance_diagonal");
   params.twist_covariance_diagonal = parse_diagonal(config.param<std::vector<double>>(section,
