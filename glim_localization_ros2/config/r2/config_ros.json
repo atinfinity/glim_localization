@@ -28,6 +28,15 @@
   // aligned_points_voxel   : ~/aligned_points keeps one point (the centroid) per voxel of this size [m]; 0 keeps every
   //                          point. The cloud is built on the odometry thread: for a dense LiDAR (100k+ points per
   //                          scan) set it non-zero, for example 0.2
+  // pose_covariance_diagonal  : 6 values written to the covariance of ~/pose and of the pose in ~/odometry: x, y, z [m^2],
+  //                             then roll, pitch, yaw [rad^2] about the axes of the map frame. Tuning values that you
+  //                             choose, not an estimate. All zero (default) is the message default, "not estimated":
+  //                             a consumer that fuses the pose cannot weight it. A wrong count, a negative or a
+  //                             non-finite value is an error. With tf_mode none and all zero, a warning at start
+  // twist_covariance_diagonal : the same for the twist of ~/odometry, in the base frame: vx, vy, vz [m^2/s^2], then
+  //                             wx, wy, wz [rad^2/s^2]
+  // degraded_covariance_scale : factor (>= 1) on both diagonals while the state is INITIALIZING or DEGRADED; TRACKING
+  //                             is not scaled. Default 1 (no change)
   // wheel_odom_topic          : nav_msgs/Odometry input of wheel_odom_enabled (odometry config); empty: none. Only
   //                             twist.twist is used, in child_frame_id (the base of wheel_odom_T_imu_base); the pose,
   //                             header.frame_id and the covariances are ignored, and no TF is looked up. Not subscribed
@@ -45,6 +54,9 @@
     "map_cloud_voxel": 0.5,
     "publish_aligned_points": true,
     "aligned_points_voxel": 0.0,
+    "pose_covariance_diagonal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "twist_covariance_diagonal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "degraded_covariance_scale": 1.0,
     "wheel_odom_topic": "",
     "wheel_odom_child_frame_id": "base_link",
     "wheel_odom_time_offset": 0.0,

@@ -6,6 +6,7 @@
 
 #include "glim_localization_ros2/localization_publisher.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -113,6 +114,26 @@ uint8_t to_message_reason(glim_localization::ResetReason reason)
   return LocalizationStatus::RESET_NONE;
 }
 
+/// A row-major 6x6 covariance with the diagonal scaled by `scale` and zeros elsewhere
+std::array<double, 36> make_covariance(const std::array<double, 6> & diagonal, double scale)
+{
+  std::array<double, 36> covariance{};
+  for (size_t i = 0; i < 6; ++i) {
+    covariance[i * 7] = diagonal[i] * scale;
+  }
+  return covariance;
+}
+
+bool valid_diagonal(const std::array<double, 6> & diagonal)
+{
+  for (const double v : diagonal) {
+    if (!std::isfinite(v) || v < 0.0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // WARN on DEGRADED, ERROR on LOST. INITIALIZING is a normal start-up state and is OK.
 uint8_t diagnostic_level(uint8_t state)
 {
@@ -218,6 +239,25 @@ LocalizationPublisher::LocalizationPublisher(
     throw std::invalid_argument(
         "T_base_imu, diagnostics_period and aligned_points_voxel must be finite and not negative");
   }
+  if (!valid_diagonal(params_.pose_covariance_diagonal) ||
+    !valid_diagonal(params_.twist_covariance_diagonal))
+  {
+    throw std::invalid_argument(
+        "pose_covariance_diagonal and twist_covariance_diagonal must be finite and not negative");
+  }
+  if (!std::isfinite(params_.degraded_covariance_scale) ||
+    params_.degraded_covariance_scale < 1.0)
+  {
+    throw std::invalid_argument("degraded_covariance_scale must be finite and at least 1");
+  }
+  if (params_.tf_mode == TfMode::NONE &&
+    std::all_of(params_.pose_covariance_diagonal.begin(), params_.pose_covariance_diagonal.end(),
+    [](double v) {return v == 0.0;}))
+  {
+    RCLCPP_WARN(node_.get_node_logging_interface()->get_logger(),
+        "tf_mode is none and pose_covariance_diagonal is all zero: ~/pose and ~/odometry carry a "
+        "zero covariance, which a consumer that fuses them (for example an EKF) cannot weight");
+  }
 
   auto topics = node_.get_node_topics_interface();
   pose_pub_ = rclcpp::create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(topics,
@@ -299,13 +339,20 @@ void LocalizationPublisher::publish_frame(const FrameEstimate & frame, uint8_t s
   const Eigen::Isometry3d T_map_base = frame.T_map_imu * params_.T_base_imu.inverse();
   const auto stamp = to_time_msg(frame.stamp);
 
-  // A lost frame is published nowhere but odom->base (internal_odom): the pose covariance is zero,
-  // which means "not estimated", and a consumer must not see a pose it cannot tell is lost.
+  // A lost frame is published nowhere but odom->base (internal_odom): a consumer must not see a
+  // pose it cannot tell is lost.
   if (!lost) {
+    // The configured diagonals are tuning values, not an estimate; INITIALIZING and DEGRADED are
+    // widened by degraded_covariance_scale, TRACKING is not
+    const double scale = state == LocalizationStatus::TRACKING ? 1.0 :
+      params_.degraded_covariance_scale;
+    const auto pose_covariance = make_covariance(params_.pose_covariance_diagonal, scale);
+    const auto twist_covariance = make_covariance(params_.twist_covariance_diagonal, scale);
     geometry_msgs::msg::PoseWithCovarianceStamped pose;
     pose.header.stamp = stamp;
     pose.header.frame_id = params_.map_frame;
     pose.pose.pose = to_pose_msg(T_map_base);
+    pose.pose.covariance = pose_covariance;
     pose_pub_->publish(pose);
 
     // The twist is in the child frame (REP-105). The estimate is of the IMU, so the velocity of the
@@ -319,6 +366,8 @@ void LocalizationPublisher::publish_frame(const FrameEstimate & frame, uint8_t s
     odometry.header = pose.header;
     odometry.child_frame_id = params_.base_frame;
     odometry.pose.pose = pose.pose.pose;
+    odometry.pose.covariance = pose_covariance;
+    odometry.twist.covariance = twist_covariance;
     odometry.twist.twist.linear.x = v_base.x();
     odometry.twist.twist.linear.y = v_base.y();
     odometry.twist.twist.linear.z = v_base.z();

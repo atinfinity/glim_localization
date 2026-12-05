@@ -41,6 +41,15 @@
   // aligned_points_voxel   : ~/aligned_points keeps one point (the centroid) per voxel of this size [m]; 0 keeps every
   //                          point. The cloud is built on the odometry thread: for a dense LiDAR (100k+ points per
   //                          scan) set it non-zero, for example 0.2
+  // pose_covariance_diagonal  : 6 values written to the covariance of ~/pose and of the pose in ~/odometry: x, y, z [m^2],
+  //                             then roll, pitch, yaw [rad^2] about the axes of the map frame. Tuning values that you
+  //                             choose, not an estimate. All zero (default) is the message default, "not estimated":
+  //                             a consumer that fuses the pose cannot weight it. A wrong count, a negative or a
+  //                             non-finite value is an error. With tf_mode none and all zero, a warning at start
+  // twist_covariance_diagonal : the same for the twist of ~/odometry, in the base frame: vx, vy, vz [m^2/s^2], then
+  //                             wx, wy, wz [rad^2/s^2]
+  // degraded_covariance_scale : factor (>= 1) on both diagonals while the state is INITIALIZING or DEGRADED; TRACKING
+  //                             is not scaled. Default 1 (no change)
   // max_init_pose_lead : an /initialpose stamped more than this [s] ahead of the newest IMU sample the extension has
   //                      received (a second subscription on glim_ros.imu_topic, depth 10) is applied at the next frame
   //                      instead, with a warning: its clock differs, for example a bag played without --clock under an
@@ -65,6 +74,9 @@
     "map_cloud_voxel": 0.5,
     "publish_aligned_points": true,
     "aligned_points_voxel": 0.0,
+    "pose_covariance_diagonal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "twist_covariance_diagonal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "degraded_covariance_scale": 1.0,
     "max_init_pose_lead": 60.0,
     "wheel_odom_topic": "",
     "wheel_odom_child_frame_id": "base_link",

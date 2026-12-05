@@ -97,8 +97,8 @@ Lifecycle: configure fails and leaves the node unconfigured on a missing config 
 | --- | --- | --- |
 | points, imu (in) | `sensor_msgs/PointCloud2`, `sensor_msgs/Imu` | Topic names from `config_ros.json` |
 | `/initialpose` (in) | `geometry_msgs/PoseWithCovarianceStamped` | Base pose in the map frame. Applied as given, or refined by the [yaw search](#initial-pose-yaw-search) when it is enabled. The stamp is frame time (cloud header + `glim_ros.points_time_offset`), the time base of `~/pose`, TF and RViz `now()`; it is not shifted, so a client with a raw cloud header stamp adds the offset itself |
-| `~/pose` | `geometry_msgs/PoseWithCovarianceStamped` | Base pose in the map frame, LiDAR rate. Covariance is zero (not estimated) |
-| `~/odometry` | `nav_msgs/Odometry` | Pose and twist of the base |
+| `~/pose` | `geometry_msgs/PoseWithCovarianceStamped` | Base pose in the map frame, LiDAR rate. Covariance: zero (not estimated) unless [configured](#pose-and-twist-covariance) |
+| `~/odometry` | `nav_msgs/Odometry` | Pose and twist of the base. Covariances as for `~/pose` (twist: `twist_covariance_diagonal`) |
 | `~/map` | `sensor_msgs/PointCloud2` | The loaded map in the map frame, published once, latched (reliable, transient local). One centroid per `map_cloud_voxel` (0.5 m) voxel; `publish_map: false` turns it off. Built once (R1: at node start, R2: at configure) at 12 bytes per point; with `map_cloud_voxel: 0` a map above 10 million points gets a warning, and a cloud above 1 GiB is not published |
 | `~/aligned_points` | `sensor_msgs/PointCloud2` | The current scan (deskewed) in the map frame, stamped with the frame, for each published `~/pose`; nothing in LOST. Sensor data QoS. Built only while the topic has a subscriber. `aligned_points_voxel` (0: every point) keeps one centroid per voxel; `publish_aligned_points: false` turns it off |
 | `~/status` | `glim_localization_msgs/LocalizationStatus` | State, inlier ratio, tiles, map factors, residual, processing time, reset count and reason, result of the initial pose search. While frames are dropped because the IMU data has a gap in their scan before the first pose, one message per dropped frame with `first_pose_wait_drops` above 0; its stamp is that of the dropped frame, not of a pose |
@@ -112,6 +112,29 @@ States: `INITIALIZING` (started or reset) -> `TRACKING` -> `DEGRADED` (low inlie
 > `state` TRACKING on `~/status` means that the scan overlaps the map, not that the pose is right. In the synthetic robustness suite with the default config (one run each), 72 of 208 runs had at least 10 TRACKING frames more than 2 m off, all from a wrong initial pose ([DESIGN 5.4](DESIGN.md#54-quality-monitoring), [#203](https://github.com/atinfinity/glim_localization/issues/203), [decision](progress/2026-12-04-close-tiling-wrong-pose.md)). If the pose must be right, check it independently, for example against GNSS or a second localization source.
 
 `tf_mode` in `localization_ros`: `internal_odom` (default; publishes `map->odom` and `odom->base_link`), `external_odom` (publishes only `map->odom`, using `odom->base_link` from another source), `none` (no TF). Also set `base_frame_id` and `T_base_imu` there. Details are in [DESIGN 6](DESIGN.md#6-ros-2-support).
+
+## Pose and twist covariance
+
+By default the covariance of `~/pose` and `~/odometry` is all zero, which means "not estimated". A consumer that fuses the pose (for example an EKF) cannot weight such a message, so `localization_ros` can set it:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `pose_covariance_diagonal` | `[0, 0, 0, 0, 0, 0]` | x, y, z [m^2], then roll, pitch, yaw [rad^2] about the axes of the map frame. Written to `~/pose` and to the pose of `~/odometry` |
+| `twist_covariance_diagonal` | `[0, 0, 0, 0, 0, 0]` | vx, vy, vz [m^2/s^2], then wx, wy, wz [rad^2/s^2] in the base frame. Written to the twist of `~/odometry` |
+| `degraded_covariance_scale` | `1.0` | Factor (>= 1) on both diagonals while the state is INITIALIZING or DEGRADED. TRACKING is not scaled |
+
+Only the diagonal is set (indices 0, 7, 14, 21, 28, 35 of the row-major 6x6 matrix); the rest stays zero. Exactly 6 values each, finite and not negative, and a scale of at least 1, otherwise the start fails with an error (R2: at configure). In LOST no pose is published, so no covariance either. With `tf_mode` `none` and an all-zero `pose_covariance_diagonal` the start logs one warning. Example (standard deviations of 10 cm in x and y, 20 cm in z and about 0.6 deg in roll, pitch and yaw; the variances four times larger, so the standard deviations twice, while INITIALIZING or DEGRADED):
+
+```json
+"localization_ros": {
+  "pose_covariance_diagonal": [0.01, 0.01, 0.04, 0.0001, 0.0001, 0.0001],
+  "twist_covariance_diagonal": [0.01, 0.01, 0.01, 0.001, 0.001, 0.001],
+  "degraded_covariance_scale": 4.0
+}
+```
+
+> [!WARNING]
+> These are tuning values you choose, not an estimate: they do not depend on the scene, the map, the inlier ratio or the geometry of the scan, and none is measured. The package ships zeros. A covariance estimated from the smoother, and degenerate directions, are not implemented.
 
 ## Initial pose yaw search
 
