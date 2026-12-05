@@ -152,7 +152,8 @@ public:
   /// reset. An external reset re-anchors odom->base at the next frame. A status with
   /// first_pose_wait_drops above 0 is not for a frame either, but keeps its own stamp, that of the
   /// dropped frame. pose_age (node clock minus the stamp) is set only for a status paired with its
-  /// frame here (in LOST too, where only odom->base is published), otherwise it is NaN.
+  /// frame, when the frame is handed to publish_frame, whatever is sent in that state (in LOST at
+  /// most odom->base); otherwise it is NaN.
   void on_status(const glim_localization::LocalizationStatus & status);
 
   /// Frames for which external odom->base was not available, so no map->odom was published (for
