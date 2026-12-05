@@ -100,6 +100,12 @@ void expect_components(const Eigen::Vector3d& actual, const Eigen::Vector3d& exp
   }
 }
 
+// The scene without its noise. normal_distribution needs a positive sigma; 1e-12 m moves no sum by more than 1e-7.
+SyntheticMapParams noise_free(SyntheticMapParams params) {
+  params.noise_sigma = 1e-12;
+  return params;
+}
+
 SyntheticMapParams asymmetric_params() {
   auto params = replay_map_params();
   params.asymmetric = true;
@@ -109,21 +115,36 @@ SyntheticMapParams asymmetric_params() {
 }  // namespace
 
 // The corridor without the asymmetric flag, as it was before the flag: the map points and the raycast boxes of the
-// localization tests (replay_map_params) and of the default params
+// localization tests (replay_map_params) and of the default params.
+//
+// The generator draws the noise as Eigen::Vector3d(noise(rng), noise(rng), noise(rng)), whose argument order C++
+// leaves unspecified: GCC draws x and z in the opposite order on amd64 and arm64. So the structure is checked per
+// component on the scene without noise, and the noisy scene only by what the swap keeps: the count, y, and x + z.
 TEST(SyntheticSceneTest, SymmetricSceneIsUnchanged) {
-  const Digest points = digest(make_synthetic_world_points(replay_map_params()));
+  const Digest points = digest(make_synthetic_world_points(noise_free(replay_map_params())));
   const Digest boxes = digest(make_scene_boxes(replay_map_params()));
-  const Digest default_points = digest(make_synthetic_world_points());
-  // Recorded on the code before the flag (origin/main at 0a09bd7)
+  const Digest default_points = digest(make_synthetic_world_points(noise_free(SyntheticMapParams())));
+  const Digest noisy = digest(make_synthetic_world_points(replay_map_params()));
+  const Digest default_noisy = digest(make_synthetic_world_points());
+  // Recorded on the code before the flag (origin/main at 0a09bd7); the noisy values on arm64 and amd64 alike
   EXPECT_EQ(points.count, 44264u);
-  expect_components(points.sum, Eigen::Vector3d(893977.212478, 1876.815445, 35203.526263), 1e-5, "points.sum");
-  expect_components(points.sum_sq, Eigen::Vector3d(41510286.293996, 629133.619723, 71572.959463), 1e-5, "points.sum_sq");
+  expect_components(points.sum, Eigen::Vector3d(893976.6, 1874.78, 35203.2), 1e-5, "points.sum");
+  expect_components(points.sum_sq, Eigen::Vector3d(41510351.272855, 629108.329031, 71571.232), 1e-5, "points.sum_sq");
   EXPECT_EQ(boxes.count, 34u);
   expect_components(boxes.sum, Eigen::Vector3d(1463.75, 18.0, 88.5), 1e-9, "boxes.sum");
   expect_components(boxes.sum_sq, Eigen::Vector3d(73648.0675, 987.677, 256.05), 1e-9, "boxes.sum_sq");
   EXPECT_EQ(default_points.count, 48832u);
-  expect_components(default_points.sum, Eigen::Vector3d(1702744.978930, -1115.495792, 30557.360711), 1e-5, "default_points.sum");
-  expect_components(default_points.sum_sq, Eigen::Vector3d(107956113.263620, 689421.842397, 59995.444687), 1e-5, "default_points.sum_sq");
+  expect_components(default_points.sum, Eigen::Vector3d(1702743.2, -1118.5, 30557.4), 1e-5, "default_points.sum");
+  expect_components(default_points.sum_sq, Eigen::Vector3d(107956076.217146, 689393.5742, 59992.364), 1e-5, "default_points.sum_sq");
+
+  EXPECT_EQ(noisy.count, 44264u);
+  EXPECT_NEAR(noisy.sum.y(), 1876.815445, 1e-5);
+  EXPECT_NEAR(noisy.sum_sq.y(), 629133.619723, 1e-5);
+  EXPECT_NEAR(noisy.sum.x() + noisy.sum.z(), 893977.212478 + 35203.526263, 2e-5);
+  EXPECT_EQ(default_noisy.count, 48832u);
+  EXPECT_NEAR(default_noisy.sum.y(), -1115.495792, 1e-5);
+  EXPECT_NEAR(default_noisy.sum_sq.y(), 689421.842397, 1e-5);
+  EXPECT_NEAR(default_noisy.sum.x() + default_noisy.sum.z(), 1702744.978930 + 30557.360711, 2e-5);
 }
 
 // Side walls at y = +5 and -8, none at y = -5 (the symmetric corridor's wall)

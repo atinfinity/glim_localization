@@ -33,7 +33,10 @@
     Floor and wall points stay inliers under a shift along x or a 180 deg turn, so the boxes must carry the difference. The 180 deg mirror about y = -1.5 aligns the two walls exactly, and the per-side box layouts break it.
 - **Verification** (Docker, arm64):
   - Targeted builds of `test_synthetic_map`, `test_scene_gate`, `scene_gate` and `synthetic_replay_dataset`. ctest `SyntheticMapTest|SyntheticSceneTest|SceneGate`: 16 of 16 pass.
-  - `SymmetricSceneIsUnchanged` holds point counts and coordinate sums of the symmetric scene (`replay_map_params()` and the defaults) and of its raycast boxes, each component on its own. It was run against `synthetic_map.{hpp,cpp}` of origin/main at 0a09bd7 and passes there unchanged, so the flag off changes nothing.
+  - `SymmetricSceneIsUnchanged` holds point counts and coordinate sums of the symmetric scene (`replay_map_params()` and the defaults) and of its raycast boxes. It was run against `synthetic_map.{hpp,cpp}` of origin/main at 0a09bd7 and passes there unchanged, so the flag off changes nothing.
+    - The generator draws the noise as `Eigen::Vector3d(noise(rng), noise(rng), noise(rng))`. C++ leaves the order of these arguments unspecified, and GCC draws x and z in opposite orders on amd64 and arm64. The first version of the test compared the noisy sums, which differ by about 0.3 between the two, so it failed on amd64 CI.
+    - So the structure is checked per component on the scene with sigma 1e-12 (`normal_distribution` needs a positive sigma). The noisy scene is checked only by what the swap keeps: the count, y, and the sum of x and z.
+    - With the noise drawn explicitly in either order, the test passes. The generator itself is unchanged here, since a fix would move the noise of every synthetic test on one platform.
   - The one-frame smoke test (one hint at the truth, 24 candidates) takes about 0.9 s on 2 threads. At that rate the gate would take roughly 35 min, not measured.
   - `scripts/tests/test_replay_robustness.py`: 9 of 9 pass.
   - A sanity check on generated maps:
@@ -50,12 +53,13 @@
     - a hint without its offset;
     - one CSV row dropped by the tool;
     - in `replay_robustness.py`: the asymmetric wall at -5, the generator called without `--scene`, and no scene check on the input.
-  - After review, 7 more mutants:
+  - After review, 11 more mutants:
     - killed:
       - the verdict guard back to frames and offsets only;
       - the library ignoring the thread count, or the candidate count;
       - the tool counting the candidates of a query without a hint;
       - the golden y sum moved by 1e-4;
+      - for the portable golden test: a symmetric low box 0.1 m longer in x, the +y wall 0.1 m out, the noise doubled, and the z noise dropped (the flag on and a taller low box are still killed too);
       - the `results.md` title always naming the scene.
     - survived, as expected: the tool returning 0 in place of the verdict's exit code. Only the rule's run is judged, and that run is too long for a test. `scene_gate_verdict` itself is tested on the rule's settings.
   - The gate itself was not run here: the rule runs it once after the merge.
