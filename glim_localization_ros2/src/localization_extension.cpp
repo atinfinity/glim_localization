@@ -37,6 +37,8 @@
 
 #include "glim_localization/odometry/odometry_estimation_localization.hpp"
 #include "glim_localization_ros2/estimate_bridge.hpp"
+#include "glim_localization_ros2/imu_rate_odometry.hpp"
+#include "glim_localization_ros2/imu_scale.hpp"
 #include "glim_localization_ros2/init_pose_lead.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
 #include "glim_localization_ros2/map_publisher.hpp"
@@ -109,14 +111,15 @@ public:
   {
     const glim::Config config(glim::GlobalConfig::get_config_path("config_ros"));
     const LocalizationPublisherParams params = read_publisher_params(config);
-    bridge_->attach(
-      std::make_unique<LocalizationPublisher>(
-        LocalizationPublisher::NodeInterfaces(
-          node.get_node_base_interface(), node.get_node_clock_interface(),
+    auto publisher = std::make_unique<LocalizationPublisher>(
+      LocalizationPublisher::NodeInterfaces(
+        node.get_node_base_interface(), node.get_node_clock_interface(),
         node.get_node_logging_interface(), node.get_node_parameters_interface(),
-          node.get_node_topics_interface()),
-        params),
+        node.get_node_topics_interface()),
       params);
+    // Null unless localization_ros.publish_odometry_imu: fed by the IMU subscription below
+    const auto imu_rate = publisher->imu_rate();
+    bridge_->attach(std::move(publisher), params);
 
     // The slots are not thread-safe: register before the first frame, which cannot come before this
     // constructor chain is done. One localization per process (see EstimateBridge): the claim is
@@ -185,10 +188,18 @@ public:
     if (!std::isfinite(imu_time_offset)) {
       imu_time_offset = 0.0;
     }
+    // The same samples feed the IMU-rate output (~/odometry_imu). GlimROS scales the raw message
+    // before its odometry gets it, so the scales are applied here the same way
+    const auto imu_feed = std::make_shared<ImuFeed>();
+    imu_feed->imu_rate = imu_rate;
+    imu_feed->acc_scale = config.param<double>("glim_ros", "acc_scale", 0.0);
+    imu_feed->ang_scale = config.param<double>("glim_ros", "ang_scale", 1.0);
     if (!imu_topic.empty()) {
       subscriptions.push_back(std::make_shared<ImuSubscription>(imu_topic,
-        [guard, imu_time_offset](const std::shared_ptr<const sensor_msgs::msg::Imu> & msg) {
+        [guard, imu_feed, imu_time_offset](
+          const std::shared_ptr<const sensor_msgs::msg::Imu> & msg) {
           handle_imu(*guard, *msg, imu_time_offset);
+          feed_imu_rate(*imu_feed, *msg, imu_time_offset);
         }));
     }
 
@@ -270,6 +281,39 @@ private:
     {
       ++wheel.dropped;
     }
+  }
+
+  /// The IMU-rate output and the unit of the samples, shared with the IMU subscription. Used from
+  /// that callback only (one callback group), so acc_scale needs no lock
+  struct ImuFeed
+  {
+    std::shared_ptr<ImuRateOdometry> imu_rate;  ///< Null: the output is off
+    double acc_scale = 0.0;                     ///< 0: detect from the first sample, as GlimROS
+    double ang_scale = 1.0;
+  };
+
+  static void feed_imu_rate(
+    ImuFeed & feed, const sensor_msgs::msg::Imu & msg, double imu_time_offset)
+  {
+    if (!feed.imu_rate) {
+      return;
+    }
+    const Eigen::Vector3d acc(msg.linear_acceleration.x, msg.linear_acceleration.y,
+      msg.linear_acceleration.z);
+    if (std::abs(feed.acc_scale) < 1e-6) {
+      bool unexpected = false;
+      feed.acc_scale = detect_acc_scale(acc.norm(), unexpected);
+      if (unexpected) {
+        spdlog::warn("[glim_localization] unexpected acceleration norm {}: assuming [m/s^2]",
+            acc.norm());
+      }
+      spdlog::info("[glim_localization] acc_scale={} (from the first IMU sample)", feed.acc_scale);
+    }
+    const Eigen::Vector3d gyro = feed.ang_scale * Eigen::Vector3d(msg.angular_velocity.x,
+        msg.angular_velocity.y, msg.angular_velocity.z);
+    feed.imu_rate->on_imu(
+      msg.header.stamp.sec + msg.header.stamp.nanosec / 1e9 + imu_time_offset,
+      feed.acc_scale * acc, gyro);
   }
 
   static void handle_imu(

@@ -99,6 +99,7 @@ Lifecycle: configure fails and leaves the node unconfigured on a missing config 
 | `/initialpose` (in) | `geometry_msgs/PoseWithCovarianceStamped` | Base pose in the map frame. Applied as given, or refined by the [yaw search](#initial-pose-yaw-search) when it is enabled. The stamp is frame time (cloud header + `glim_ros.points_time_offset`), the time base of `~/pose`, TF and RViz `now()`; it is not shifted, so a client with a raw cloud header stamp adds the offset itself |
 | `~/pose` | `geometry_msgs/PoseWithCovarianceStamped` | Base pose in the map frame, LiDAR rate. Covariance: zero (not estimated) unless [configured](#pose-and-twist-covariance) |
 | `~/odometry` | `nav_msgs/Odometry` | Pose and twist of the base. Covariances as for `~/pose` (twist: `twist_covariance_diagonal`) |
+| `~/odometry_imu` | `nav_msgs/Odometry` | Only with `publish_odometry_imu` (off by default; [IMU-rate odometry](#imu-rate-odometry)): the pose and twist of the base at IMU rate, predicted from the newest estimate. Same frames, covariances and twist definition as `~/odometry` |
 | `~/map` | `sensor_msgs/PointCloud2` | The loaded map in the map frame, published once, latched (reliable, transient local). One centroid per `map_cloud_voxel` (0.5 m) voxel; `publish_map: false` turns it off. Built once (R1: at node start, R2: at configure) at 12 bytes per point; with `map_cloud_voxel: 0` a map above 10 million points gets a warning, and a cloud above 1 GiB is not published |
 | `~/aligned_points` | `sensor_msgs/PointCloud2` | The current scan (deskewed) in the map frame, stamped with the frame, for each published `~/pose`; nothing in LOST. Sensor data QoS. Built only while the topic has a subscriber. `aligned_points_voxel` (0: every point) keeps one centroid per voxel; `publish_aligned_points: false` turns it off |
 | `~/status` | `glim_localization_msgs/LocalizationStatus` | State, inlier ratio, tiles, map factors, residual, processing time, reset count and reason, result of the initial pose search. While frames are dropped because the IMU data has a gap in their scan before the first pose, one message per dropped frame with `first_pose_wait_drops` above 0; its stamp is that of the dropped frame, not of a pose |
@@ -135,6 +136,27 @@ Only the diagonal is set (indices 0, 7, 14, 21, 28, 35 of the row-major 6x6 matr
 
 > [!WARNING]
 > These are tuning values you choose, not an estimate: they do not depend on the scene, the map, the inlier ratio or the geometry of the scan, and none is measured. The package ships zeros. A covariance estimated from the smoother, and degenerate directions, are not implemented.
+
+## IMU-rate odometry
+
+`publish_odometry_imu` in `localization_ros` (default `false`) adds `~/odometry_imu` in every `tf_mode`: one `nav_msgs/Odometry` per accepted IMU sample, from the newest estimate integrated forward with the raw IMU samples (the same propagation as the core's IMU gap handling), in the map frame, with the frame and twist definitions of `~/odometry`. In `internal_odom` it also sends `odom->base_link` at that rate. Stamps are the IMU sample stamps (header + `glim_ros.imu_time_offset`), strictly increasing. With the key off, the topic does not exist and nothing else changes.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `publish_odometry_imu` | `false` | The output above |
+| `odometry_imu_max_propagation` | `0.5` | [s] The output stops when the newest sample is further than this after the newest estimate. Finite, above 0 and at most 2 (the buffer length), otherwise the start fails (R2: at configure); read only while the key is on |
+
+Gravity (9.81), the largest gap between samples (0.05 s) and the buffer (2 s) are fixed. The unit of the acceleration follows `glim_ros.acc_scale` (0: detected from the first sample, as GLIM does) and `glim_ros.ang_scale`.
+
+- **Replace, not both.** With the key on in `internal_odom`, the LiDAR-rate `odom->base_link` is not sent at all; the IMU-rate one is the only writer. A transform stamped at a frame would be older than the IMU-rate ones already sent, and inserting a corrected pose into a history of predictions makes a spike. There is no fallback to the LiDAR-rate transform when the IMU stream is silent. `map->odom` stays at its own rate and `map_odom_transform_tolerance` applies to it only.
+- **What it equals.** `map->odom * odom->base_link` equals the pose of `~/odometry_imu` at every sample. It equals `~/pose` at a frame stamp only up to the prediction error, because a stream that went out in real time is not rewritten when the correction arrives later.
+- **The step.** Each correction moves the output by the prediction error of the last latency plus one period. It is not smoothed. An external reset does not step `odom->base_link` (more than one sample of motion).
+- **When it is silent.** Not before the first frame; not across an IMU gap above 0.05 s or when the newest sample is more than `odometry_imu_max_propagation` after the estimate (it resumes at the next frame); not after a status whose `reset_count` changed, until the next frame; not in LOST for `~/odometry_imu` (`odom->base_link` continues). The covariance is that of `~/odometry` (scaled in INITIALIZING and DEGRADED) and does not grow with the horizon.
+- **R1.** The extension feeds the samples from its own IMU subscription (best effort, depth 10): a missed sample is an IMU gap for this output only when the interval between the samples it did receive is above 0.05 s (at 100 Hz, one missed sample is 0.02 s). Under load the more likely cause of silence is the `odometry_imu_max_propagation` expiry, when the estimate arrives more than that late. Under `glim_rosbag` the IMU stream runs ahead of the estimate, so the output appears only while the estimate is within `odometry_imu_max_propagation`; it is meant for the live node. R2 feeds it from the IMU subscription of the node.
+- **Tolerance.** With the key on, set `map_odom_transform_tolerance` above the latency of a frame plus one LiDAR period; otherwise a lookup of `map->base` at time 0 stays at the stamp of the last frame, not at the newest IMU-rate `odom->base_link` ([the research on #233](https://github.com/atinfinity/glim_localization/issues/233#issuecomment-7429342274)).
+
+> [!NOTE]
+> Tested on synthetic data only ([progress entry](progress/2026-12-05-odometry-imu-topic.md)).
 
 ## Post-dating map->odom
 

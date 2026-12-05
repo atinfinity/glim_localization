@@ -85,6 +85,18 @@ LocalizationPublisherParams read_publisher_params(const glim::Config & config)
   {
     throw std::invalid_argument("map_odom_transform_tolerance must be finite and not negative");
   }
+  params.publish_odometry_imu = config.param<bool>(section, "publish_odometry_imu",
+      params.publish_odometry_imu);
+  params.odometry_imu_max_propagation = config.param<double>(section,
+      "odometry_imu_max_propagation", params.odometry_imu_max_propagation);
+  // Also checked in the ImuRateOdometry constructor; here so that R2 fails at configure. Only
+  // while the output is on: a bad value of a key that is off is not read
+  if (params.publish_odometry_imu &&
+    !(std::isfinite(params.odometry_imu_max_propagation) &&
+    params.odometry_imu_max_propagation > 0.0 && params.odometry_imu_max_propagation <= 2.0))
+  {
+    throw std::invalid_argument("odometry_imu_max_propagation must be in (0, 2] seconds");
+  }
   params.T_base_imu = parse_pose7(config.param<std::vector<double>>(section, "T_base_imu",
       {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0}), "T_base_imu");
   return params;

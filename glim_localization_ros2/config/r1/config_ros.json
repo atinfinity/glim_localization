@@ -58,6 +58,14 @@
   //                             late, and after the localizer stops map->base keeps following odom up to that long
   //                             (TF never reports the stop; ~/status does). A negative or a non-finite value is an
   //                             error
+  // publish_odometry_imu      : true publishes ~/odometry_imu (nav_msgs/Odometry, map -> base, one message per IMU
+  //                             sample) and, in tf_mode internal_odom, sends odom->base at IMU rate instead of at LiDAR
+  //                             rate (never both). An open-loop prediction from the newest estimate: it steps at each
+  //                             correction (not smoothed), stops across an IMU gap and when the estimate is older than
+  //                             odometry_imu_max_propagation, and its covariance does not grow with the horizon.
+  //                             Default false: no topic, nothing changes. See docs/ros2.md
+  // odometry_imu_max_propagation : [s, in (0, 2]] longest prediction past the newest estimate. Default 0.5. Read only
+  //                             when publish_odometry_imu is true; outside the range is then an error
   // max_init_pose_lead : an /initialpose stamped more than this [s] ahead of the newest IMU sample the extension has
   //                      received (a second subscription on glim_ros.imu_topic, depth 10) is applied at the next frame
   //                      instead, with a warning: its clock differs, for example a bag played without --clock under an
@@ -86,6 +94,8 @@
     "twist_covariance_diagonal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     "degraded_covariance_scale": 1.0,
     "map_odom_transform_tolerance": 0.0,
+    "publish_odometry_imu": false,
+    "odometry_imu_max_propagation": 0.5,
     "max_init_pose_lead": 60.0,
     "wheel_odom_topic": "",
     "wheel_odom_child_frame_id": "base_link",
