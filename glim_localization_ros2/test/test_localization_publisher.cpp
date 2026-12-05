@@ -1608,6 +1608,12 @@ TEST(LocalizationPublisher, OdometryImuKeysAreReadFromTheConfig) {
     "\"publish_odometry_imu\": true, \"odometry_imu_max_propagation\": 1.5"));
   EXPECT_TRUE(params.publish_odometry_imu);
   EXPECT_EQ(params.odometry_imu_max_propagation, 1.5);
+  // 2.0 is the upper end of the accepted range
+  EXPECT_EQ(
+    glim_localization_ros2::read_publisher_params(
+      config_for("odometry_imu_edge.json",
+      "\"publish_odometry_imu\": true, \"odometry_imu_max_propagation\": 2.0")
+    ).odometry_imu_max_propagation, 2.0);
 
   for (const char * value : {"0", "-1", "2.5"}) {
     EXPECT_THROW(

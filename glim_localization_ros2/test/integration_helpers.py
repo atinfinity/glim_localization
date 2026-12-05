@@ -232,3 +232,41 @@ def imu_rate_problems(
         f'{len(window)} ~/odometry_imu and {len(tf_window)} odom->{base} against {frames} '
         f'~/odometry in {after:.2f}..{before:.2f}; {compared} compared with ~/pose, worst '
         f'{worst_t:.5f} m {worst_r:.4f} deg (bound {max_m} m {max_deg} deg)')
+
+
+def imu_step_report(odometry, odometry_imu, after, before, neighbours=5):
+    """
+    Return a one-line description of the steps of ~/odometry_imu; nothing is asserted.
+
+    The step of a sample is its translation from the previous sample; its neighbouring motion is
+    the median step of the neighbours samples on each side. The largest step and the largest ratio
+    (step over neighbouring motion) are given with their time after the newest ~/odometry stamp,
+    which is where a correction by a new frame shows.
+    """
+    window = [m for m in odometry_imu if after * NS <= stamp_ns(m.header.stamp) <= before * NS]
+    frame_ns = sorted(stamp_ns(m.header.stamp) for m in odometry)
+    steps = []
+    for a, b in zip(window, window[1:]):
+        (ta, qa), (tb, qb) = _pose_parts(a), _pose_parts(b)
+        steps.append((math.dist(ta, tb), rot_angle_deg(qa, qb), stamp_ns(b.header.stamp)))
+    if len(steps) < 2 * neighbours + 1:
+        return 'too few ~/odometry_imu messages for the step report'
+
+    def median(values):
+        values = sorted(values)
+        return values[len(values) // 2]
+
+    best = None
+    for i in range(neighbours, len(steps) - neighbours):
+        around = steps[i - neighbours:i] + steps[i + 1:i + 1 + neighbours]
+        near = median([x[0] for x in around])
+        ratio = steps[i][0] / near if near > 0 else float('inf')
+        since = steps[i][2] - max((f for f in frame_ns if f <= steps[i][2]), default=0)
+        if best is None or ratio > best[0]:
+            best = (ratio, steps[i][0], near, steps[i][1], since / 1e6)
+    biggest = max(steps)
+    return (
+        f'step between samples: median {median([x[0] for x in steps]) * 1000:.3f} mm, largest '
+        f'{biggest[0] * 1000:.3f} mm ({biggest[1]:.4f} deg); largest step over its neighbours: '
+        f'{best[1] * 1000:.3f} mm against {best[2] * 1000:.3f} mm (x{best[0]:.2f}, '
+        f'{best[3]:.4f} deg, {best[4]:.0f} ms after the newest ~/odometry stamp)')

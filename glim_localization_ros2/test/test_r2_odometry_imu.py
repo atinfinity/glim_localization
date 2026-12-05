@@ -119,6 +119,8 @@ class TestR2OdometryImu(unittest.TestCase):
             c.poses, self.odometry, self.odometry_imu, c.transforms, after, before,
             MAX_TRANS_M, MAX_ROT_DEG)
         print('ODOMETRY_IMU: ' + description)
+        print('ODOMETRY_IMU_STEP: ' + integration_helpers.imu_step_report(
+            self.odometry, self.odometry_imu, after, before))
         self.assertEqual(problems, [], f'{"; ".join(problems)} ({description})')
         self.assertTrue(c.transition(Transition.TRANSITION_DEACTIVATE))
 

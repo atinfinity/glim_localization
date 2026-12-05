@@ -736,11 +736,12 @@ private:
       RCLCPP_WARN(get_logger(), "skip an invalid IMU sample (stamp=%f)", stamp);
       return;
     }
-    async_odometry_->insert_imu(stamp, acc_scale_ * acc, angular_vel);
+    const Eigen::Vector3d linear_acc = acc_scale_ * acc;
+    async_odometry_->insert_imu(stamp, linear_acc, angular_vel);
     // From this thread, not from the odometry thread: that one is busy for a whole frame, so its
     // samples would come in bursts. Takes only the lock of the IMU-rate output
     if (imu_rate_) {
-      imu_rate_->on_imu(stamp, acc_scale_ * acc, angular_vel);
+      imu_rate_->on_imu(stamp, linear_acc, angular_vel);
     }
   }
 

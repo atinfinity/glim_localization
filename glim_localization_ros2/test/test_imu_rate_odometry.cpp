@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <string>
@@ -660,6 +661,36 @@ TEST(ImuRateOdometry, TwoThreadsKeepStampsIncreasing)
   for (size_t i = 1; i < tfs.size(); ++i) {
     EXPECT_GT(key(tfs[i].header.stamp), key(tfs[i - 1].header.stamp)) << i;
   }
+}
+
+// 12. Cost of one on_imu call that publishes (the topic and odom->base), printed, not asserted.
+// 100 blocks of 40 samples, each after a correction (so that the output stays on); the observer
+// is spun between the blocks, outside the timing
+TEST(ImuRateOdometry, PerSampleCostIsPrinted)
+{
+  Fixture f(base_params());
+  std::vector<double> ns;
+  for (int block = 0; block < 100; ++block) {
+    const double origin = kT0 + block * 0.4;
+    correct_moving(*f.odom, origin, 0.0, StatusMsg::TRACKING, false);
+    for (int k = 1; k <= 40; ++k) {
+      const auto t0 = std::chrono::steady_clock::now();
+      const bool published = f.odom->on_imu(origin + k * kDt, kRestAcc, Eigen::Vector3d::Zero());
+      const auto t1 = std::chrono::steady_clock::now();
+      EXPECT_TRUE(published);
+      ns.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count());
+    }
+    f.spin_for(20ms);
+  }
+  std::sort(ns.begin(), ns.end());
+  double sum = 0.0;
+  for (const double v : ns) {
+    sum += v;
+  }
+  std::printf(
+    "IMU_RATE_COST: on_imu with publishing, %zu calls: mean %.1f us, median %.1f us, p95 %.1f us, "
+    "p99 %.1f us, max %.1f us\n", ns.size(), sum / ns.size() / 1e3, ns[ns.size() / 2] / 1e3,
+    ns[ns.size() * 95 / 100] / 1e3, ns[ns.size() * 99 / 100] / 1e3, ns.back() / 1e3);
 }
 
 namespace
