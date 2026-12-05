@@ -59,6 +59,21 @@ The step-by-step guide, including real bags and setting the initial pose, is [do
 
 Whether to load a GLIM dump or a point cloud (PCD or PLY) map, and which one to keep, is in [Which map to keep](docs/getting_started.md#which-map-to-keep).
 
+## Benchmark example
+
+One example from the [Benchmark](docs/benchmark.md) page: the ROS 2 node (R2) against [lidar_localization_ros2](https://github.com/rsasaki0109/lidar_localization_ros2) (NDT) on the Gazebo bag of [Simulation evaluation](docs/sim_eval.md), with the same map and initial pose, `ros2 bag play` at 1x, and the median of three runs per method.
+
+<img src="docs/media/benchmark_gazebo.svg" width="760" alt="Bar charts per method on the Gazebo bag. Latency median: glim_localization 40.3 ms (p95 44.2), with the GPU odometry 23.6 ms (p95 26.5), NDT with IMU 19.5 ms (p95 22.1), NDT without IMU 18.0 ms (p95 22.6). ATE translation RMSE: 3.5, 3.5, 13.5 and 13.0 mm">
+
+| Method | ATE trans RMSE [mm] | Latency median / p95 [ms] | CPU per scan [ms] | Peak RSS [MiB] |
+|---|---:|---:|---:|---:|
+| glim_localization | 3.5 | 40.3 / 44.2 | 124.3 | 805 |
+| glim_localization (GPU) | 3.5 | 23.6 / 26.5 | 104.4 | 450 |
+| lidar_localization_ros2 NDT (IMU, default) | 13.5 | 19.5 / 22.1 | 143.9 | 97 |
+
+> [!NOTE]
+> This is the easy case: a simulated bag with almost noise-free scans, slow planar motion, a map that matches the scene exactly, and the ground truth as the initial pose. It says little about real data. Each method runs with its own defaults. The rows were measured on one host (Intel i7-9800X, Docker, amd64); only the GPU row used the GPU (an RTX 2080 Ti). With the CPU odometry, glim_localization's memory still grows during the 60 s bag and had not settled; with the GPU odometry its host memory is 443 to 446 MiB after 15 s and 440 to 450 MiB at the end (the 222 MiB on the GPU not included), and the CPU time per scan does not include the work on the GPU. The other conditions (changed maps, a map built by GLIM, fast rotation, a wrong initial pose), every column and every caveat are on the [Benchmark](docs/benchmark.md) page.
+
 ## Documentation
 
 The pages below are also published as a project site: <https://atinfinity.github.io/glim_localization/>.
