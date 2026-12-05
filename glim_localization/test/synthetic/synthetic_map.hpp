@@ -19,6 +19,11 @@ struct SyntheticMapParams {
   Eigen::Vector3d world_offset = Eigen::Vector3d::Zero();  // Added to every origin
   // Add walls across the corridor. Without them, translation along x is only weakly observable.
   bool cross_walls = false;
+  // The asymmetric scene of the relocalizer rule (docs/progress/2026-12-05-relocalizer-rule.md): side walls at
+  // y = +5 and -8, boxes of non-repeating size at irregular x on both sides of the path, and one side branch through
+  // the y = -8 wall. It replaces the pillars, the low boxes and the cross walls (cross_walls is ignored). Off keeps
+  // the corridor above unchanged.
+  bool asymmetric = false;
 };
 
 struct SyntheticSubmapTruth {

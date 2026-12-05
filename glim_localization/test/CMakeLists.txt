@@ -21,6 +21,7 @@ add_library(glim_localization_synthetic STATIC
   synthetic/synthetic_map.cpp
   synthetic/synthetic_replay.cpp
   synthetic/synthetic_sensor.cpp
+  synthetic/scene_gate.cpp
 )
 target_include_directories(glim_localization_synthetic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(glim_localization_synthetic PUBLIC glim_localization)
@@ -196,6 +197,20 @@ gtest_discover_tests(test_synthetic_replay PROPERTIES TIMEOUT 120)
 # Writes a synthetic map and replay dataset for the end-to-end check. Not installed.
 add_executable(synthetic_replay_dataset synthetic_replay_dataset.cpp)
 target_link_libraries(synthetic_replay_dataset PRIVATE glim_localization_synthetic)
+
+# The scene gate of the relocalizer rule (docs/progress/2026-12-05-relocalizer-rule.md). A tool, run by hand: the
+# ctest below covers it on one frame and one hint only.
+add_executable(scene_gate scene_gate_tool.cpp)
+target_link_libraries(scene_gate PRIVATE glim_localization_synthetic)
+
+add_executable(test_scene_gate test_scene_gate.cpp)
+target_compile_definitions(test_scene_gate PRIVATE
+  SCENE_GATE_PATH="$<TARGET_FILE:scene_gate>"
+  GLIM_LOCALIZATION_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config"
+)
+target_link_libraries(test_scene_gate PRIVATE glim_localization_synthetic GTest::gtest_main)
+add_dependencies(test_scene_gate scene_gate)
+gtest_discover_tests(test_scene_gate PROPERTIES TIMEOUT 300)
 
 add_executable(test_replay_runner test_replay_runner.cpp)
 target_compile_definitions(test_replay_runner PRIVATE
