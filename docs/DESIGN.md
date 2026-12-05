@@ -199,7 +199,7 @@ LOST stays final until an external initialization, and there is no automatic rec
 
 The threshold of 5 consecutive rejected IMU stamps (not finite, or not newer than the last accepted one) stays. No stored real stream has a rejected stamp, so there is no data to set it from. In the ROS node, `TimeKeeper` drops older stamps before the gate, so the gate there normally sees only equal or non-finite stamps (after a non-finite stamp, older ones can reach it); for direct core users the gate also sees a late batch of older stamps. Trigger to change it: a recording or report with 2 or more consecutive rejected IMU stamps, or a LOST from this path. Then take a histogram of the run lengths on that data and set N to the longest benign run + 1.
 
-The real-data run with injected holes is set by the [rule "real-gap"](https://github.com/atinfinity/glim_localization/issues/8#issuecomment-7439809894), fixed before the run. Its result is pending; it will be recorded in a later entry ([entry](progress/2026-12-05-imu-gap-operator-table.md)).
+The real-data run with injected holes is set by the [rule "real-gap"](https://github.com/atinfinity/glim_localization/issues/8#issuecomment-7439809894), fixed before the run. All five cases passed ([result](progress/2026-12-06-imu-gap-real-result.md)).
 
 ### 5.5 Configuration (example)
 
