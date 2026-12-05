@@ -86,7 +86,8 @@ int32 wheel_gated
 int32 wheel_readmitted
 int32 wheel_missing
 int32 first_pose_wait_drops
-float64 pose_age'
+float64 pose_age
+int32 input_backlog_drops'
 [[ "${status_api}" == "${expected_status}" ]] || fail "LocalizationStatus changed:
 $(diff <(echo "${expected_status}") <(echo "${status_api}") || true)"
 initialize_api="$(show_api glim_localization_msgs/srv/Initialize)" || fail "cannot show Initialize"
@@ -180,6 +181,7 @@ status.init_search_candidates = 1
 status.init_search_candidates_total = 24
 status.init_search_runner_up_score = 0.85
 status.pose_age = float('nan')
+status.input_backlog_drops = 7
 request = Initialize.Request()
 request.global_search = True
 request.pose.pose.pose.position.x = 1.0
@@ -194,7 +196,7 @@ assert status_copy.state == 2 and status_copy.last_reset_reason == 1
 assert abs(status_copy.processing_time - 0.02) < 1e-12
 assert status_copy.init_search == 2 and status_copy.init_search_candidates == 1
 assert status_copy.init_search_candidates_total == 24 and status_copy.init_search_runner_up_score == 0.85
-assert math.isnan(status_copy.pose_age)
+assert math.isnan(status_copy.pose_age) and status_copy.input_backlog_drops == 7
 request_copy = deserialize_message(serialize_message(request), Initialize.Request)
 assert request_copy.global_search is True and request_copy.pose.pose.pose.position.x == 1.0
 response_copy = deserialize_message(serialize_message(response), Initialize.Response)

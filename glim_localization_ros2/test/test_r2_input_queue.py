@@ -20,7 +20,8 @@ the bag played faster than real time, the odometry cannot keep up, so the node d
 not asserted: with many frames dropped it depends on how many, and so on the speed of the host.
 A pose stamped far ahead of the newest point cloud (another clock) is rejected by ~/initialize.
 A pose accepted before the first cloud is forgotten when a later pose replaces it (no error at the
-first cloud). Assertions are on counts and messages, not on timing.
+first cloud). ~/status input_backlog_drops follows the dropped frames. Assertions are on counts and
+messages, not on timing.
 """
 import os
 import re
@@ -152,10 +153,20 @@ class TestR2InputQueue(unittest.TestCase):
 
         # The summary at deactivate counts the frames dropped by the backlog (at least one)
         n_poses = len(c.poses)
+        # ~/status carries the count: it never goes down while active, it is above 0 once frames
+        # were dropped, and the summary at deactivate (below) is the final value, so no status
+        # exceeds it
+        seen = [s.input_backlog_drops for s in c.statuses]
+        self.assertTrue(seen, 'no status')
+        self.assertEqual(seen, sorted(seen), 'input_backlog_drops went down')
+        self.assertGreater(seen[-1], 0, 'no status reports the dropped frames')
         self.assertTrue(c.transition(Transition.TRANSITION_DEACTIVATE))
         proc_output.assertWaitFor(
             expected_output=re.compile(r'stale, [1-9]\d* by the input backlog'),
             process=proc, timeout=10, stream='stderr')
+        log = ''.join(io.text.decode(errors='replace') for io in proc_output[proc])
+        final = int(re.findall(r'(\d+) by the input backlog', log)[-1])
+        self.assertLessEqual(seen[-1], final)
         print(f'R2 input queue: {n_poses} poses')
 
 

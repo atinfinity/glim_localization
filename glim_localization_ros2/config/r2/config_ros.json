@@ -37,6 +37,10 @@
   //                             wx, wy, wz [rad^2/s^2]
   // degraded_covariance_scale : factor (>= 1) on both diagonals while the state is INITIALIZING or DEGRADED; TRACKING
   //                             is not scaled. Default 1 (no change)
+  // pose_age_warn             : [s, >= 0] /diagnostics is WARN while pose_age_max (the largest pose age since the
+  //                             previous /diagnostics message, see ~/status pose_age) is above it; it never lowers the
+  //                             level of the state. Default 0: no level from the age, nothing changes. Not set by a
+  //                             value that fits one machine: take it from the latency you can accept (docs/ros2.md)
   // map_odom_transform_tolerance : [s, >= 0] added to the stamp of the map->odom transform only (tf_mode internal_odom
   //                             and external_odom); odom->base, ~/pose, ~/odometry and ~/status keep the frame stamp.
   //                             Default 0: stamped with the frame. A consumer that looks the transform up at the
@@ -66,6 +70,7 @@
     "base_frame_id": "base_link",
     "T_base_imu": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
     "diagnostics_period": 1.0,
+    "pose_age_warn": 0.0,
     "publish_map": true,
     "map_cloud_voxel": 0.5,
     "publish_aligned_points": true,

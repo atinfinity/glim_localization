@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -821,6 +822,95 @@ TEST(LocalizationPublisher, PoseAgeMaxCoversTheFramesSinceThePreviousDiagnostics
   EXPECT_NEAR(fixture.statuses[2].pose_age, 0.4, 1e-6);
 }
 
+// The count of frames the node's input queue dropped is read at each status: it reaches
+// ~/status and /diagnostics as it grows, and is 0 when the node gives no source (R1).
+TEST(LocalizationPublisher, InputBacklogDropsFollowTheCounterOfTheNode) {
+  std::atomic<size_t> drops{0};
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  params.input_backlog_drops = [&drops] {return drops.load();};
+  Fixture fixture(params, "publisher_input_drops");
+  fixture.wait_for_discovery(1);
+
+  const std::vector<size_t> counts = {0, 1, 4};
+  for (size_t i = 0; i < counts.size(); ++i) {
+    drops = counts[i];
+    fixture.publisher->on_status(frame_status(static_cast<int>(i), LocalizationState::TRACKING));
+    ASSERT_TRUE(fixture.spin_until([&] {
+        return fixture.statuses.size() > i && fixture.diagnostics.size() > i;
+      }));
+  }
+  for (size_t i = 0; i < counts.size(); ++i) {
+    EXPECT_EQ(fixture.statuses[i].input_backlog_drops, static_cast<int32_t>(counts[i])) << i;
+    EXPECT_EQ(diagnostic_values(fixture.diagnostics[i]).at("input_backlog_drops"),
+      std::to_string(counts[i])) << i;
+  }
+}
+
+TEST(LocalizationPublisher, InputBacklogDropsAreZeroWithoutASource) {
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  Fixture fixture(params, "publisher_no_input_drops");
+  fixture.wait_for_discovery(1);
+  fixture.publisher->on_status(frame_status(0, LocalizationState::TRACKING));
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= 1 && fixture.diagnostics.size() >= 1;
+    }));
+  EXPECT_EQ(fixture.statuses[0].input_backlog_drops, 0);
+  EXPECT_EQ(diagnostic_values(fixture.diagnostics[0]).at("input_backlog_drops"), "0");
+}
+
+// pose_age_warn: with a threshold, a pose age above it makes /diagnostics WARN (also when the age
+// is only in pose_age_max of a throttled period); the level of the state is never lowered. With 0
+// (the default) the age has no level.
+TEST(LocalizationPublisher, PoseAgeWarnRaisesTheDiagnosticsLevelOnlyWhenSet) {
+  using diagnostic_msgs::msg::DiagnosticStatus;
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  params.pose_age_warn = 0.5;
+  Fixture fixture(params, "publisher_pose_age_warn", sim_time_options());
+  SimClock clock(fixture);
+  ASSERT_TRUE(clock.wait_for_subscriber());
+  fixture.wait_for_discovery(1);
+
+  // age, state, expected level
+  struct Case {double age; LocalizationState state; uint8_t level;};
+  const std::vector<Case> cases = {
+    {0.3, LocalizationState::TRACKING, DiagnosticStatus::OK},
+    {0.7, LocalizationState::TRACKING, DiagnosticStatus::WARN},
+    {0.2, LocalizationState::TRACKING, DiagnosticStatus::OK},
+    {0.7, LocalizationState::DEGRADED, DiagnosticStatus::WARN},
+    {0.7, LocalizationState::LOST, DiagnosticStatus::ERROR}};
+  for (size_t i = 0; i < cases.size(); ++i) {
+    const double now = 100.0 + static_cast<double>(i);
+    ASSERT_TRUE(clock.set(now));
+    fixture.feed(make_frame_at(now - cases[i].age, make_pose(now, 0.0, 0.0)), cases[i].state);
+    ASSERT_TRUE(fixture.spin_until([&] {return fixture.diagnostics.size() > i;})) << i;
+  }
+  for (size_t i = 0; i < cases.size(); ++i) {
+    EXPECT_EQ(fixture.diagnostics[i].status.at(0).level, cases[i].level) << "case " << i;
+  }
+  EXPECT_NE(fixture.diagnostics[1].status[0].message.find("pose_age_warn"), std::string::npos);
+  EXPECT_EQ(fixture.diagnostics[0].status[0].message.find("pose_age_warn"), std::string::npos);
+}
+
+TEST(LocalizationPublisher, PoseAgeHasNoLevelByDefault) {
+  using diagnostic_msgs::msg::DiagnosticStatus;
+  LocalizationPublisherParams params;
+  EXPECT_EQ(params.pose_age_warn, 0.0);
+  params.diagnostics_period = 0.0;
+  Fixture fixture(params, "publisher_pose_age_no_level", sim_time_options());
+  SimClock clock(fixture);
+  ASSERT_TRUE(clock.wait_for_subscriber());
+  fixture.wait_for_discovery(1);
+  ASSERT_TRUE(clock.set(500.0));
+  fixture.feed(make_frame_at(100.0, make_pose(0.0, 0.0, 0.0)));  // 400 s old
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.diagnostics.size() >= 1;}));
+  EXPECT_NEAR(fixture.statuses[0].pose_age, 400.0, 1e-6);
+  EXPECT_EQ(fixture.diagnostics[0].status.at(0).level, DiagnosticStatus::OK);
+  EXPECT_EQ(fixture.diagnostics[0].status[0].message.find("pose_age_warn"), std::string::npos);
+}
+
 // The result of the initial pose search reaches the status message and the diagnostics.
 TEST(LocalizationPublisher, InitSearchResultIsReported) {
   LocalizationPublisherParams params;
@@ -1601,6 +1691,36 @@ TEST(LocalizationPublisher, AlignedPointsKeysAreReadFromTheConfig) {
   EXPECT_THROW(
     glim_localization_ros2::read_publisher_params(
       config_for("aligned_points_negative.json", "\"aligned_points_voxel\": -1")),
+    std::invalid_argument);
+}
+
+TEST(LocalizationPublisher, NegativeOrNonFinitePoseAgeWarnIsRejected) {
+  for (const double bad : {-0.1, std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::quiet_NaN()})
+  {
+    LocalizationPublisherParams params;
+    params.pose_age_warn = bad;
+    auto node = std::make_shared<rclcpp::Node>("publisher_bad_pose_age_warn");
+    EXPECT_THROW(LocalizationPublisher(*node, params), std::invalid_argument) << bad;
+  }
+}
+
+TEST(LocalizationPublisher, PoseAgeWarnIsReadFromTheConfigAndOffByDefault) {
+  const auto config_for = [](const std::string & name, const std::string & section) {
+      const std::string path = testing::TempDir() + name;
+      std::ofstream(path) << "{\"localization_ros\": {" << section << "}}";
+      return glim::Config(path);
+    };
+  EXPECT_EQ(
+    glim_localization_ros2::read_publisher_params(
+      config_for("pose_age_warn_default.json", "\"diagnostics_period\": 1.0")).pose_age_warn,
+    0.0);
+  EXPECT_DOUBLE_EQ(
+    glim_localization_ros2::read_publisher_params(
+      config_for("pose_age_warn_set.json", "\"pose_age_warn\": 0.4")).pose_age_warn, 0.4);
+  EXPECT_THROW(
+    glim_localization_ros2::read_publisher_params(
+      config_for("pose_age_warn_negative.json", "\"pose_age_warn\": -1")),
     std::invalid_argument);
 }
 
