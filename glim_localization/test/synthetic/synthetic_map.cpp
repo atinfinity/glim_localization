@@ -40,6 +40,17 @@ constexpr double kCrossWallLength = 2.5;  // Leaves the sensor path (|y| <= 1 m)
 // a plane at the wall center, which biases VGICP along x by up to 0.3 m.
 constexpr double kCrossWallThickness = 0.05;
 
+// Asymmetric scene (SyntheticMapParams::asymmetric). Side walls at different distances from the path, so that a pose
+// turned by 180 deg sees them swapped; boxes whose sizes and spacing come from Weyl sequences of irrational steps,
+// so that no two are alike and no spacing repeats; one side branch through the far wall.
+constexpr double kAsymWallPositiveY = 5.0;
+constexpr double kAsymWallNegativeY = -8.0;
+constexpr double kAsymBranchXMin = 19.0;  // Seen from the trajectory (x from 5 to 25)
+constexpr double kAsymBranchXMax = 22.5;
+constexpr double kAsymBranchEndY = -13.0;  // Within submap_radius of the submap origin at x = 20
+constexpr double kAsymPathClearance = 1.8;  // No box within this |y|: the sensor weaves within |y| <= 1 m
+constexpr double kAsymWallGap = 0.3;        // Between a box and the wall behind it
+
 void add_box_surface(PointVector& points, const Eigen::Vector3d& min, const Eigen::Vector3d& max, double step) {
   const auto samples = [step](double lo, double hi) {
     return std::max(2, static_cast<int>(std::ceil((hi - lo) / step)) + 1);
@@ -91,7 +102,110 @@ std::vector<SceneBox> scene_obstacles(const SyntheticMapParams& params) {
   return boxes;
 }
 
+double fractional(double v) {
+  return v - std::floor(v);
+}
+
+// Points on an axis-aligned rectangle (a SceneBox with one zero extent) at the given interval, each once.
+void add_rectangle(PointVector& points, const SceneBox& rect, double step) {
+  const Eigen::Vector3d extent = rect.max - rect.min;
+  int flat = 0;
+  extent.minCoeff(&flat);
+  const int u = (flat + 1) % 3;
+  const int v = (flat + 2) % 3;
+  const int nu = static_cast<int>(std::floor(extent[u] / step + 1e-9)) + 1;
+  const int nv = static_cast<int>(std::floor(extent[v] / step + 1e-9)) + 1;
+  for (int i = 0; i < nu; i++) {
+    for (int j = 0; j < nv; j++) {
+      Eigen::Vector4d p(0.0, 0.0, 0.0, 1.0);
+      p[flat] = rect.min[flat];
+      p[u] = rect.min[u] + i * step;
+      p[v] = rect.min[v] + j * step;
+      points.push_back(p);
+    }
+  }
+}
+
+// Floor, side walls and the side branch of the asymmetric scene, as rectangles.
+std::vector<SceneBox> asymmetric_structure(const SyntheticMapParams& params) {
+  const double x_min = -kMargin;
+  const double x_max = (params.num_submaps - 1) * params.submap_spacing + kMargin;
+  const double y_pos = kAsymWallPositiveY;
+  const double y_neg = kAsymWallNegativeY;
+  std::vector<SceneBox> rects;
+  rects.push_back({Eigen::Vector3d(x_min, y_neg, 0.0), Eigen::Vector3d(x_max, y_pos, 0.0)});
+  rects.push_back({Eigen::Vector3d(x_min, y_pos, 0.0), Eigen::Vector3d(x_max, y_pos, kHeight)});
+  if (x_max <= kAsymBranchXMax) {
+    // Too short for the branch: a plain wall
+    rects.push_back({Eigen::Vector3d(x_min, y_neg, 0.0), Eigen::Vector3d(x_max, y_neg, kHeight)});
+    return rects;
+  }
+  const double bx0 = kAsymBranchXMin;
+  const double bx1 = kAsymBranchXMax;
+  const double by = kAsymBranchEndY;
+  rects.push_back({Eigen::Vector3d(x_min, y_neg, 0.0), Eigen::Vector3d(bx0, y_neg, kHeight)});
+  rects.push_back({Eigen::Vector3d(bx1, y_neg, 0.0), Eigen::Vector3d(x_max, y_neg, kHeight)});
+  rects.push_back({Eigen::Vector3d(bx0, by, 0.0), Eigen::Vector3d(bx1, y_neg, 0.0)});      // Branch floor
+  rects.push_back({Eigen::Vector3d(bx0, by, 0.0), Eigen::Vector3d(bx0, y_neg, kHeight)});  // Branch side walls
+  rects.push_back({Eigen::Vector3d(bx1, by, 0.0), Eigen::Vector3d(bx1, y_neg, kHeight)});
+  rects.push_back({Eigen::Vector3d(bx0, by, 0.0), Eigen::Vector3d(bx1, by, kHeight)});  // Branch end wall
+  return rects;
+}
+
+// Boxes of the asymmetric scene on both sides of the path, none in front of the branch.
+std::vector<SceneBox> asymmetric_obstacles(const SyntheticMapParams& params) {
+  const double x_min = -kMargin;
+  const double x_max = (params.num_submaps - 1) * params.submap_spacing + kMargin;
+  std::vector<SceneBox> boxes;
+  for (const int side : {1, -1}) {
+    const double phase = side > 0 ? 0.0 : 0.5;
+    const double wall = side > 0 ? kAsymWallPositiveY : -kAsymWallNegativeY;  // Distance of the wall from y = 0
+    const double max_depth = side > 0 ? 1.4 : 3.2;                             // The far side has more room
+    double x = x_min + (side > 0 ? 1.0 : 2.1);
+    for (int k = 1;; k++) {
+      const auto weyl = [k, phase](double alpha) { return fractional(alpha * k + phase); };
+      const double length = 0.5 + 2.0 * weyl(0.6180339887);
+      if (x + length > x_max - 1.0) {
+        break;
+      }
+      const double near = kAsymPathClearance + 0.9 * weyl(0.3166247904);
+      const double depth = std::min(0.5 + max_depth * weyl(0.4142135624), wall - kAsymWallGap - near);
+      const double height = 0.8 + 2.2 * weyl(0.7320508076);
+      const double gap = 0.8 + 2.2 * weyl(0.2360679775);
+      if (side < 0 && x < kAsymBranchXMax + 1.0 && x + length > kAsymBranchXMin - 1.0) {
+        x = kAsymBranchXMax + 1.0;  // Keep the branch opening in view
+        continue;
+      }
+      const double y0 = side > 0 ? near : -near - depth;
+      boxes.push_back({Eigen::Vector3d(x, y0, 0.0), Eigen::Vector3d(x + length, y0 + depth, height)});
+      x += length + gap;
+    }
+  }
+  return boxes;
+}
+
+PointVector make_asymmetric_scene(const SyntheticMapParams& params) {
+  const double step = params.point_spacing;
+  PointVector points;
+  for (const auto& rect : asymmetric_structure(params)) {
+    add_rectangle(points, rect, step);
+  }
+  for (const auto& box : asymmetric_obstacles(params)) {
+    add_box_surface(points, box.min, box.max, step);
+  }
+
+  std::mt19937 rng(params.seed);
+  std::normal_distribution<double> noise(0.0, params.noise_sigma);
+  for (auto& p : points) {
+    p.head<3>() += Eigen::Vector3d(noise(rng), noise(rng), noise(rng));
+  }
+  return points;
+}
+
 PointVector make_scene(const SyntheticMapParams& params) {
+  if (params.asymmetric) {
+    return make_asymmetric_scene(params);
+  }
   const double x_min = -kMargin;
   const double x_max = (params.num_submaps - 1) * params.submap_spacing + kMargin;
   const double step = params.point_spacing;
@@ -142,6 +256,12 @@ glim::EstimationFrame::Ptr make_origin_frame(int id, const Eigen::Isometry3d& T_
 }  // namespace
 
 std::vector<SceneBox> make_scene_boxes(const SyntheticMapParams& params) {
+  if (params.asymmetric) {
+    std::vector<SceneBox> boxes = asymmetric_structure(params);
+    const auto obstacles = asymmetric_obstacles(params);
+    boxes.insert(boxes.end(), obstacles.begin(), obstacles.end());
+    return boxes;
+  }
   const double x_min = -kMargin;
   const double x_max = (params.num_submaps - 1) * params.submap_spacing + kMargin;
 

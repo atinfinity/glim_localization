@@ -14,7 +14,8 @@ struct SceneBox {
   Eigen::Vector3d max;
 };
 
-/// Analytic geometry of the corridor sampled by write_synthetic_dump (floor, walls, pillars, boxes).
+/// Analytic geometry of the corridor sampled by write_synthetic_dump (floor, walls, pillars, boxes; with
+/// params.asymmetric the floor, the walls and the branch as rectangles, then the boxes).
 std::vector<SceneBox> make_scene_boxes(const SyntheticMapParams& params = SyntheticMapParams());
 
 }  // namespace glim_localization::test

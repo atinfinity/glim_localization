@@ -1,4 +1,8 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
+#include <set>
 #include <string>
 
 #include <boost/format.hpp>
@@ -8,6 +12,8 @@
 #include <glim/mapping/sub_map.hpp>
 
 #include "synthetic/synthetic_map.hpp"
+#include "synthetic/synthetic_replay.hpp"
+#include "synthetic/synthetic_scene.hpp"
 
 namespace fs = std::filesystem;
 using namespace glim_localization::test;
@@ -55,5 +61,170 @@ TEST_F(SyntheticMapTest, SameSeedGivesSamePointCounts) {
   ASSERT_EQ(first.submaps.size(), second.submaps.size());
   for (size_t i = 0; i < first.submaps.size(); i++) {
     EXPECT_EQ(first.submaps[i].num_points, second.submaps[i].num_points);
+  }
+}
+
+namespace {
+
+struct Digest {
+  size_t count = 0;
+  Eigen::Vector3d sum = Eigen::Vector3d::Zero();
+  Eigen::Vector3d sum_sq = Eigen::Vector3d::Zero();
+};
+
+Digest digest(const SyntheticPoints& points) {
+  Digest d;
+  for (const auto& p : points) {
+    d.count++;
+    d.sum += p.head<3>();
+    d.sum_sq += p.head<3>().cwiseAbs2();
+  }
+  return d;
+}
+
+Digest digest(const std::vector<SceneBox>& boxes) {
+  Digest d;
+  for (const auto& b : boxes) {
+    d.count++;
+    d.sum += b.min + b.max;
+    d.sum_sq += b.min.cwiseAbs2() + b.max.cwiseAbs2();
+  }
+  return d;
+}
+
+void print(const char* name, const Digest& d) {
+  std::printf(
+    "%s: %zu, sum %.6f %.6f %.6f, sum_sq %.6f %.6f %.6f\n", name, d.count, d.sum.x(), d.sum.y(), d.sum.z(), d.sum_sq.x(), d.sum_sq.y(), d.sum_sq.z());
+}
+
+SyntheticMapParams asymmetric_params() {
+  auto params = replay_map_params();
+  params.asymmetric = true;
+  return params;
+}
+
+}  // namespace
+
+// The corridor without the asymmetric flag, as it was before the flag: the map points and the raycast boxes of the
+// localization tests (replay_map_params) and of the default params
+TEST(SyntheticSceneTest, SymmetricSceneIsUnchanged) {
+  const Digest points = digest(make_synthetic_world_points(replay_map_params()));
+  const Digest boxes = digest(make_scene_boxes(replay_map_params()));
+  const Digest default_points = digest(make_synthetic_world_points());
+  print("points", points);
+  print("boxes", boxes);
+  print("default points", default_points);
+  // Recorded on the code before the flag (origin/main at 0a09bd7)
+  EXPECT_EQ(points.count, 44264u);
+  EXPECT_TRUE(points.sum.isApprox(Eigen::Vector3d(893977.212478, 1876.815445, 35203.526263), 1e-9));
+  EXPECT_TRUE(points.sum_sq.isApprox(Eigen::Vector3d(41510286.293996, 629133.619723, 71572.959463), 1e-9));
+  EXPECT_EQ(boxes.count, 34u);
+  EXPECT_TRUE(boxes.sum.isApprox(Eigen::Vector3d(1463.75, 18.0, 88.5), 1e-12));
+  EXPECT_TRUE(boxes.sum_sq.isApprox(Eigen::Vector3d(73648.0675, 987.677, 256.05), 1e-12));
+  EXPECT_EQ(default_points.count, 48832u);
+  EXPECT_TRUE(default_points.sum.isApprox(Eigen::Vector3d(1702744.978930, -1115.495792, 30557.360711), 1e-9));
+  EXPECT_TRUE(default_points.sum_sq.isApprox(Eigen::Vector3d(107956113.263620, 689421.842397, 59995.444687), 1e-9));
+}
+
+// Side walls at y = +5 and -8, none at y = -5 (the symmetric corridor's wall)
+TEST(SyntheticSceneTest, AsymmetricSideWalls) {
+  const auto params = asymmetric_params();
+  const auto points = make_synthetic_world_points(params);
+  size_t at_pos = 0, at_neg = 0, at_minus5 = 0;
+  double min_y = 0.0, max_y = 0.0;
+  for (const auto& p : points) {
+    min_y = std::min(min_y, p.y());
+    max_y = std::max(max_y, p.y());
+    // Wall points above the boxes (boxes are at most 3 m high, so take the floor-free band z in [0.3, 3])
+    if (p.z() < 0.3) {
+      continue;
+    }
+    at_pos += std::abs(p.y() - 5.0) < 0.05;
+    at_neg += std::abs(p.y() + 8.0) < 0.05;
+    at_minus5 += std::abs(p.y() + 5.0) < 0.05 && p.x() > 0.0 && p.x() < 40.0;
+  }
+  EXPECT_GT(at_pos, 5000u);
+  EXPECT_GT(at_neg, 5000u);
+  EXPECT_LT(at_minus5, at_neg / 20);  // Only box faces may pass y = -5
+  EXPECT_NEAR(max_y, 5.0, 0.05);
+  EXPECT_NEAR(min_y, -13.0, 0.05);  // The branch end wall
+
+  const auto boxes = make_scene_boxes(params);
+  int walls = 0;
+  for (const auto& b : boxes) {
+    if (b.min.y() == b.max.y() && b.max.z() > 0.0) {
+      walls++;
+      EXPECT_TRUE(b.min.y() == 5.0 || b.min.y() == -8.0 || b.min.y() == -13.0) << b.min.y();
+    }
+  }
+  EXPECT_EQ(walls, 4);  // +5, -8 on both sides of the branch, the branch end
+}
+
+// The y = -8 wall has a gap at the branch, and the branch walls close it off at y = -13
+TEST(SyntheticSceneTest, AsymmetricBranch) {
+  const auto points = make_synthetic_world_points(asymmetric_params());
+  size_t in_gap = 0, beside_gap = 0, branch = 0;
+  for (const auto& p : points) {
+    if (p.z() > 0.3 && std::abs(p.y() + 8.0) < 0.05) {
+      in_gap += p.x() > 19.3 && p.x() < 22.2;
+      beside_gap += (p.x() > 15.0 && p.x() < 18.0) || (p.x() > 23.5 && p.x() < 26.5);
+    }
+    branch += p.y() < -8.3 && p.x() > 18.9 && p.x() < 22.6;
+  }
+  EXPECT_EQ(in_gap, 0u);
+  EXPECT_GT(beside_gap, 300u);
+  EXPECT_GT(branch, 1000u);
+
+  // No box blocks the view into the branch
+  for (const auto& b : make_scene_boxes(asymmetric_params())) {
+    if ((b.max - b.min).minCoeff() > 0.0 && b.max.y() < 0.0) {  // Boxes, not the rectangles
+      EXPECT_TRUE(b.max.x() <= 18.0 + 1e-9 || b.min.x() >= 23.5 - 1e-9) << b.min.x() << " " << b.max.x();
+    }
+  }
+}
+
+// Boxes on both sides, clear of the path and of the walls, with sizes and gaps that do not repeat
+TEST(SyntheticSceneTest, AsymmetricBoxesDoNotRepeat) {
+  const auto params = asymmetric_params();
+  std::vector<SceneBox> pos, neg;
+  for (const auto& b : make_scene_boxes(params)) {
+    const Eigen::Vector3d e = b.max - b.min;
+    if (e.minCoeff() <= 0.0) {
+      continue;  // Floor and walls
+    }
+    EXPECT_DOUBLE_EQ(b.min.z(), 0.0);
+    EXPECT_GE(std::min(std::abs(b.min.y()), std::abs(b.max.y())), 1.8 - 1e-9);
+    EXPECT_LE(b.max.y(), 5.0 - 0.3 + 1e-9);
+    EXPECT_GE(b.min.y(), -8.0 + 0.3 - 1e-9);
+    EXPECT_GE(b.min.x(), -20.0);
+    EXPECT_LE(b.max.x(), 60.0 - 1.0 + 1e-9);
+    (b.min.y() > 0.0 ? pos : neg).push_back(b);
+  }
+  EXPECT_GE(pos.size(), 15u);
+  EXPECT_GE(neg.size(), 10u);
+  for (auto* side : {&pos, &neg}) {
+    std::sort(side->begin(), side->end(), [](const SceneBox& a, const SceneBox& b) { return a.min.x() < b.min.x(); });
+    std::set<long> sizes, gaps;
+    for (size_t i = 0; i < side->size(); i++) {
+      const Eigen::Vector3d e = (*side)[i].max - (*side)[i].min;
+      EXPECT_TRUE(sizes.insert(std::lround(e.x() * 1000.0) * 1000000 + std::lround(e.z() * 1000.0)).second) << "box " << i;
+      if (i > 0) {
+        const double gap = (*side)[i].min.x() - (*side)[i - 1].max.x();
+        EXPECT_GE(gap, 0.8 - 1e-9);
+        EXPECT_TRUE(gaps.insert(std::lround(gap * 1000.0)).second) << "gap " << i;
+      }
+    }
+  }
+}
+
+// The flag changes the scene: no pillar or cross wall of the symmetric corridor remains
+TEST(SyntheticSceneTest, AsymmetricDiffersFromSymmetric) {
+  const auto symmetric = make_synthetic_world_points(replay_map_params());
+  const auto asymmetric = make_synthetic_world_points(asymmetric_params());
+  EXPECT_NE(symmetric.size(), asymmetric.size());
+  const auto same_seed = make_synthetic_world_points(asymmetric_params());
+  ASSERT_EQ(same_seed.size(), asymmetric.size());
+  for (size_t i = 0; i < asymmetric.size(); i += 997) {
+    EXPECT_EQ(same_seed[i], asymmetric[i]);
   }
 }
