@@ -14,6 +14,17 @@ Input: ROOT holds one directory per run (any name), each with these three files.
               active_before_play (bool), stopping_summary_status_count, pose_age_max (/diagnostics),
               load1 (1-min load)
 Output: the verdict JSON (--out, and on stdout). Exit code 0 pass, 1 fail, 2 undetermined.
+
+Choices the rule text must state:
+  - Only finite pose_age values are judged (P2, G-load, reported ages, predictions). A P2 window without a
+    finite age fails P2. G-load takes the median of the finite ages among the last 10 statuses (fewer if there
+    are fewer); with none it fails.
+  - A run with no status or no pose is a valid run; it fails the lines it cannot meet (no status:
+    no drop count and no final state). It is not void.
+  - P2 "from 3 s on" counts from the first pose stamp of the run, as the reference comparison does. No pose: P2 fails.
+  - A run is LOST if any status row is LOST or its final_state is LOST (G-load, P1, P3).
+  - The P2 limit is scaled by rate/4 at the fallback (4.0 s at 8x).
+  - The pose error is the maximum over the common stamps, with no minimum count; zero common stamps fails P1/P3.
 Usage: r2_queue_verdict.py ROOT [--out verdict.json]
 """
 import argparse
@@ -74,8 +85,6 @@ def void_reasons(run):
         out.append("fewer_scans_played")
     if run["scans_played"] - run["scans_received"] > MAX_NOT_RECEIVED * run["scans_played"]:
         out.append("scans_not_received")
-    if not run["status"] or not run["pose"]:
-        out.append("empty_outputs")
     return out
 
 
@@ -102,24 +111,33 @@ def within(err, trans, rot):
 
 
 def lost(run):
-    return any(s["state"] == "LOST" for s in run["status"])
+    return run["final_state"] == "LOST" or any(s["state"] == "LOST" for s in run["status"])
 
 
 def final_drops(run):
-    return run["status"][-1]["drops"] if run["status"] else 0
+    return run["status"][-1]["drops"] if run["status"] else None
 
 
 def tracking_end(run):
-    return not lost(run) and run["final_state"] == "TRACKING"
+    return bool(run["status"]) and not lost(run) and run["final_state"] == "TRACKING"
+
+
+def finite(x):
+    return [a for a in x if math.isfinite(a)]
 
 
 def late_ages(run):
-    t0 = run["status"][0]["stamp"] + COMPARE_FROM_S
-    return [s["age"] for s in run["status"] if s["stamp"] >= t0]
+    """Finite ages of the statuses from COMPARE_FROM_S after the first pose; empty without a pose."""
+    if not run["pose"]:
+        return []
+    t0 = (min(run["pose"]) + COMPARE_FROM_S * 1e6) / 1e6
+    return finite(s["age"] for s in run["status"] if s["stamp"] >= t0)
 
 
 def load_age(run):
-    return statistics.median(s["age"] for s in run["status"][-LOAD_LAST:])
+    """Median of the finite ages among the last LOAD_LAST statuses; -inf (fails G-load) with none."""
+    a = finite(s["age"] for s in run["status"][-LOAD_LAST:])
+    return statistics.median(a) if a else -math.inf
 
 
 def select_valid(runs):
@@ -144,7 +162,7 @@ def p2_limit(rate):
 
 def check_p1(run, ref):
     err = pose_error(run, ref)
-    c = {"drops_zero": final_drops(run) == 0, "tracking_end": tracking_end(run),
+    c = {"drops_zero": final_drops(run) == 0 and bool(run["status"]), "tracking_end": tracking_end(run),
          "poses_complete": run["scans_with_pose"] >= run["scans_received"] - P1_POSE_SLACK,
          "pose_within": within(err, NOISE_TRANS_M, NOISE_ROT_DEG)}
     return {"checks": c, "pass": all(c.values()), "error": err}
@@ -152,7 +170,7 @@ def check_p1(run, ref):
 
 def check_p2(run, limit):
     ages = late_ages(run)
-    c = {"drops_above_zero": final_drops(run) > 0,
+    c = {"drops_above_zero": bool(run["status"]) and final_drops(run) > 0,
          "age_bounded": bool(ages) and max(ages) <= limit,
          "status_count_matches": len(run["status"]) == run["stopping_summary_status_count"]}
     return {"checks": c, "pass": all(c.values()), "age_max_from_3s": max(ages) if ages else None}
@@ -165,14 +183,16 @@ def check_p3(run, ref):
 
 
 def reported(cell, run):
-    ages = [s["age"] for s in run["status"]]
+    ages = finite(s["age"] for s in run["status"])
     rec = {"scans_received": run["scans_received"], "scans_with_pose": run["scans_with_pose"],
            "drops": final_drops(run), "age_max": max(ages) if ages else None, "age_final": ages[-1] if ages else None,
            "pose_age_max_diag": run.get("pose_age_max"), "load1": run.get("load1")}
     n = run["scans_received"] or 1
     rec["processed_share"] = run["scans_with_pose"] / n
-    rec["dropped_share"] = rec["drops"] / n
-    if cell == "B1":
+    rec["dropped_share"] = (rec["drops"] or 0) / n
+    if rec["age_max"] is None:
+        rec["prediction_ok"] = False
+    elif cell == "B1":
         rec["prediction_ok"] = rec["drops"] == 0 and rec["age_max"] < PRED_B1_AGE_MAX_S
     elif cell.startswith("UL"):
         rec["prediction_ok"] = PRED_UL_FINAL_AGE_S[0] <= rec["age_final"] <= PRED_UL_FINAL_AGE_S[1]
@@ -205,7 +225,7 @@ def build_verdict(runs):
     bl, rate = "BL", CELLS["BL"][1]
     if need("UL"):
         ul_runs = cells["UL"]["valid"].values()
-        guards["g_load"] = {"ages": {r["run_index"]: load_age(r) for r in ul_runs},
+        guards["g_load"] = {"ages": {r["run_index"]: load_age(r) for r in ul_runs},  # -inf: no finite age
                             "lost": any(lost(r) for r in ul_runs),
                             "age_ok": all(load_age(r) >= LOAD_AGE_MIN_S for r in ul_runs)}
         if guards["g_load"]["lost"]:

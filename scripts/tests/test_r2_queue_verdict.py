@@ -20,7 +20,7 @@ RATE = {"U1": 1.0, "B1": 1.0, "UL": 4.0, "BL": 4.0, "UL8": 8.0, "BL8": 8.0}
 
 def write_run(root, cell, idx, attempt=1, off=(0.0, 0.0, 0), age=None, drops=None, played=N, received=N,
               with_pose=None, final="TRACKING", active=True, lost_at=None, summary=None, stamp_shift=0.0,
-              age_fn=None):
+              age_fn=None, qscale=1.0, qsign=1, skip_pose=0, no_status=False, no_pose=False):
     d = root / f"{cell}_{idx}_{attempt}"
     d.mkdir()
     base = DEFAULT[cell]
@@ -29,17 +29,17 @@ def write_run(root, cell, idx, attempt=1, off=(0.0, 0.0, 0), age=None, drops=Non
     with open(d / "status.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["stamp", "state", "pose_age", "input_backlog_drops", "processing_time"])
-        for i in range(N):
+        for i in range(0 if no_status else N):
             a = age_fn(i) if age_fn else age
             w.writerow([T0 + 0.1 * i, "LOST" if i == lost_at else "TRACKING", a, drops if i == N - 1 else 0, 0.05])
     dx, yaw, from_i, to_i = (tuple(off) + (N,))[:4] if len(off) == 3 else off
     with open(d / "pose.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["stamp", "x", "y", "z", "qx", "qy", "qz", "qw"])
-        for i in range(N):
+        for i in range(skip_pose, 0 if no_pose else N):
             on = from_i <= i < to_i
             h = math.radians(yaw if on else 0.0) / 2
-            w.writerow([T0 + 0.1 * i + stamp_shift, 0.1 * i + (dx if on else 0.0), 0, 0, 0, 0, math.sin(h), math.cos(h)])
+            w.writerow([T0 + 0.1 * i + stamp_shift, 0.1 * i + (dx if on else 0.0), 0, 0, 0, 0, qsign * qscale * math.sin(h), qsign * qscale * math.cos(h)])
     json.dump(dict(cell=cell, rate=RATE[cell], bound=rv.CELLS[cell][0], run_index=idx, attempt=attempt,
                    scans_played=played, scans_received=received,
                    scans_with_pose=received if with_pose is None else with_pose, final_state=final,
@@ -228,9 +228,10 @@ def test_ul_lost_is_undetermined_without_a_fallback(tmp_path):
     assert v["bl_cell"] == "BL" and "fallback" not in v["guards"]["g_load"]
 
 
-def test_ul_final_state_lost_alone_is_not_a_guard_failure(tmp_path):
-    build(tmp_path, {("UL", 2, 1): dict(final="LOST")})   # only a LOST status counts
-    assert verdict(tmp_path)["guards"]["g_load"]["lost"] is False
+def test_ul_final_state_lost_counts_as_lost(tmp_path):
+    build(tmp_path, {("UL", 2, 1): dict(final="LOST")})
+    v = verdict(tmp_path)
+    assert v["guards"]["g_load"]["lost"] is True and v["overall"] == "undetermined"
 
 
 def fallback_ov(extra=None, bl8=None, ul8=None):
@@ -296,3 +297,96 @@ def test_reported_figures_do_not_change_the_verdict(tmp_path):
 def test_within_is_inclusive_at_the_line(t, r, expect):
     assert rv.within({"trans_m": t, "rot_deg": r}, rv.NOISE_TRANS_M, rv.NOISE_ROT_DEG) is expect
     assert rv.within(None, 1.0, 1.0) is False
+
+
+# ---- NaN ages, empty outputs, window start, pose maths, attempt order -------------------------------
+nan = float("nan")
+
+
+def test_nan_age_first_in_the_window_does_not_fail_p2(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(age_fn=lambda i: nan if i in (30, 31, 100) else 1.0)})
+    assert verdict(tmp_path)["lines"]["P2"]["pass"] is True
+
+
+def test_nan_does_not_hide_a_high_age(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(age_fn=lambda i: nan if i == 30 else (5.0 if i == 200 else 1.0))})
+    assert verdict(tmp_path)["lines"]["P2"]["pass"] is False
+
+
+def test_p2_without_a_finite_age_fails(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(age=nan)})
+    assert verdict(tmp_path)["lines"]["P2"]["pass"] is False
+
+
+def test_g_load_median_ignores_nan(tmp_path):
+    # last 10: 4 NaN and 6 finite (3.0 x3, 1.0 x3 sorted -> median 2.0); NaN must not enter the median
+    fn = lambda i: nan if N - 10 <= i < N - 6 else (3.0 if i % 2 else 1.0) if i >= N - 6 else 0.1
+    ages = [fn(i) for i in range(N - 6, N)]
+    assert sorted(ages) == [1.0] * 3 + [3.0] * 3
+    build(tmp_path, {("UL", 1, 1): dict(age_fn=fn)})
+    assert verdict(tmp_path)["guards"]["g_load"]["ages"][1] == 2.0
+
+
+def test_g_load_without_a_finite_age_fails(tmp_path):
+    build(tmp_path, {("UL", 1, 1): dict(age=nan)})
+    assert verdict(tmp_path)["guards"]["g_load"]["fallback"] is True
+
+
+def test_reported_ages_ignore_nan(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(age_fn=lambda i: nan if i == N - 1 else 1.0, drops=100)})
+    r = verdict(tmp_path)["reported"]["BL"][1]
+    assert r["age_max"] == 1.0 and r["age_final"] == 1.0
+
+
+@pytest.mark.parametrize("cell,line", [("B1", "P1"), ("BL", "P2"), ("BL", "P3")])
+@pytest.mark.parametrize("kw", [dict(no_status=True), dict(no_pose=True), dict(no_status=True, no_pose=True)])
+def test_empty_outputs_fail_the_lines_and_are_not_void(tmp_path, cell, line, kw):
+    build(tmp_path, {(cell, 2, 1): kw})
+    v = verdict(tmp_path)
+    assert v["overall"] == "fail" and v["lines"][line]["pass"] is False
+    assert not rv.void_reasons(rv.load_run(str(tmp_path / f"{cell}_2_1")))
+
+
+def test_p2_window_starts_at_the_first_pose_not_the_first_status(tmp_path):
+    # poses start 40 statuses late (index 40): a high age at index 60 is before first pose + 3 s (index 70)
+    build(tmp_path, {("BL", 1, 1): dict(skip_pose=40, age_fn=lambda i: 9.0 if i == 69 else 1.0)})
+    assert verdict(tmp_path)["lines"]["P2"]["pass"] is True
+    d = tmp_path / "b"
+    d.mkdir()
+    build(d, {("BL", 1, 1): dict(skip_pose=40, age_fn=lambda i: 9.0 if i == 70 else 1.0)})
+    assert verdict(d)["lines"]["P2"]["pass"] is False
+
+
+def test_quaternion_sign_and_norm_do_not_matter(tmp_path):
+    build(tmp_path, {("B1", 1, 1): dict(qsign=-1), ("B1", 2, 1): dict(qscale=3.0), ("BL", 1, 1): dict(qsign=-1, qscale=0.5)})
+    v = verdict(tmp_path)
+    assert v["overall"] == "pass"
+    assert v["lines"]["P1"]["runs"][1]["error"]["rot_deg"] < 1e-3
+
+
+def test_non_unit_quaternion_rotation_is_measured_correctly(tmp_path):
+    build(tmp_path, {("B1", 2, 1): dict(qscale=3.0, off=(0, 0.51, 0))})
+    assert verdict(tmp_path)["lines"]["P1"]["pass"] is False
+
+
+def test_late_starting_run_is_compared_from_its_own_start(tmp_path):
+    # the run starts at index 50; the error lies at indices 60 to 79 (before its own start + 3 s = index 80)
+    build(tmp_path, {("B1", 1, 1): dict(skip_pose=50, off=(0.5, 0, 60, 80))})
+    assert verdict(tmp_path)["lines"]["P1"]["runs"][1]["pass"] is True
+    d = tmp_path / "b"
+    d.mkdir()
+    build(d, {("B1", 1, 1): dict(skip_pose=50, off=(0.5, 0, 60, 81))})
+    assert verdict(d)["lines"]["P1"]["runs"][1]["pass"] is False
+
+
+def test_first_valid_attempt_is_used_when_both_are_valid(tmp_path):
+    build(tmp_path, {("B1", 2, 1): {}, ("B1", 2, 2): dict(drops=5)})
+    assert verdict(tmp_path)["lines"]["P1"]["pass"] is True
+
+
+def test_g_load_window_is_ten_statuses_not_nine(tmp_path):
+    # last 9: five at 2.5 and four at 1.0 (median 2.5); the 10th from the end is 1.0 -> median of ten is 1.75
+    fn = lambda i: 2.5 if i >= N - 5 else 1.0
+    build(tmp_path, {("UL", 1, 1): dict(age_fn=fn)})
+    g = verdict(tmp_path)["guards"]["g_load"]
+    assert g["ages"][1] == 1.75 and g["fallback"] is True
