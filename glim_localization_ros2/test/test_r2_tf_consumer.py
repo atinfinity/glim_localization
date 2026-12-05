@@ -162,10 +162,17 @@ class TestR2TfConsumer(unittest.TestCase):
         # The probe reports every 0.5 s of wall time; take one that has seen the whole bag
         num_frames = len(c.gt)
         self.reports.clear()
-        c.wait_until(
-            lambda: self.reports and
-            int(integration_helpers.parse_report(self.reports[-1])['points_received']) >=
-            num_frames, 'the probe did not report all the frames', REPORT_TIMEOUT_S)
+        try:
+            c.wait_until(
+                lambda: self.reports and
+                int(integration_helpers.parse_report(self.reports[-1])['points_received']) >=
+                num_frames, 'the probe did not report all the frames', REPORT_TIMEOUT_S)
+        except AssertionError as error:
+            last = integration_helpers.parse_report(self.reports[-1]) if self.reports else {}
+            counts = ', '.join(
+                f'{key} {last.get(key, "none")}' for key in (
+                    'points_received', 'imu_received', 'points_publishers', 'imu_publishers'))
+            raise AssertionError(f'{error} (of {num_frames}; last report: {counts})') from error
         c.spin_for(1.0)
         report = integration_helpers.parse_report(self.reports[-1])
 
