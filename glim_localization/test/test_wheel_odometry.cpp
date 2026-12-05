@@ -1049,7 +1049,6 @@ protected:
   }
 };
 
-// Braking through the gap: the constant velocity overshoots, and the velocity it restarts with is too high
 // The noise of make_trajectory_imu draws x, y, z in a fixed order (recorded on arm64): a reorder moves these sums
 TEST(WheelTrajectoryImuTest, NoiseKeepsItsDrawOrder) {
   const auto imu = make_trajectory_imu(turning_T_world_imu, 0.0, 12.0);
@@ -1067,6 +1066,7 @@ TEST(WheelTrajectoryImuTest, NoiseKeepsItsDrawOrder) {
   }
 }
 
+// Braking through the gap: the constant velocity overshoots, and the velocity it restarts with is too high
 TEST_F(WheelGapResetTest, ExtrapolatesWithTheWheelsWhileBraking) {
   const Trajectory trajectory = braking_T_world_imu;
   const WheelSamples wheel = make_trajectory_wheel(trajectory, kGapStartTime - 0.2, kGapEndTime + 0.05, test_T_imu_base());
