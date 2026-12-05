@@ -35,6 +35,7 @@
 #include "tf2_ros/transform_listener.h"
 
 #include "glim_localization/odometry/odometry_estimation_localization.hpp"
+#include "glim_localization_ros2/imu_rate_odometry.hpp"
 
 namespace glim_localization_ros2
 {
@@ -82,6 +83,12 @@ struct LocalizationPublisherParams
   /// valid until this long after its frame. 0 (the default) stamps it with the frame. odom->base,
   /// ~/pose, ~/odometry and ~/status are never shifted
   double map_odom_transform_tolerance = 0.0;
+  /// Create an ImuRateOdometry (~/odometry_imu, and odom->base at IMU rate in internal_odom, where
+  /// the LiDAR-rate odom->base is then not sent). The caller feeds it IMU through imu_rate().
+  /// false (the default) changes nothing
+  bool publish_odometry_imu = false;
+  /// ImuRateOdometryParams::max_propagation [s], in (0, 2]; checked only when publish_odometry_imu
+  double odometry_imu_max_propagation = 0.5;
   std::string diagnostics_name = "glim_localization: localization";
   std::string diagnostics_hardware_id = "glim_localization";
 };
@@ -99,6 +106,9 @@ struct FrameEstimate
   Eigen::Vector3d v_map_imu = Eigen::Vector3d::Zero();
   /// Bias-corrected angular velocity in the IMU frame
   Eigen::Vector3d w_imu = Eigen::Vector3d::Zero();
+  /// IMU bias of the frame, acc then gyro (EstimationFrame::imu_bias, the order of gtsam's
+  /// ConstantBias(Vector6)). Zero when not given
+  Eigen::Matrix<double, 6, 1> imu_bias = Eigen::Matrix<double, 6, 1>::Zero();
   /// Deskewed points of the frame in the IMU frame (EstimationFrame::frame, shared, not copied).
   /// Null when the frame has none; ~/aligned_points is then not published for it
   gtsam_points::PointCloud::ConstPtr points_imu;
@@ -153,6 +163,12 @@ public:
   /// ~/aligned_points messages built and published. A cloud is built only while the topic has a
   /// subscriber (for tests)
   size_t aligned_clouds() const;
+  /// The IMU-rate output, or null when publish_odometry_imu is false. The front end feeds raw IMU
+  /// to it (on_imu); it takes only its own mutex
+  std::shared_ptr<ImuRateOdometry> imu_rate() const {return imu_rate_;}
+  /// Stop the IMU-rate output until the next paired frame (the node calls it at deactivate). No-op
+  /// when publish_odometry_imu is false
+  void suspend_imu_rate();
   /// The buffer that listens to /tf in external_odom, otherwise null (for tests)
   const tf2_ros::Buffer * tf_buffer() const {return tf_buffer_.get();}
 
@@ -160,8 +176,8 @@ private:
   void publish_frame(const FrameEstimate & frame, uint8_t state);
   bool compute_odom_base(
     const builtin_interfaces::msg::Time & stamp,
-    const Eigen::Isometry3d & T_map_base, Eigen::Isometry3d & T_odom_base,
-    Eigen::Isometry3d & T_map_odom);
+    const Eigen::Isometry3d & T_map_base, const std::optional<Eigen::Isometry3d> & imu_anchor,
+    Eigen::Isometry3d & T_odom_base, Eigen::Isometry3d & T_map_odom);
   void publish_tf(
     const builtin_interfaces::msg::Time & stamp, const Eigen::Isometry3d & T_map_odom,
     const Eigen::Isometry3d & T_odom_base, bool with_map_odom);
@@ -181,6 +197,8 @@ private:
   rclcpp::Publisher<glim_localization_msgs::msg::LocalizationStatus>::SharedPtr status_pub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diagnostics_pub_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
+  /// Null when publish_odometry_imu is false. Lock order: mutex_ (and the bridge's) before its own
+  std::shared_ptr<ImuRateOdometry> imu_rate_;  ///< Set in the constructor only
   std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
 

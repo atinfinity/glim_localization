@@ -187,6 +187,7 @@ void EstimateBridge::add_frame(const glim::EstimationFrame & frame)
   estimate.frame_id = static_cast<int>(frame.id);
   estimate.T_map_imu = frame.T_world_imu;
   estimate.v_map_imu = frame.v_world_imu;
+  estimate.imu_bias = frame.imu_bias;  // acc, gyro
   // A shared pointer copy, no point copy on the odometry thread. The points are deskewed in the IMU
   // frame when frame_id is IMU, as in GLIM's IMU odometry and in this core
   if (frame.frame_id == glim::FrameID::IMU) {

@@ -306,6 +306,28 @@ LocalizationPublisher::LocalizationPublisher(
     tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_, &node_, false);
   }
   last_diag_time_ = rclcpp::Time(0, 0, clock_->get_clock_type());
+
+  if (params_.publish_odometry_imu) {
+    ImuRateOdometryParams imu;
+    imu.map_frame = params_.map_frame;
+    imu.odom_frame = params_.odom_frame;
+    imu.base_frame = params_.base_frame;
+    // The IMU-rate odom->base replaces the LiDAR-rate one, in internal_odom only
+    imu.publish_odom_base = params_.tf_mode == TfMode::INTERNAL_ODOM;
+    imu.T_base_imu = params_.T_base_imu;
+    imu.pose_covariance_diagonal = params_.pose_covariance_diagonal;
+    imu.twist_covariance_diagonal = params_.twist_covariance_diagonal;
+    imu.degraded_covariance_scale = params_.degraded_covariance_scale;
+    imu.max_propagation = params_.odometry_imu_max_propagation;
+    imu_rate_ = std::make_shared<ImuRateOdometry>(node_, imu);
+  }
+}
+
+void LocalizationPublisher::suspend_imu_rate()
+{
+  if (imu_rate_) {
+    imu_rate_->suspend();
+  }
 }
 
 LocalizationPublisher::~LocalizationPublisher() = default;
@@ -365,6 +387,19 @@ void LocalizationPublisher::publish_frame(const FrameEstimate & frame, uint8_t s
   const Eigen::Isometry3d T_map_base = frame.T_map_imu * params_.T_base_imu.inverse();
   const auto stamp = to_time_msg(frame.stamp);
 
+  // The anchor state of the IMU-rate output, at every paired frame in every state. In internal_odom
+  // it also owns A: the first frame after an external reset re-anchors it against the newest
+  // propagated sample, not against this frame
+  std::optional<Eigen::Isometry3d> imu_anchor;
+  if (imu_rate_) {
+    const bool internal = params_.tf_mode == TfMode::INTERNAL_ODOM;
+    const Eigen::Isometry3d A = imu_rate_->on_correction(frame.stamp, frame.T_map_imu,
+        frame.v_map_imu, frame.imu_bias, state, internal && reanchor_);
+    if (internal) {
+      imu_anchor = A;
+    }
+  }
+
   // A lost frame is published nowhere but odom->base (internal_odom): a consumer must not see a
   // pose it cannot tell is lost.
   if (!lost) {
@@ -409,7 +444,7 @@ void LocalizationPublisher::publish_frame(const FrameEstimate & frame, uint8_t s
   }
   Eigen::Isometry3d T_odom_base = Eigen::Isometry3d::Identity();
   Eigen::Isometry3d T_map_odom = Eigen::Isometry3d::Identity();
-  if (compute_odom_base(stamp, T_map_base, T_odom_base, T_map_odom)) {
+  if (compute_odom_base(stamp, T_map_base, imu_anchor, T_odom_base, T_map_odom)) {
     publish_tf(stamp, T_map_odom, T_odom_base, !lost);
   }
 }
@@ -441,6 +476,7 @@ void LocalizationPublisher::publish_aligned_points(
 
 bool LocalizationPublisher::compute_odom_base(
   const builtin_interfaces::msg::Time & stamp, const Eigen::Isometry3d & T_map_base,
+  const std::optional<Eigen::Isometry3d> & imu_anchor,
   Eigen::Isometry3d & T_odom_base, Eigen::Isometry3d & T_map_odom)
 {
   if (params_.tf_mode == TfMode::EXTERNAL_ODOM) {
@@ -485,7 +521,12 @@ bool LocalizationPublisher::compute_odom_base(
   // internal_odom: odom->base = anchor * pose. The anchor is identity at the first frame and
   // changes only at the first frame after an external reset, where odom->base is kept at its last
   // value.
-  if (reanchor_ || !has_odom_base_) {
+  if (imu_anchor) {
+    // ImuRateOdometry owns A (its last published odom->base is at IMU rate)
+    anchor_ = *imu_anchor;
+    anchor_inverse_ = anchor_.inverse();
+    reanchor_ = false;
+  } else if (reanchor_ || !has_odom_base_) {
     anchor_ = has_odom_base_ ? Eigen::Isometry3d(last_odom_base_ *
         T_map_base.inverse()) : Eigen::Isometry3d::Identity();
     anchor_inverse_ = anchor_.inverse();
@@ -508,7 +549,9 @@ void LocalizationPublisher::publish_tf(
     transforms.push_back(to_transform_msg(add_seconds(stamp, params_.map_odom_transform_tolerance),
         params_.map_frame, params_.odom_frame, T_map_odom));
   }
-  if (params_.tf_mode == TfMode::INTERNAL_ODOM) {
+  // With the IMU-rate output, it is the only writer of odom->base: a frame stamp is older than
+  // samples already sent
+  if (params_.tf_mode == TfMode::INTERNAL_ODOM && !imu_rate_) {
     transforms.push_back(to_transform_msg(stamp, params_.odom_frame, params_.base_frame,
         T_odom_base));
   }
@@ -566,6 +609,10 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
   }
   if (status.reset_count != last_reset_count_) {
     last_reset_count_ = status.reset_count;
+    // The output of every reset stays off until the next paired frame
+    if (imu_rate_) {
+      imu_rate_->suspend();
+    }
     if (status.last_reset_reason == glim_localization::ResetReason::EXTERNAL) {
       reanchor_ = true;
       allow_older_stamp_ = true;
