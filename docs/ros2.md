@@ -135,7 +135,7 @@ Only the diagonal is set (indices 0, 7, 14, 21, 28, 35 of the row-major 6x6 matr
 ```
 
 > [!WARNING]
-> These are tuning values you choose, not an estimate: they do not depend on the scene, the map, the inlier ratio or the geometry of the scan, and none is measured. The package ships zeros. A covariance estimated from the smoother, and degenerate directions, are not implemented.
+> These are tuning values you choose, not an estimate: they do not depend on the scene, the map, the inlier ratio or the geometry of the scan, and none is measured. The package ships zeros. A covariance estimated from the smoother, and degenerate directions, are not published: the diagonals stay operator values ([#262](https://github.com/atinfinity/glim_localization/issues/262), [decision](progress/2026-12-05-covariance-closed.md)).
 
 ## IMU-rate odometry
 
