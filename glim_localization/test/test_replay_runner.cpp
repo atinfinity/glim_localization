@@ -2932,6 +2932,50 @@ const ReplayFrameRecord* record_at(const Records& records, double t) {
 
 }  // namespace
 
+// The module counters outlive a run: the summary of a run holds the counts of that run only, also when the module counted
+// before. Run 1 trips a counter at 4.0 or 4.1 s, then run 2 (after an external reset, frames from 6 s on) is clean
+TEST_F(ReplayRunnerTest, SummaryCountsOnlyTheRunOnAModuleThatCountedBefore) {
+  for (const bool hold : {true, false}) {
+    SCOPED_TRACE(hold ? "hold check" : "incomplete drop");
+    ProbeOdometry odometry(perturbed_start_params(), *map_);
+    if (hold) {
+      odometry.imu_hook = imu_without(3.94, 4.0);
+      odometry.frame_hook = [](const glim::PreprocessedFrame::Ptr& frame) {
+        if (std::abs(frame->stamp - 4.0) < 1e-6) {
+          frame->scan_end_time = 3.94;
+        }
+      };
+    } else {
+      odometry.imu_hook = swallow({{4.005, 4.075}, {4.095, 4.115}});
+    }
+    glim::CloudPreprocessor preprocessor;
+    ReplayOptions first;
+    first.on_imu_gap = ReplayOptions::OnImuGap::RESET;
+    first.imu_gap_reset_max = 1000.0;
+    first.end = 4.6;
+    const auto first_summary = ReplayRunner(*dataset_, odometry, preprocessor, first).run();
+    EXPECT_EQ(first_summary.hold_check_trips, hold ? 1 : 0);
+    EXPECT_EQ(first_summary.incomplete_drops, hold ? 0 : 1);
+    const size_t trips_before = odometry.hold_check_trips();
+    const size_t drops_before = odometry.incomplete_drops();
+    EXPECT_EQ(trips_before, hold ? 1u : 0u);
+    EXPECT_EQ(drops_before, hold ? 0u : 1u);
+
+    ReplayOptions second = first;
+    second.start = 6.0;
+    second.end = std::nullopt;
+    second.initial_reset = ReplayOptions::InitialReset();
+    second.initial_reset->T_world_imu = synthetic_T_world_imu(6.0);
+    second.initial_reset->min_stamp = 6.0;
+    const auto second_summary = ReplayRunner(*dataset_, odometry, preprocessor, second).run();
+    EXPECT_GT(second_summary.num_frames, 0);
+    EXPECT_EQ(second_summary.hold_check_trips, 0);
+    EXPECT_EQ(second_summary.incomplete_drops, 0);
+    EXPECT_EQ(odometry.hold_check_trips(), trips_before);
+    EXPECT_EQ(odometry.incomplete_drops(), drops_before);
+  }
+}
+
 // The runner feeds the IMU up to the first sample after the scan end (4.11 s for the frame at 4.1 s): swallowing 4.10 s and
 // 4.11 s leaves that frame uncovered (INCOMPLETE) while the next frame's samples, from 4.12 s, arrive as usual.
 
