@@ -53,7 +53,7 @@ scripts/docker_run.sh bash -c 'env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/replay
 scripts/docker_run.sh bash -c 'env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/replay_robustness.py --suite full --jobs 3 --out /ws/out/robustness_full'
 ```
 
-The results are in `<out>/results.md` and `<out>/results.json`, written even when a case fails. Other options: `--input` (reuse a `synthetic_replay_dataset` output), `--search-max-translation` (`init_yaw_search_max_translation` of the cases with the search, 0 by default), `--keep-runs`, `--settle`, `--max-trans`, `--max-rot-deg`, `--timeout`. The measured boundary is in [the progress entry](progress/2026-11-25-real-data-prep.md).
+The results are in `<out>/results.md` and `<out>/results.json`, written even when a case fails. Other options: `--scene` (`symmetric`, the corridor above, by default; `asymmetric`, the scene of the [relocalizer rule](progress/2026-12-05-relocalizer-rule.md), with `--suite full` only, generated into `<out>/input_asymmetric`), `--input` (reuse a `synthetic_replay_dataset` output of that scene), `--search-max-translation` (`init_yaw_search_max_translation` of the cases with the search, 0 by default), `--keep-runs`, `--settle`, `--max-trans`, `--max-rot-deg`, `--timeout`. The measured boundary is in [the progress entry](progress/2026-11-25-real-data-prep.md).
 
 > [!NOTE]
 > The numbers in the progress entry are from arm64. amd64 gives slightly different errors for the same case. For example, the combined map change has an ATE max of 0.072 m on arm64 and 0.086 m on amd64. For this reason the quick suite uses only cases with a wide margin.
