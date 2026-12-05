@@ -861,8 +861,8 @@ TEST(LocalizationPublisher, InputBacklogDropsAreZeroWithoutASource) {
 }
 
 // pose_age_warn: with a threshold, a pose age above it makes /diagnostics WARN (also when the age
-// is only in pose_age_max of a throttled period: see the test after this one); the level of the state is never lowered. With 0
-// (the default) the age has no level.
+// is only in pose_age_max of a throttled period: see the test after this one); the level of the
+// state is never lowered. With 0 (the default) the age has no level.
 TEST(LocalizationPublisher, PoseAgeWarnRaisesTheDiagnosticsLevelOnlyWhenSet) {
   using diagnostic_msgs::msg::DiagnosticStatus;
   LocalizationPublisherParams params;
