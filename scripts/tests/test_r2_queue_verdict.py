@@ -390,3 +390,23 @@ def test_g_load_window_is_ten_statuses_not_nine(tmp_path):
     build(tmp_path, {("UL", 1, 1): dict(age_fn=fn)})
     g = verdict(tmp_path)["guards"]["g_load"]
     assert g["ages"][1] == 1.75 and g["fallback"] is True
+
+
+def test_output_is_strict_json_without_a_finite_age(tmp_path, monkeypatch, capsys):
+    def no_const(name):
+        raise AssertionError(f"non-finite constant {name} in the output")
+
+    (tmp_path / "x").mkdir()
+    build(tmp_path / "x", {("UL", 1, 1): dict(age=nan), ("BL", 1, 1): dict(age=nan, drops=100)})
+    out = tmp_path / "v.json"
+    monkeypatch.setattr(sys, "argv", ["r", str(tmp_path / "x"), "--out", str(out)])
+    rv.main()
+    for text in (out.read_text(), capsys.readouterr().out):
+        v = json.loads(text, parse_constant=no_const)
+        assert v["guards"]["g_load"]["ages"]["1"] is None
+        assert v["reported"]["BL"]["1"]["age_max"] is None
+
+
+def test_strict_replaces_nested_non_finite_numbers():
+    assert rv.strict({"a": [float("inf"), 1.0, {"b": float("nan")}], "c": -math.inf}) == \
+        {"a": [None, 1.0, {"b": None}], "c": None}

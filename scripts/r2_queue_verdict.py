@@ -267,6 +267,17 @@ def build_verdict(runs):
             "cells": cells, "bl_cell": bl, "reported": rep}
 
 
+def strict(x):
+    """Copy of x with every non-finite float (inf, -inf, NaN) as None, so the JSON is strict."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: strict(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [strict(v) for v in x]
+    return x
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("root")
@@ -274,7 +285,7 @@ def main():
     a = ap.parse_args()
     runs = [load_run(os.path.dirname(p)) for p in sorted(glob.glob(os.path.join(a.root, "*", "run.json")))]
     v = build_verdict(runs)
-    text = json.dumps(v, indent=2, default=str)
+    text = json.dumps(strict(v), indent=2, default=str, allow_nan=False)
     if a.out:
         open(a.out, "w").write(text + "\n")
     print(text)
