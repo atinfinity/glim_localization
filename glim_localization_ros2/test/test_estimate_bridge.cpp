@@ -224,3 +224,45 @@ TEST_F(EstimateBridgeTest, FrameBiasReachesTheImuRateOutput) {
   executor.remove_node(observer);
   bridge->disconnect();
 }
+
+// A frame that the odometry handles late: with an unbounded input queue it is served seconds after
+// its IMU data arrived. The gyro buffer keeps 30 s behind the newest sample for that.
+TEST_F(EstimateBridgeTest, FramesHandledSecondsLateStillGetTheirGyro) {
+  auto bridge = make_attached_bridge();
+  EstimateBridge::connect(bridge, "bridge");
+  for (int i = 0; i <= 300; ++i) {  // 100 Hz, 0.0 to 3.0 s
+    bridge->add_imu(i / 100.0, Eigen::Vector3d::Zero());
+  }
+  int id = 0;
+  for (const double stamp : {0.5, 1.5, 1.99, 2.5}) {
+    dispatch_frame(stamp, id++);
+  }
+  EXPECT_EQ(bridge->frames_without_gyro(), 0u);
+  bridge->disconnect();
+}
+
+// Beyond the 30 s horizon a frame is still refused, and counted.
+TEST_F(EstimateBridgeTest, AFrameBeyondTheGyroHorizonIsCountedAndNotPublished) {
+  auto bridge = make_attached_bridge();
+  EstimateBridge::connect(bridge, "bridge");
+  for (int i = 0; i <= 3500; ++i) {  // 100 Hz, 0.0 to 35.0 s
+    bridge->add_imu(i / 100.0, Eigen::Vector3d::Zero());
+  }
+  dispatch_frame(1.0, 0);
+  EXPECT_EQ(bridge->frames_without_gyro(), 1u);
+  // Published frames wait for their status: the status of frame 0 finds none, frame 1 pairs
+  dispatch_frame(5.5, 1);
+  EXPECT_EQ(bridge->frames_without_gyro(), 1u);
+  glim_localization::LocalizationStatus status;
+  status.stamp = 5.5;
+  status.frame_id = 1;
+  bridge->add_status(status);
+  EXPECT_EQ(bridge->drop_counts().unpaired_frames, 0u);
+  glim_localization::LocalizationStatus refused;
+  refused.stamp = 1.0;
+  refused.frame_id = 0;
+  bridge->add_status(refused);
+  // No frame 0 was handed to the publisher, so its status is unpaired
+  EXPECT_EQ(bridge->drop_counts().unpaired_frames, 1u);
+  bridge->disconnect();
+}
