@@ -12,6 +12,8 @@
 # Writes <out>/{status.csv,pose.csv,run.json,node.log,play.log,launch.txt} (the format is in queue_recorder.py, plus
 # run.json "drain": last_stamp, quiet or timeout, and "player_exit"). <out> is emptied of these names first.
 # A run that did not play (the node was not active, or the player failed) still has a run.json, with scans_played 0.
+# scans_played is the count of the bag from the start offset, assumed from the exit 0 of the player (not measured); drain
+# can show quiet when the status stamp differs from the header stamp of the last scan (a point time offset).
 # Exit 0 when run.json was written, whatever the result; the verdict reads it. Exit 1 on a failure of the harness.
 set -eo pipefail
 
@@ -106,7 +108,10 @@ trap 'exit 130' INT TERM
 
 "${launch[@]}" > "${out}/node.log" 2>&1 &
 launch_pid=$!
-echo '{}' > "${out}/meta.json"  # replaced before the recorder stops; a recorder killed early still finds a file
+# Replaced before the recorder stops; a harness that fails first leaves this: run.json then says harness_failed
+cat > "${out}/meta.json" << JSON
+{"cell": "${cell}", "rate": ${rate}, "bound": ${bound}, "run_index": ${run_index}, "attempt": ${attempt}, "harness_failed": true}
+JSON
 python3 "${recorder}" record --out "${out}" --meta "${out}/meta.json" --node-log "${out}/node.log" --node "${node}" \
   --last-stamp "${last_stamp}" --done-file "${out}/.done" --progress-file "${out}/.progress" --ready-file "${out}/.ready" \
   > "${out}/recorder.log" 2>&1 &

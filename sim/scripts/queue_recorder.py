@@ -19,16 +19,22 @@ was estimated); a scan dropped by the bound gets no status, so the caller also n
 
 run.json (written at the stop; the node log is read then, so stop the node first):
   scans_received            "point clouds" of the node's stopping line in the log, else the last
-                            "glim_localization: input" received count of /diagnostics, else null
+                            "glim_localization: input" received count of /diagnostics, else 0 (never null);
+                            scans_received_source says which: stopping_line, diagnostics or none
+  harness_failed            true when the harness stopped before it wrote its fields (then scans_played is 0): void
   scans_with_pose           rows of pose.csv
   final_state               state of the last row of status.csv, null without one
   pose_age_max              the largest "pose_age_max" value of /diagnostics (nan is skipped), null without one
   status_count              rows of status.csv
   stopping_summary_status_count
-                            statuses the node's stopping line implies: point clouds received minus the frames
-                            it dropped (without gyro, unpaired, stale, by the input backlog); a frame that is
-                            neither dropped nor in the queue has one status. Null without the line.
+                            point clouds received minus the frames dropped by the input backlog: the statuses the
+                            node's stopping line implies. Only the backlog drop suppresses a status; the drops
+                            without gyro, unpaired and stale lose only the pose. Statuses of a reset or of a
+                            frame dropped while waiting for the first pose come on top. Null without the line.
   stopping_summary          the numbers of the line: imu, clouds, without_gyro, unpaired, stale, backlog, tf_failures
+"drain" (in the meta) is last_stamp when a status stamp reached the header stamp of the last scan; it shows quiet
+when the status stamp differs from the header stamp (a point time offset or a rewritten stamp), though the queue
+drained. scans_played is the bag's count from the start offset, assumed from the exit 0 of the player, not measured.
 The meta fields (cell, rate, bound, run_index, attempt, scans_played, active_before_play, load1, ...) come from
 the caller. rclpy only (the ROS setup of the container must be sourced).
 """
@@ -42,7 +48,6 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bench_recorder import cdr_stamp_ns  # noqa: E402
 
 STOPPING = re.compile(
     r"stopping: received (\d+) IMU samples and (\d+) point clouds \(first cloud stamp [^)]*\); "
@@ -64,8 +69,40 @@ def finite(value):
     return value is not None and not math.isnan(value) and not math.isinf(value)
 
 
+def build_result(meta, status_count, pose_count, final_state, ages, input_received, log_text):
+    """The content of run.json from what was recorded.
+
+    meta: the caller's fields. A meta without "scans_played" is that of a run the harness did not finish: it gets
+    "harness_failed": true (the caller puts cell, rate, bound, run_index and attempt in it from the start).
+    """
+    result = {"harness_failed": "scans_played" not in meta, "scans_played": 0, "active_before_play": False,
+              "load1": None, "final_state": None}
+    result.update(meta)
+    summary = stopping_summary(log_text)
+    if summary:
+        received, source = summary["clouds"], "stopping_line"
+    elif input_received:
+        received, source = input_received[-1], "diagnostics"
+    else:
+        received, source = 0, "none"
+    finite_ages = [a for a in ages if finite(a)]
+    result.update({
+        "scans_received": received,
+        "scans_received_source": source,
+        "scans_with_pose": pose_count,
+        "final_state": final_state,
+        "pose_age_max": max(finite_ages) if finite_ages else None,
+        "status_count": status_count,
+        "stopping_summary": summary,
+        # Only the backlog drop suppresses a status; the other drops (without gyro, unpaired, stale) drop only the pose
+        "stopping_summary_status_count": None if summary is None else summary["clouds"] - summary["backlog"],
+    })
+    return result
+
+
 def bag_info(bag, topic, offset):
     import rosbag2_py
+    from bench_recorder import cdr_stamp_ns  # imports rclpy: only here, so that the module loads without ROS
     reader = rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=bag, storage_id=""), rosbag2_py.ConverterOptions("", ""))
     start_ns = reader.get_metadata().starting_time.nanoseconds + int(round(offset * 1e9))
@@ -147,23 +184,13 @@ def record(args):
         handle.writelines("%.9f,%s\n" % (row[0], ",".join(repr(v) for v in row[1:])) for row in poses)
 
     with open(args.meta) as handle:
-        result = json.load(handle)
+        meta = json.load(handle)
     text = ""
     if args.node_log and os.path.exists(args.node_log):
         with open(args.node_log, errors="replace") as handle:
             text = handle.read()
-    summary = stopping_summary(text)
-    finite_ages = [a for a in ages if finite(a)]
-    result.update({
-        "scans_received": summary["clouds"] if summary else (input_received[-1] if input_received else None),
-        "scans_with_pose": len(poses),
-        "final_state": statuses[-1][1] if statuses else None,
-        "pose_age_max": max(finite_ages) if finite_ages else None,
-        "status_count": len(statuses),
-        "stopping_summary": summary,
-        "stopping_summary_status_count": None if summary is None else summary["clouds"] - sum(
-            summary[k] for k in ("without_gyro", "unpaired", "stale", "backlog")),
-    })
+    result = build_result(meta, len(statuses), len(poses), statuses[-1][1] if statuses else None, ages,
+                          input_received, text)
     with open(os.path.join(args.out, "run.json"), "w") as handle:
         json.dump(result, handle, indent=2)
     node.destroy_node()
