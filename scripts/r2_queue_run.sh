@@ -9,7 +9,7 @@
 # `ros2 bag play --clock 200 --rate R --start-offset S` started paused, resumed once it is visible and the node has
 # matched it; wait until the queue has drained (a status at the stamp of the last scan, or no status for --quiet s
 # after the player ended, or --drain-timeout s); deactivate and stop the node, then the recorder.
-# Writes <out>/{status.csv,pose.csv,run.json,node.log,play.log,launch.txt} (the format is in queue_recorder.py, plus
+# Writes <out>/{status.csv,pose.csv,run.json,node.log,play.log,launch.txt} (the 7 columns of status.csv, how to count its frame statuses and the run.json keys are in queue_recorder.py, plus
 # run.json "drain": last_stamp, quiet or timeout, and "player_exit"). <out> is emptied of these names first.
 # A run that did not play (the node was not active, or the player failed) still has a run.json, with scans_played 0.
 # scans_played is the count of the bag from the start offset, assumed from the exit 0 of the player (not measured); drain

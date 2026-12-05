@@ -10,8 +10,12 @@ of the first message of the bag plus the offset, as `ros2 bag play --start-offse
 "first_stamp" and "last_stamp" (header stamps [s]).
 
 record runs until SIGINT or SIGTERM and writes to <dir>:
-- status.csv: stamp, state, pose_age, input_backlog_drops, processing_time, reset_count, first_pose_wait_drops of every message
-  of ~/status, the last two as the message has them (the stamp in s, the state as the name; pose_age is nan for a status without a frame, see the message);
+- status.csv, one row per message of ~/status, 7 columns: stamp [s], state (INITIALIZING, TRACKING, DEGRADED or LOST),
+  pose_age [s] (nan for a status without a paired frame), input_backlog_drops, processing_time [s], reset_count and
+  first_pose_wait_drops (the last two as the message has them). To count the statuses of frames, drop the rows with
+  first_pose_wait_drops above 0 and each row whose reset_count differs from that of the previous row (0 before the
+  first row); a row that is both is dropped once. The rest equals clouds minus backlog drops of the stopping line
+  (stopping_summary_status_count);
 - pose.csv: stamp, x, y, z, qx, qy, qz, qw of every message of ~/pose;
 - run.json: the --meta fields as they are, plus the numbers below.
 --done-file is created once a status has a stamp at or after --last-stamp (the queue is drained: the last scan
