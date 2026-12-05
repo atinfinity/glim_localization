@@ -221,12 +221,14 @@ void EstimateBridge::add_frame(const glim::EstimationFrame & frame)
   }
   Eigen::Vector3d gyro;
   if (!gyro_.nearest(frame.stamp, gyro)) {
-    // Throttled: the first rejected frame, then every 100th
+    // No sample near the stamp: the frame is older than the gyro buffer (30 s behind the newest IMU
+    // sample) or the IMU has a gap there. Throttled: the first rejected frame, then every 100th
     if (frames_without_gyro_++ % 100 == 0) {
       spdlog::warn(
-        "[glim_localization] a frame has no IMU sample within {} s of its stamp: "
-        "it is not published ({} so far)",
+        "[glim_localization] a frame has no IMU sample within {} s of its stamp (more than {} s "
+        "behind the newest IMU sample, or an IMU gap): it is not published ({} so far)",
         GyroBuffer::MAX_GAP,
+        GyroBuffer::WINDOW,
         frames_without_gyro_);
     }
     return;

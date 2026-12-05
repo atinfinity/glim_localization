@@ -46,18 +46,19 @@ TEST(GyroBuffer, EmptyOrNonFiniteStampGivesNothing) {
   EXPECT_FALSE(buffer.nearest(std::nan(""), g));
 }
 
-// The window is counted back from the newest sample. A frame that the odometry handles late finds
-// only samples far from its stamp, and must not get one of them.
+// The window is counted back from the newest sample. A frame far from every sample, here ahead of
+// the newest one or older than the window, must not get one of them.
 TEST(GyroBuffer, RejectsAFrameFarFromEverySample) {
-  // 10.000 to 11.995; the window keeps 10.995 and later
+  // 10.000 to 11.995; the window keeps all of it
   const GyroBuffer buffer = filled(10.0, 400);
   Eigen::Vector3d g;
-  // lags by about 0.8 s: the nearest kept sample is 0.8 s away
-  EXPECT_FALSE(buffer.nearest(10.2, g));
   EXPECT_FALSE(buffer.nearest(12.5, g));  // ahead of the newest sample
+  EXPECT_FALSE(buffer.nearest(9.5, g));   // before the oldest
   ASSERT_TRUE(buffer.nearest(11.9, g));
   EXPECT_DOUBLE_EQ(g.x(), 380.0);
-  EXPECT_LE(buffer.size(), 201u);
+  ASSERT_TRUE(buffer.nearest(10.2, g));  // 1.8 s behind the newest: kept
+  EXPECT_DOUBLE_EQ(g.x(), 40.0);
+  EXPECT_EQ(buffer.size(), 400u);
 }
 
 TEST(GyroBuffer, ToleranceIsAboutTwoPeriodsOf100Hz) {
