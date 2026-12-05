@@ -28,6 +28,10 @@ after the first pose to the last pose.
      (1e-8, 1e-4] in every message (a zero input would be clamped to 1e-9 by the filter).
   E4 no /diagnostics status of the filters contains "was zero" or "will be ignored".
   E5 ~/pose and ~/odometry themselves are within 0.1 m and 1 deg in the same run.
+  E6 (added after the first run, which showed that a wrong ~/odometry child frame passed E1 to E5;
+     issue comment 7431966903, posted before it was run) ekf_odometry only: the output variance
+     of vx is in (1e-6, 0.01] and that of the yaw rate in (1e-8, 1e-3] in every message. The
+     twist variance of ekf_pose is printed, not asserted.
 """
 import bisect
 import json
@@ -59,6 +63,8 @@ OUTPUT_TOPIC = '/{}/odometry/filtered'
 SETTLE_S = 3.0
 INIT_AT_S = 2.0  # from the first frame (see test_r2_imu_gap.py for why not the bag's pose)
 MIN_RATE = 5.0  # E1, messages per bag second
+VX_VARIANCE = (1e-6, 0.01)  # E6
+YAW_RATE_VARIANCE = (1e-8, 1e-3)  # E6
 MAX_TRANS_M, MAX_ROT_DEG = 0.15, 1.5  # E2
 X_VARIANCE = (1e-6, 0.01)  # E3
 YAW_VARIANCE = (1e-8, 1e-4)  # E3
@@ -214,6 +220,8 @@ class TestR2Ekf(unittest.TestCase):
             errors = [error(c.gt, c.gt_stamps, m) for m in window]
             x_var = [m.pose.covariance[0] for m in window]
             yaw_var = [m.pose.covariance[35] for m in window]
+            vx_var = [m.twist.covariance[0] for m in window]
+            wz_var = [m.twist.covariance[35] for m in window]
             worst_t, worst_r = max((e[1] for e in errors), default=math.nan), \
                 max((e[2] for e in errors), default=math.nan)
             lines.append(
@@ -221,7 +229,10 @@ class TestR2Ekf(unittest.TestCase):
                 f'{needed:.0f}, {len(messages)} in all), worst {worst_t:.4f} m {worst_r:.3f} deg, '
                 f'x variance {min(x_var, default=math.nan):.3e}..'
                 f'{max(x_var, default=math.nan):.3e}, yaw variance '
-                f'{min(yaw_var, default=math.nan):.3e}..{max(yaw_var, default=math.nan):.3e}')
+                f'{min(yaw_var, default=math.nan):.3e}..{max(yaw_var, default=math.nan):.3e}, '
+                f'twist variance of vx {min(vx_var, default=math.nan):.3e}..'
+                f'{max(vx_var, default=math.nan):.3e}, of yaw rate '
+                f'{min(wz_var, default=math.nan):.3e}..{max(wz_var, default=math.nan):.3e}')
             if len(window) < needed:
                 problems.append(f'E1 {name}: {len(window)} outputs < {needed:.0f}')
             frames = {(m.header.frame_id, m.child_frame_id) for m in messages}
@@ -239,6 +250,11 @@ class TestR2Ekf(unittest.TestCase):
                 problems.append(f'E3 {name}: x variance outside {X_VARIANCE}')
             if any(not YAW_VARIANCE[0] < v <= YAW_VARIANCE[1] for v in yaw_var):
                 problems.append(f'E3 {name}: yaw variance outside {YAW_VARIANCE}')
+            if name == 'ekf_odometry':
+                if any(not VX_VARIANCE[0] < v <= VX_VARIANCE[1] for v in vx_var):
+                    problems.append(f'E6 {name}: vx variance outside {VX_VARIANCE}')
+                if any(not YAW_RATE_VARIANCE[0] < v <= YAW_RATE_VARIANCE[1] for v in wz_var):
+                    problems.append(f'E6 {name}: yaw rate variance outside {YAW_RATE_VARIANCE}')
 
         statuses = [s for array in self.diagnostics for s in array.status]
         ekf = [s for s in statuses if 'ekf_filter_node' in s.name]
