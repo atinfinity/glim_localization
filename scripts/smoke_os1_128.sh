@@ -296,6 +296,16 @@ PY
 )"
 echo "revisit check (tail within 10 m of the prefix, >= 15 s): ${revisit}"
 
+print_replay_counters() {  # <label> <summary.json>; informational, never a gate (the gap counters are 0 on a clean recording)
+  py - "$1" "$2" <<'PY'
+import json, sys
+label, path = sys.argv[1:3]
+summary = json.load(open(path))
+print("replay (%s): imu_gap_resets %s, hold_check_trips %s, incomplete_drops %s" % (
+    label, *(summary.get(key, "n/a") for key in ("imu_gap_resets", "hold_check_trips", "incomplete_drops"))))
+PY
+}
+
 evaluate() {  # <label> <replay out dir> [gate: ATE rmse limit in m]; fails the script when evaluate.py fails or the gate is exceeded
   local label="$1" dir="$2" gate="${3:-}"
   rm -f "${dir}/eval.json" "${dir}/eval.txt"
@@ -352,6 +362,7 @@ PY
   timing replay_heldout "${start}"
   evaluate heldout "${out}/replay_heldout"
   check_replay_frames heldout "${out}/replay_heldout/frames.csv"
+  print_replay_counters heldout "${out}/replay_heldout/summary.json"
 else
   echo "== replay: no revisit, self-localization of the full sequence on the full map"
   first_stamp="$(py -c "
@@ -364,6 +375,7 @@ print('%.9f' % np.loadtxt(sys.argv[1])[0, 0])" "${map_full}/traj_glim.txt")"
   timing replay_self "${start}"
   evaluate self "${out}/replay_self" 0.3
   check_replay_frames self "${out}/replay_self/frames.csv"
+  print_replay_counters self "${out}/replay_self/summary.json"
 fi
 timing total "${run_start}"
 # Which maps were reused or rebuilt and why, and the time of every step

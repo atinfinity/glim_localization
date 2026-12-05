@@ -73,6 +73,8 @@ ReplayRunner::ReplayRunner(
 ReplaySummary ReplayRunner::run(const std::function<void(const ReplayFrameRecord&)>& on_frame) {
   const auto run_begin = Clock::now();
   ReplaySummary summary;
+  const size_t hold_check_trips_begin = odometry_.hold_check_trips();  // The counters belong to the module, not to the run
+  const size_t incomplete_drops_begin = odometry_.incomplete_drops();
 
   if (options_.initial_reset) {
     const auto& reset = *options_.initial_reset;
@@ -313,6 +315,8 @@ ReplaySummary ReplayRunner::run(const std::function<void(const ReplayFrameRecord
     }
   }
 
+  summary.hold_check_trips = static_cast<int>(odometry_.hold_check_trips() - hold_check_trips_begin);
+  summary.incomplete_drops = static_cast<int>(odometry_.incomplete_drops() - incomplete_drops_begin);
   summary.wall_seconds = std::chrono::duration<double>(Clock::now() - run_begin).count();
   return summary;
 }
@@ -423,6 +427,8 @@ void ReplayOutputWriter::write_summary(const ReplaySummary& summary, double map_
   json["map_load_seconds"] = map_load_seconds;
   json["wall_seconds"] = summary.wall_seconds;
   json["imu_gap_resets"] = summary.imu_gap_resets;
+  json["hold_check_trips"] = summary.hold_check_trips;
+  json["incomplete_drops"] = summary.incomplete_drops;
   if (summary.wheel_odom) {
     const auto& w = *summary.wheel_odom;
     json["wheel_odom"] = {{"fed", w.fed}, {"rejected", w.rejected}, {"added", w.added}, {"gated", w.gated}, {"missing", w.missing}};
