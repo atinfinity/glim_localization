@@ -18,7 +18,7 @@ record runs until SIGINT or SIGTERM and writes to <dir>:
   which clouds counts, so it stays. The rest equals clouds minus backlog drops of the stopping line
   (stopping_summary_status_count) only for a run without LOST and without silent drops. The silent drops are a stamp
   below min_stamp, a DROP while lost and DROP_KEEP, sparse or rejected init frames, and the TimeKeeper rejects (no
-  status); publish_lost() re-publishes a status that this count takes for a frame status.;
+  status); publish_lost() re-publishes a status that this count takes for a frame status;
 - pose.csv: stamp, x, y, z, qx, qy, qz, qw of every message of ~/pose;
 - run.json: the --meta fields as they are, plus the numbers below.
 --done-file is created once a status has a stamp at or after --last-stamp (the queue is drained: the last scan
