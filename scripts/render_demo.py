@@ -88,11 +88,6 @@ GROUND_SIZE = 0.75  # diameter relative to the other points
 HEIGHT_LEVELS = 16
 HEIGHT_COLORS = [to_hex(colormaps["viridis"](0.85 * k / (HEIGHT_LEVELS - 1))) for k in range(HEIGHT_LEVELS)]
 
-# --map-color gray: the whole map in two light grays (the ground lighter and smaller), so the scan is the
-# only color and shows where it lies on the map
-MAP_GRAY_COLOR = "#bdbdbd"
-MAP_COLORS = ("height", "gray")
-
 VIEWS = ("oblique", "chase", "top")
 
 
@@ -427,7 +422,7 @@ def fixed_colors(args=None):
     colors = [TEXT_COLOR, "#ffffff", MAP_COLOR, FRAME_COLOR, LEGEND_EDGE_COLOR, ESTIMATE_COLOR, SCAN_COLOR, GT_COLOR, POSE_COLOR,
               POSE_EDGE_COLOR, *STATE_COLORS.values(), INIT_GUESS_COLOR, GROUND_COLOR, *HEIGHT_COLORS]
     if args is not None:
-        colors += [args.scan_color, MAP_GRAY_COLOR] if args.map_color == "gray" else [args.scan_color]
+        colors.append(args.scan_color)
     return list(dict.fromkeys(color.lower() for color in colors))  # each once (the estimate is INITIALIZING blue)
 
 
@@ -560,8 +555,6 @@ class PerspectiveView:
         palette = np.array([rgba_of(c) for c in HEIGHT_COLORS])
         self.map_ground = self.map_points[:, 2] < cut
         self.map_rgba = palette[height_levels(self.map_points[:, 2], *self.z_range)]
-        if args.map_color == "gray":
-            self.map_rgba[:] = rgba_of(MAP_GRAY_COLOR)
         self.map_rgba[self.map_ground] = rgba_of(GROUND_COLOR)
         self.scan_rgba = rgba_of(args.scan_color)
         self.surface = SurfaceHeights(cropped)
@@ -720,10 +713,7 @@ def render(args):
     handles = [view.pose_marker, view.est_line] + ([view.gt_line] if view.gt_line is not None else []) + [
         Line2D([], [], marker="o", markersize=4, color=args.scan_color, linestyle="none", label="scan")]
     if isinstance(view, PerspectiveView):
-        if args.map_color == "gray":
-            handles.append(Line2D([], [], marker="s", markersize=5, color=MAP_GRAY_COLOR, linestyle="none", label="map"))
-        else:
-            handles.append(Line2D([], [], marker="s", markersize=5, color=GROUND_COLOR, linestyle="none", label="floor"))
+        handles.append(Line2D([], [], marker="s", markersize=5, color=GROUND_COLOR, linestyle="none", label="floor"))
     legend = view.axes.legend(handles=handles, loc="lower right", fontsize=8.6, framealpha=1.0, fancybox=False)
     legend.get_frame().set_facecolor("white")
     legend.get_frame().set_edgecolor(LEGEND_EDGE_COLOR)
@@ -740,7 +730,7 @@ def render(args):
     time_text = text(-(pad_px + 150), 46, ha="right", fontsize=9.4)
     inlier_label = text(-(pad_px + 40), 46, "inlier ratio", ha="right", fontsize=9.4)
     inlier_text = text(-pad_px, 46, ha="right", fontsize=9.4)
-    if isinstance(view, PerspectiveView) and args.map_color == "height":
+    if isinstance(view, PerspectiveView):
         # Height key on the title line: one swatch per level, from the ground cut to z_high (the floor
         # below the cut is gray, in the legend)
         z_low, z_high = view.z_range
@@ -839,10 +829,8 @@ def parse_args(argv):
     parser.add_argument("--max-frames", type=int, default=0, help="stop after this many animation frames (default 0: all)")
     parser.add_argument("--max-map-points", type=int, default=60000, help="random subset of the map points drawn (default 60000, 0: all)")
     parser.add_argument("--max-scan-points", type=int, help="random subset of each scan drawn (default 4000 for top, 1000 for the 3D views; 0: all)")
-    parser.add_argument("--map-color", choices=MAP_COLORS, default="height",
-                        help="3D views: height (default; viridis levels above the floor, with a key) or gray (the whole map light gray, no key)")
     parser.add_argument("--scan-color", default=SCAN_COLOR, metavar="#RRGGBB", help=f"scan point color (default {SCAN_COLOR})")
-    parser.add_argument("--scan-size", type=float, default=1.0, help="scan point size as a multiple of the default (default 1; 1.6 or 2 for a bold scan)")
+    parser.add_argument("--scan-size", type=float, default=1.0, help="scan point size as a multiple of the default (default 1; 1.4 in the README clip)")
     parser.add_argument("--font", default="Noto Sans", help="font family for all text (default Noto Sans, in the image; DejaVu Sans if missing)")
     parser.add_argument("--title", default="glim_localization: replay on a prebuilt map", help="title line")
     args = parser.parse_args(argv)
