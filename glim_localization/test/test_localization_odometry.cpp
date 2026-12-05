@@ -1130,3 +1130,85 @@ TEST_F(LocalizationOdometryTest, RecordedCovarianceIsTheRawMarginalInTheRosOrder
     EXPECT_LE((status.twist_linear_covariance - expected_twist).norm(), 1e-9 * expected_twist.norm()) << "i=" << i;
   }
 }
+
+namespace {
+
+// A plain corridor (floor and two walls along x, nothing across it) in tiles whose origins are rotated about z by
+// different angles and that overlap. Only the observability wiring is looked at, so the scene has one weak direction by
+// construction: the map frame x.
+class ObservabilityWiringTest : public testing::Test {
+protected:
+  static void SetUpTestSuite() {
+    glim::GlobalConfig::instance(GLIM_LOCALIZATION_CONFIG_DIR, true);
+    dir_ = new fs::path(fs::temp_directory_path() / ("glim_loc_obs_wiring_" + std::to_string(::getpid())));
+    fs::remove_all(*dir_);
+    SyntheticMapParams map_params;
+    map_params.num_submaps = 5;  // Origins turn by 0.1 rad each, from -0.3 rad; the radius of 15 m overlaps neighbours
+    map_params.plain = true;
+    write_synthetic_dump(dir_->string(), map_params);
+    auto map = std::make_shared<MapManager>();
+    ASSERT_TRUE(map->load(dir_->string()));
+    map_ = new std::shared_ptr<const MapManager>(map);
+
+    glim::CloudPreprocessorParams preprocess_params;
+    preprocess_params.global_shutter = true;
+    glim::CloudPreprocessor preprocessor(preprocess_params);
+    frames_ = new std::vector<glim::PreprocessedFrame::Ptr>();
+    for (const auto& scan : make_synthetic_scans(make_scene_boxes(map_params), 0.0, kEndTime)) {
+      frames_->push_back(preprocessor.preprocess(scan));
+    }
+    imu_ = new std::vector<SyntheticImuSample>(make_synthetic_imu(0.0, kEndTime + 0.05));
+  }
+
+  static void TearDownTestSuite() {
+    delete imu_;
+    delete frames_;
+    delete map_;
+    fs::remove_all(*dir_);
+    delete dir_;
+  }
+
+  static fs::path* dir_;
+  static std::shared_ptr<const MapManager>* map_;
+  static std::vector<glim::PreprocessedFrame::Ptr>* frames_;
+  static std::vector<SyntheticImuSample>* imu_;
+};
+
+fs::path* ObservabilityWiringTest::dir_ = nullptr;
+std::shared_ptr<const MapManager>* ObservabilityWiringTest::map_ = nullptr;
+std::vector<glim::PreprocessedFrame::Ptr>* ObservabilityWiringTest::frames_ = nullptr;
+std::vector<SyntheticImuSample>* ObservabilityWiringTest::imu_ = nullptr;
+
+}  // namespace
+
+// The weakest direction follows the corridor and its count is small, with the tile frame, the finest level, the rotation
+// back to the map frame and the once-per-point rule all in play (#262: the L4 numbers depend on this wiring)
+TEST_F(ObservabilityWiringTest, WeakestAxisFollowsTheCorridorThroughRotatedOverlappingTiles) {
+  auto params = reset_test_params();
+  params.estimate_init_state = false;
+  params.init_T_world_imu = synthetic_T_world_imu(0.0);
+  params.init_v_world_imu.setZero();
+  params.estimate_covariance = true;
+  OdometryEstimationLocalizationCPU odometry(params, *map_);
+  size_t imu_cursor = 0;
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  for (size_t i = 0; i < 15; i++) {
+    feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+    const auto estimate = odometry.insert_frame((*frames_)[i], marginalized);
+    ASSERT_TRUE(estimate) << "i=" << i;
+    const auto status = odometry.status();
+    const Eigen::Vector3d n = status.effective_points;
+    ASSERT_TRUE(n.allFinite()) << "i=" << i;
+    const double num_points = static_cast<double>(estimate->frame->size());
+
+    // The corridor runs along the map x axis, though no tile frame is aligned with it: the weak axis is x, within 3 degrees
+    EXPECT_GT(std::abs(status.degenerate_axis.x()), std::cos(3.0 * M_PI / 180.0)) << "i=" << i << " axis " << status.degenerate_axis.transpose();
+    // and much weaker than the two others (this map gives about 1 against 1600 and 2200)
+    EXPECT_LT(n(0), 0.01 * n(1)) << "i=" << i << " n " << n.transpose();
+    EXPECT_GT(n(1), 0.25 * num_points) << "i=" << i << " n " << n.transpose();
+    // Each point adds at most 1 to the trace: a point counted in two overlapping tiles would push it above the cloud, and a
+    // lookup that misses the voxels would drop it far below the 0.93 of this scene
+    EXPECT_LE(n.sum(), num_points) << "i=" << i << " n " << n.transpose();
+    EXPECT_GT(n.sum(), 0.8 * num_points) << "i=" << i << " n " << n.transpose();
+  }
+}
