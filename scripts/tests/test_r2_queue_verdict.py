@@ -20,7 +20,8 @@ RATE = {"U1": 1.0, "B1": 1.0, "UL": 4.0, "BL": 4.0, "UL8": 8.0, "BL8": 8.0}
 
 def write_run(root, cell, idx, attempt=1, off=(0.0, 0.0, 0), age=None, drops=None, played=N, received=N,
               with_pose=None, final="TRACKING", active=True, lost_at=None, summary=None, stamp_shift=0.0,
-              age_fn=None, qscale=1.0, qsign=1, skip_pose=0, no_status=False, no_pose=False):
+              age_fn=None, qscale=1.0, qsign=1, skip_pose=0, no_status=False, no_pose=False,
+              reset_at=(), wait_at=(), no_cols=False, source="stopping_line", extra=None, drop_keys=()):
     d = root / f"{cell}_{idx}_{attempt}"
     d.mkdir()
     base = DEFAULT[cell]
@@ -28,10 +29,12 @@ def write_run(root, cell, idx, attempt=1, off=(0.0, 0.0, 0), age=None, drops=Non
     drops = base["drops"] if drops is None else drops
     with open(d / "status.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["stamp", "state", "pose_age", "input_backlog_drops", "processing_time"])
+        w.writerow(["stamp", "state", "pose_age", "input_backlog_drops", "processing_time"]
+                   + ([] if no_cols else ["reset_count", "first_pose_wait_drops"]))
         for i in range(0 if no_status else N):
             a = age_fn(i) if age_fn else age
-            w.writerow([T0 + 0.1 * i, "LOST" if i == lost_at else "TRACKING", a, drops if i == N - 1 else 0, 0.05])
+            w.writerow([T0 + 0.1 * i, "LOST" if i == lost_at else "TRACKING", a, drops if i == N - 1 else 0, 0.05]
+                       + ([] if no_cols else [sum(i >= r for r in reset_at), 2 if i in wait_at else 0]))
     dx, yaw, from_i, to_i = (tuple(off) + (N,))[:4] if len(off) == 3 else off
     with open(d / "pose.csv", "w", newline="") as f:
         w = csv.writer(f)
@@ -40,11 +43,15 @@ def write_run(root, cell, idx, attempt=1, off=(0.0, 0.0, 0), age=None, drops=Non
             on = from_i <= i < to_i
             h = math.radians(yaw if on else 0.0) / 2
             w.writerow([T0 + 0.1 * i + stamp_shift, 0.1 * i + (dx if on else 0.0), 0, 0, 0, 0, qsign * qscale * math.sin(h), qsign * qscale * math.cos(h)])
-    json.dump(dict(cell=cell, rate=RATE[cell], bound=rv.CELLS[cell][0], run_index=idx, attempt=attempt,
+    meta = dict(cell=cell, rate=RATE[cell], bound=rv.CELLS[cell][0], run_index=idx, attempt=attempt,
                    scans_played=played, scans_received=received,
                    scans_with_pose=received if with_pose is None else with_pose, final_state=final,
                    active_before_play=active, stopping_summary_status_count=N if summary is None else summary,
-                   pose_age_max=age, load1=1.0), open(d / "run.json", "w"))
+                   pose_age_max=age, load1=1.0, scans_received_source=source)
+    meta.update(extra or {})
+    for k in drop_keys:
+        del meta[k]
+    json.dump(meta, open(d / "run.json", "w"))
 
 
 def build(root, ov=None, skip=()):
@@ -134,7 +141,8 @@ def test_p1(tmp_path, kw, expect):
 @pytest.mark.parametrize("kw,expect", [
     (dict(drops=1), True), (dict(drops=0), False),
     (dict(age=2.0), True), (dict(age=2.01), False),
-    (dict(summary=N), True), (dict(summary=N - 1), False),
+    (dict(summary=N), True), (dict(summary=N - 1), False), (dict(extra=dict(stopping_summary_status_count=None)), False),
+    (dict(no_cols=True), False),
     (dict(age_fn=lambda i: 9.0 if i == 29 else 1.0), True),    # before 3 s: not judged
     (dict(age_fn=lambda i: 9.0 if i == 30 else 1.0), False),   # at 3 s: judged
 ])
@@ -348,7 +356,7 @@ def test_empty_outputs_fail_the_lines_and_are_not_void(tmp_path, cell, line, kw)
 
 
 def test_p2_window_starts_at_the_first_pose_not_the_first_status(tmp_path):
-    # poses start 40 statuses late (index 40): a high age at index 60 is before first pose + 3 s (index 70)
+    # poses start 40 statuses late (index 40): a high age at index 69 is before first pose + 3 s (index 70)
     build(tmp_path, {("BL", 1, 1): dict(skip_pose=40, age_fn=lambda i: 9.0 if i == 69 else 1.0)})
     assert verdict(tmp_path)["lines"]["P2"]["pass"] is True
     d = tmp_path / "b"
@@ -410,3 +418,66 @@ def test_output_is_strict_json_without_a_finite_age(tmp_path, monkeypatch, capsy
 def test_strict_replaces_nested_non_finite_numbers():
     assert rv.strict({"a": [float("inf"), 1.0, {"b": float("nan")}], "c": -math.inf}) == \
         {"a": [None, 1.0, {"b": None}], "c": None}
+
+
+# ---- frame status count, unknown scans_received, harness failures -----------------------------------
+def test_frame_count_skips_reset_and_wait_rows(tmp_path):
+    # 302 rows, two resets (rows 100 and 200) and two wait-drop rows (5 and 6): 298 frame statuses
+    build(tmp_path, {("BL", 1, 1): dict(reset_at=(100, 200), wait_at=(5, 6), summary=N - 4)})
+    run = rv.load_run(str(tmp_path / "BL_1_1"))
+    assert rv.frame_status_count(run) == N - 4
+    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["status_count_matches"] is True
+
+
+@pytest.mark.parametrize("kw", [dict(reset_at=(100,), summary=N), dict(wait_at=(5,), summary=N),
+                                dict(reset_at=(100,), wait_at=(5,), summary=N - 1),
+                                dict(reset_at=(100,), wait_at=(5,), summary=N - 3)])
+def test_frame_count_mismatch_fails(tmp_path, kw):
+    build(tmp_path, {("BL", 1, 1): kw})
+    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["status_count_matches"] is False
+
+
+def test_a_row_that_is_both_reset_and_wait_is_removed_once(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(reset_at=(5,), wait_at=(5,), summary=N - 1)})
+    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["status_count_matches"] is True
+
+
+def test_missing_columns_fail_the_check_but_are_not_void(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(no_cols=True)})
+    v = verdict(tmp_path)
+    assert v["lines"]["P2"]["pass"] is False and v["cells"]["BL"]["valid"] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("kw,reason", [
+    (dict(source="none", received=0), "scans_received_unknown"),
+    (dict(extra=dict(scans_received=None)), "scans_received_unknown"),
+    (dict(extra=dict(harness_failed=True)), "harness_failed"),
+    (dict(extra=dict(harness_failed=True, scans_played=0, active_before_play=False)), "harness_failed"),
+])
+def test_new_void_reasons(tmp_path, kw, reason):
+    write_run(tmp_path, "U1", 1, **kw)
+    assert reason in rv.void_reasons(rv.load_run(str(tmp_path / "U1_1_1")))
+
+
+def test_source_diagnostics_and_a_missing_source_are_not_void(tmp_path):
+    write_run(tmp_path, "U1", 1, source="diagnostics")
+    write_run(tmp_path, "U1", 2, drop_keys=("scans_received_source",))
+    assert not rv.void_reasons(rv.load_run(str(tmp_path / "U1_1_1")))
+    assert not rv.void_reasons(rv.load_run(str(tmp_path / "U1_2_1")))
+
+
+def test_a_failed_run_without_keys_never_raises(tmp_path):
+    d = tmp_path / "f"
+    d.mkdir()
+    (d / "status.csv").write_text("stamp,state,pose_age,input_backlog_drops,processing_time\n")
+    (d / "pose.csv").write_text("stamp,x,y,z,qx,qy,qz,qw\n")
+    json.dump({"cell": "U1", "run_index": 1, "attempt": 1, "harness_failed": True}, open(d / "run.json", "w"))
+    run = rv.load_run(str(d))
+    assert rv.void_reasons(run) == ["harness_failed", "node_not_active_before_play", "fewer_scans_played",
+                                    "scans_received_unknown"]
+    assert verdict(tmp_path)["overall"] == "undetermined"
+
+
+def test_harness_failed_run_is_replaced_by_its_rerun(tmp_path):
+    build(tmp_path, {("B1", 2, 1): dict(extra=dict(harness_failed=True)), ("B1", 2, 2): {}})
+    assert verdict(tmp_path)["lines"]["P1"]["pass"] is True

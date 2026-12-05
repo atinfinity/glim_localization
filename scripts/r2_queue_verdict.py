@@ -5,17 +5,27 @@ The rule (cells, void runs, guards, pass lines P1 to P3) is fixed before the run
 constants below and must not move afterwards. Pure Python, no ROS and no numpy.
 
 Input: ROOT holds one directory per run (any name), each with these three files.
-  status.csv  header: stamp,state,pose_age,input_backlog_drops,processing_time
+  status.csv  header: stamp,state,pose_age,input_backlog_drops,processing_time,reset_count,first_pose_wait_drops
               one row per ~/status message; stamp in seconds; state is TRACKING, LOST, ...;
-              pose_age in sim seconds; input_backlog_drops is the node's running count.
+              pose_age in sim seconds; input_backlog_drops is the node's running count; reset_count is the
+              node's running count of resets; first_pose_wait_drops (int) is above 0 on the status of a frame
+              dropped while waiting for the first pose.
   pose.csv    header: stamp,x,y,z,qx,qy,qz,qw   one row per ~/pose message
   run.json    cell (U1, B1, UL, BL, UL8 or BL8), rate, bound, run_index (1 to 3), attempt (1 or 2),
               scans_played, scans_received, scans_with_pose, final_state (last status),
-              active_before_play (bool), stopping_summary_status_count, pose_age_max (/diagnostics),
-              load1 (1-min load)
+              scans_received_source (stopping_line, diagnostics or none), harness_failed (optional bool),
+              active_before_play (bool), stopping_summary_status_count (clouds minus backlog drops),
+              pose_age_max (/diagnostics), load1 (1-min load)
+              Keys a failed run may lack are read with safe defaults (never a KeyError).
 Output: the verdict JSON (--out, and on stdout). Exit code 0 pass, 1 fail, 2 undetermined.
 
 Choices the rule text must state:
+  - Frame statuses are counted as all rows, minus the rows with first_pose_wait_drops > 0, minus each row whose
+    reset_count differs from the previous row's (0 before the first row; that row is the reset status). P2
+    compares this count with stopping_summary_status_count. Missing columns or a missing summary: the check fails
+    (the run is not void).
+  - Void runs also include: scans_received_source "none" or scans_received null (scans_received_unknown), and
+    harness_failed true.
   - Only finite pose_age values are judged (P2, G-load, reported ages, predictions). A P2 window without a
     finite age fails P2. G-load takes the median of the finite ages among the last 10 statuses (fewer if there
     are fewer); with none it fails.
@@ -69,9 +79,16 @@ def read_csv(path):
 def load_run(d):
     run = json.load(open(os.path.join(d, "run.json")))
     run["dir"] = d
+    for k, v in (("cell", ""), ("run_index", 0), ("attempt", 1), ("scans_played", 0), ("active_before_play", False),
+                 ("scans_received", None), ("scans_received_source", None), ("scans_with_pose", 0),
+                 ("final_state", None), ("stopping_summary_status_count", None), ("harness_failed", False)):
+        run.setdefault(k, v)
     st = read_csv(os.path.join(d, "status.csv"))
     run["status"] = [dict(stamp=float(r["stamp"]), state=r["state"], age=float(r["pose_age"]),
-                          drops=int(float(r["input_backlog_drops"]))) for r in st]
+                          drops=int(float(r["input_backlog_drops"])),
+                          reset=int(float(r["reset_count"])) if r.get("reset_count") not in (None, "") else None,
+                          wait=int(float(r["first_pose_wait_drops"])) if r.get("first_pose_wait_drops") not in (None, "") else None)
+                     for r in st]
     run["pose"] = {round(float(r["stamp"]) * 1e6): [float(r[k]) for k in ("x", "y", "z", "qx", "qy", "qz", "qw")]
                    for r in read_csv(os.path.join(d, "pose.csv"))}
     return run
@@ -79,11 +96,16 @@ def load_run(d):
 
 def void_reasons(run):
     out = []
+    if run.get("harness_failed"):
+        out.append("harness_failed")
     if not run.get("active_before_play"):
         out.append("node_not_active_before_play")
-    if run["scans_played"] < SCANS_EXPECTED:
+    played, received = run.get("scans_played") or 0, run.get("scans_received")
+    if played < SCANS_EXPECTED:
         out.append("fewer_scans_played")
-    if run["scans_played"] - run["scans_received"] > MAX_NOT_RECEIVED * run["scans_played"]:
+    if received is None or run.get("scans_received_source") == "none":
+        out.append("scans_received_unknown")
+    elif played - received > MAX_NOT_RECEIVED * played:
         out.append("scans_not_received")
     return out
 
@@ -168,11 +190,24 @@ def check_p1(run, ref):
     return {"checks": c, "pass": all(c.values()), "error": err}
 
 
+def frame_status_count(run):
+    """Statuses of frames: rows minus first-pose-wait rows minus reset rows; None without the columns."""
+    if any(s["reset"] is None or s["wait"] is None for s in run["status"]):
+        return None
+    n, prev = 0, 0
+    for s in run["status"]:
+        if s["wait"] == 0 and s["reset"] == prev:
+            n += 1
+        prev = s["reset"]
+    return n
+
+
 def check_p2(run, limit):
     ages = late_ages(run)
     c = {"drops_above_zero": bool(run["status"]) and final_drops(run) > 0,
          "age_bounded": bool(ages) and max(ages) <= limit,
-         "status_count_matches": len(run["status"]) == run["stopping_summary_status_count"]}
+         "status_count_matches": run["stopping_summary_status_count"] is not None
+         and frame_status_count(run) == run["stopping_summary_status_count"]}
     return {"checks": c, "pass": all(c.values()), "age_max_from_3s": max(ages) if ages else None}
 
 
