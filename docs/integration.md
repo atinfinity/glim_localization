@@ -3,7 +3,7 @@
 What has been checked about using `~/pose`, `~/odometry` and the TF of the R2 node in the modes named below (and the R1 extension, which shares the publisher) in a navigation or filtering stack, and what has not.
 
 > [!WARNING]
-> **Verified on synthetic data only, with two narrow probes.** The EKF is robot_localization 3.8.4 `ekf_node`. The navigation side is the tf2 lookup patterns of Nav2 Jazzy (c704655), run through the real `tf2_ros` classes in a test executable. **Nav2 itself was not run** (the costmap smoke is not done). Nothing here says that a robot navigates with this package.
+> **Verified on synthetic data only, with two narrow probes.** The EKF is robot_localization 3.8.4 `ekf_node`. The navigation side is the tf2 lookup patterns of Nav2 Jazzy (c704655), run through the real `tf2_ros` classes in a test executable. The only Nav2 component run is a standalone `nav2_costmap_2d` (1.3.14) global costmap; **AMCL, a planner, a controller and a navigation run were not.** Nothing here says that a robot navigates with this package.
 
 All tests are launch tests of the R2 node on the synthetic 12 s bag of the repository, run in CI on amd64 and arm64. The numbers below come from the progress entries linked in each section.
 
@@ -62,9 +62,35 @@ With the tolerance, a lookup at time 0 returns the pose at the newest `odom->bas
 > [!NOTE]
 > With the IMU-rate output on (`publish_odometry_imu`), set `map_odom_transform_tolerance` above the latency of a frame plus one LiDAR period. The recommendation is in [ROS 2](ros2.md#imu-rate-odometry); it is not repeated here.
 
+## Tested: a standalone Nav2 costmap
+
+[Progress entry](progress/2026-12-05-costmap-smoke.md); test `glim_localization_ros2/test/test_r2_costmap.py` with `test/costmap.yaml`. The node runs in `tf_mode: external_odom` with `map_odom_transform_tolerance` 1.0 only, next to the real `nav2_costmap_2d` node from `ros-jazzy-nav2-costmap-2d` 1.3.14, on the synthetic bag at rate 1.0. The costmap:
+
+| Parameter | Value |
+| --- | --- |
+| `global_frame` / `robot_base_frame` | `map` / `base_link` |
+| `transform_tolerance` | 0.3 s (the Nav2 default, written out) |
+| Window | rolling, 20 m x 20 m, 0.1 m |
+| `update_frequency` / `publish_frequency` | 5 Hz / 2 Hz |
+| Layers | one `ObstacleLayer` marking `/points` (PointCloud2), no clearing, no inflation |
+| Clock | `use_sim_time: true` |
+
+The pass criteria were posted on [#235](https://github.com/atinfinity/glim_localization/issues/235#issuecomment-7433077211) before the test was written. Results:
+
+| Criterion | Limit | Local arm64 (3 runs) | CI amd64 | CI arm64 |
+| --- | --- | --- | --- | --- |
+| C1 lifecycle activation | 60 s | 6.20 s, 5.75 s, 6.20 s | 8.70 s | 6.20 s |
+| C2 lethal cells in a published costmap | at least 1 | min 1025 to 1231 | min 1365 | min 1025 |
+| C3 `Message Filter dropping` or `Could not get robot pose` after settle | none | none | none | none |
+
+This shows that a real Nav2 consumer activates on, and marks scans through, the transforms of the node. It does not show where the cells are: a `map->odom` published inverted still passes (see the entry). On this data it also cannot tell tolerance 0 from 1.0, which the probe above measures.
+
+> [!WARNING]
+> `nav2_costmap_2d` 1.3.14 exits with SIGSEGV (-11) on SIGINT after any configure, also when it runs alone. The test accepts -11 for the costmap at shutdown only; this is the Nav2 package, not this node.
+
 ## Not tested
 
-- Nav2 itself: no costmap, AMCL, planner, controller or behavior tree was started, and no navigation run was made (the costmap smoke, a possible later step, is not done).
+- Nav2 beyond one costmap: no AMCL, planner, controller, behavior tree or lifecycle manager was started, and no navigation run was made. The costmap ran with tolerance 1.0 only, and the position of its cells was not checked.
 - Real data and real robots; the tests use the synthetic bag only.
 - UKF, `navsat_transform`, IMU or wheel inputs to the EKF, `smooth_lagged_data`, `two_d_mode`, and EKF tuning or accuracy.
 - The EKF publishing TF (`publish_tf` is `false` in both filters).
