@@ -12,13 +12,14 @@
   - Scene gate:
     - `scene_gate` (`glim_localization/test/scene_gate_tool.cpp`) and `glim_localization/test/synthetic/scene_gate.{hpp,cpp}`: a tool, not a ctest and not installed;
     - for each frame and each hint (the truth moved by (dx, dy)) it registers every yaw candidate of the config's search with `score_candidate`, without a deadline;
-    - it prints per frame the highest score among the poses more than 1 m or 30 deg from the truth, the pass count and, with the rule's frames and offsets only, the verdict (at least 19 of 20);
+    - it prints per frame the highest score among the poses more than 1 m or 30 deg from the truth, the pass count and the verdict (at least 19 of 20);
+    - the verdict is printed only for the rule's run: its frames and offsets, 4 threads, 24 yaw candidates from the generator, 10 iterations and `init_yaw_search_min_points` 100, read from the given config. Otherwise the tool prints "not judged" with the settings that differ, and exits 0 (`scene_gate_verdict`);
     - `--csv` writes one row per registered pose.
   - `replay_robustness.py --scene`:
     - `object_mask`'s walls and cross walls follow the scene;
     - the asymmetric input is generated into `<out>/input_asymmetric`;
     - an input of the other scene (told by its `map.pcd`) is a setup error;
-    - the scene is in `results.json` and `results.md`.
+    - the scene is in `results.json`. The `results.md` title names it only when it is not symmetric, so the default run's title is unchanged.
 - **Decisions**:
   - The frame the gate scores is built as `run_init_search` builds it (preprocessed, moved to the IMU frame, covariances from the preprocessed neighbors), in `make_search_frame`.
   - The scorer is `init_search_params(...).scorer` of the given config, with `map_factors.num_threads` set to `--threads` (default 4, the rule's).
@@ -31,10 +32,10 @@
 
     Floor and wall points stay inliers under a shift along x or a 180 deg turn, so the boxes must carry the difference. The 180 deg mirror about y = -1.5 aligns the two walls exactly, and the per-side box layouts break it.
 - **Verification** (Docker, arm64):
-  - Targeted builds of `test_synthetic_map`, `test_scene_gate`, `scene_gate` and `synthetic_replay_dataset`. ctest `SyntheticMapTest|SyntheticSceneTest|SceneGate`: 14 of 14 pass.
-  - `SymmetricSceneIsUnchanged` holds point counts and coordinate sums of the symmetric scene (`replay_map_params()` and the defaults) and of its raycast boxes. It was run against `synthetic_map.{hpp,cpp}` of origin/main at 0a09bd7 and passes there unchanged, so the flag off changes nothing.
+  - Targeted builds of `test_synthetic_map`, `test_scene_gate`, `scene_gate` and `synthetic_replay_dataset`. ctest `SyntheticMapTest|SyntheticSceneTest|SceneGate`: 16 of 16 pass.
+  - `SymmetricSceneIsUnchanged` holds point counts and coordinate sums of the symmetric scene (`replay_map_params()` and the defaults) and of its raycast boxes, each component on its own. It was run against `synthetic_map.{hpp,cpp}` of origin/main at 0a09bd7 and passes there unchanged, so the flag off changes nothing.
   - The one-frame smoke test (one hint at the truth, 24 candidates) takes about 0.9 s on 2 threads. At that rate the gate would take roughly 35 min, not measured.
-  - `scripts/tests/test_replay_robustness.py`: 8 of 8 pass.
+  - `scripts/tests/test_replay_robustness.py`: 9 of 9 pass.
   - A sanity check on generated maps:
     - symmetric `map.pcd`: 44,264 points, y from -5.04 to 5.04, told as symmetric;
     - asymmetric `map.pcd`: 67,098 points, y from -13.04 to 5.03, told as asymmetric; `object_mask` marks 20,866 of its points as boxes.
@@ -49,5 +50,13 @@
     - a hint without its offset;
     - one CSV row dropped by the tool;
     - in `replay_robustness.py`: the asymmetric wall at -5, the generator called without `--scene`, and no scene check on the input.
+  - After review, 7 more mutants:
+    - killed:
+      - the verdict guard back to frames and offsets only;
+      - the library ignoring the thread count, or the candidate count;
+      - the tool counting the candidates of a query without a hint;
+      - the golden y sum moved by 1e-4;
+      - the `results.md` title always naming the scene.
+    - survived, as expected: the tool returning 0 in place of the verdict's exit code. Only the rule's run is judged, and that run is too long for a test. `scene_gate_verdict` itself is tested on the rule's settings.
   - The gate itself was not run here: the rule runs it once after the merge.
 - **Open**: the scene gate run (at most 3, per the rule), then PRs 2 to 4 on [#3](https://github.com/atinfinity/glim_localization/issues/3).

@@ -56,6 +56,12 @@ def test_change_map_describes_the_scene_objects():
     assert len(kept) == 4
 
 
+def test_report_title():
+    assert replay_robustness.report_title("quick", "symmetric") == "# Replay robustness (quick)"
+    assert replay_robustness.report_title("full", "symmetric") == "# Replay robustness (full)"
+    assert replay_robustness.report_title("full", "asymmetric") == "# Replay robustness (full, asymmetric scene)"
+
+
 def test_quick_suite_rejects_asymmetric(capsys):
     with pytest.raises(SystemExit) as error:
         replay_robustness.main(["--scene", "asymmetric"])

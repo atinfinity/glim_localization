@@ -460,6 +460,13 @@ def map_table(records):
     return lines
 
 
+def report_title(suite, scene):
+    """The results.md title; the default (symmetric) run keeps the title it had before --scene."""
+    if scene == "symmetric":
+        return f"# Replay robustness ({suite})"
+    return f"# Replay robustness ({suite}, {scene} scene)"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--suite", choices=("quick", "full"), default="quick")
@@ -571,7 +578,7 @@ def main(argv=None):
     with open(os.path.join(args.out, "results.json"), "w") as handle:
         json.dump(report, handle, indent=2)
         handle.write("\n")
-    lines = [f"# Replay robustness ({args.suite}, {args.scene} scene)", "", f"Search translation bound: {args.search_max_translation:g} m (0 = off)", ""] + pose_table(records) + map_table(records)
+    lines = [report_title(args.suite, args.scene), "", f"Search translation bound: {args.search_max_translation:g} m (0 = off)", ""] + pose_table(records) + map_table(records)
     with open(os.path.join(args.out, "results.md"), "w") as handle:
         handle.write("\n".join(lines))
     print("\n".join(lines))
