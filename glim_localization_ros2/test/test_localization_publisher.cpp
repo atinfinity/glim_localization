@@ -861,7 +861,7 @@ TEST(LocalizationPublisher, InputBacklogDropsAreZeroWithoutASource) {
 }
 
 // pose_age_warn: with a threshold, a pose age above it makes /diagnostics WARN (also when the age
-// is only in pose_age_max of a throttled period); the level of the state is never lowered. With 0
+// is only in pose_age_max of a throttled period: see the test after this one); the level of the state is never lowered. With 0
 // (the default) the age has no level.
 TEST(LocalizationPublisher, PoseAgeWarnRaisesTheDiagnosticsLevelOnlyWhenSet) {
   using diagnostic_msgs::msg::DiagnosticStatus;
@@ -892,6 +892,53 @@ TEST(LocalizationPublisher, PoseAgeWarnRaisesTheDiagnosticsLevelOnlyWhenSet) {
   }
   EXPECT_NE(fixture.diagnostics[1].status[0].message.find("pose_age_warn"), std::string::npos);
   EXPECT_EQ(fixture.diagnostics[0].status[0].message.find("pose_age_warn"), std::string::npos);
+}
+
+// With a period, the age is judged on pose_age_max (the largest since the last message), not on the
+// current frame: a spike on a frame whose message is throttled still decides the level of the next
+// frames, so a following frame with a small age does not lower the level.
+TEST(LocalizationPublisher, PoseAgeWarnUsesTheMaximumOfAThrottledPeriod) {
+  using diagnostic_msgs::msg::DiagnosticStatus;
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 1.0;
+  params.pose_age_warn = 0.5;
+  Fixture fixture(params, "publisher_pose_age_warn_max", sim_time_options());
+  SimClock clock(fixture);
+  ASSERT_TRUE(clock.wait_for_subscriber());
+  fixture.wait_for_discovery(1);
+  const auto settle = [&](size_t expected) {
+      fixture.spin_until([&] {return fixture.diagnostics.size() >= expected;}, 2s);
+      fixture.spin_for(200ms);
+      return fixture.diagnostics.size();
+    };
+  // The frame stamped `stamp` is handed to the publisher at clock `stamp + age`
+  const auto feed = [&](double stamp, double age, LocalizationState state) {
+      if (!clock.set(stamp + age)) {
+        return false;
+      }
+      fixture.feed(make_frame_at(stamp, make_pose(stamp, 0.0, 0.0)), state);
+      return true;
+    };
+
+  ASSERT_TRUE(feed(9.9, 0.1, LocalizationState::TRACKING));
+  ASSERT_EQ(settle(1), 1u);
+  EXPECT_EQ(fixture.diagnostics[0].status.at(0).level, DiagnosticStatus::OK);
+  // DEGRADED is WARN by its state: a change of level, published at once
+  ASSERT_TRUE(feed(10.1, 0.1, LocalizationState::DEGRADED));
+  ASSERT_EQ(settle(2), 2u);
+  EXPECT_EQ(fixture.diagnostics[1].status.at(0).level, DiagnosticStatus::WARN);
+  // The spike (age 0.7) is on a frame of the same level, within the period: throttled
+  ASSERT_TRUE(feed(10.3, 0.7, LocalizationState::DEGRADED));
+  EXPECT_EQ(settle(2), 2u) << "the same level within the period is not published";
+  // TRACKING with a small age: the maximum 0.7 still holds the level at WARN, so there is no change
+  // of level and nothing is published
+  ASSERT_TRUE(feed(11.0, 0.1, LocalizationState::TRACKING));
+  EXPECT_EQ(settle(2), 2u) << "the level stays WARN on the maximum, so nothing is published";
+  // After the period the message is WARN and carries the maximum
+  ASSERT_TRUE(feed(11.9, 0.1, LocalizationState::TRACKING));
+  ASSERT_EQ(settle(3), 3u);
+  EXPECT_EQ(fixture.diagnostics[2].status.at(0).level, DiagnosticStatus::WARN);
+  EXPECT_NEAR(std::stod(diagnostic_values(fixture.diagnostics[2]).at("pose_age_max")), 0.7, 1e-6);
 }
 
 TEST(LocalizationPublisher, PoseAgeHasNoLevelByDefault) {
