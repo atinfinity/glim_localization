@@ -3,7 +3,7 @@
 What has been checked about using `~/pose`, `~/odometry` and the TF of the R2 node in the modes named below (and the R1 extension, which shares the publisher) in a navigation or filtering stack, and what has not.
 
 > [!WARNING]
-> **Verified on synthetic data only, with two narrow probes.** The EKF is robot_localization 3.8.4 `ekf_node`. The navigation side is the tf2 lookup patterns of Nav2 Jazzy (c704655), run through the real `tf2_ros` classes in a test executable. The only Nav2 component run is a standalone `nav2_costmap_2d` (1.3.14) global costmap; **AMCL, a planner, a controller and a navigation run were not.** Nothing here says that a robot navigates with this package.
+> **Verified on synthetic data only, with three narrow checks.** The EKF is robot_localization 3.8.4 `ekf_node`. The navigation side is the tf2 lookup patterns of Nav2 Jazzy (c704655), run through the real `tf2_ros` classes in a test executable. The only Nav2 component run is a standalone `nav2_costmap_2d` (1.3.14) global costmap; **AMCL, a planner, a controller and a navigation run were not.** Nothing here says that a robot navigates with this package.
 
 All tests are launch tests of the R2 node on the synthetic 12 s bag of the repository, run in CI on amd64 and arm64. The numbers below come from the progress entries linked in each section.
 
