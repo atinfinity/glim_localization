@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -109,6 +110,77 @@ TEST(SceneGateTest, FrameVerdict) {
   EXPECT_FALSE(frame.worst);
 }
 
+TEST(SceneGateTest, OnlyTheRuleRunIsJudged) {
+  const SceneGateRun rule = scene_gate_rule_run();
+  ASSERT_EQ(rule.frames.size(), 20u);
+  EXPECT_EQ(rule.frames.front(), 0);
+  EXPECT_EQ(rule.frames.back(), 114);
+  ASSERT_EQ(rule.offsets.size(), 11u);
+  EXPECT_EQ(rule.offsets.front(), -10.0);
+  EXPECT_EQ(rule.offsets.back(), 10.0);
+  EXPECT_EQ(rule.threads, 4);
+  EXPECT_EQ(rule.num_candidates, 24);
+  EXPECT_EQ(rule.max_iterations, 10);
+  EXPECT_EQ(rule.min_points, 100);
+  EXPECT_EQ(kSceneGateMinPassed, 19);
+  EXPECT_TRUE(scene_gate_rule_deviations(rule).empty());
+
+  // Each setting off the rule alone stops the verdict
+  const auto deviations = [&](const std::function<void(SceneGateRun&)>& change) {
+    SceneGateRun run = rule;
+    change(run);
+    return scene_gate_rule_deviations(run);
+  };
+  using Strings = std::vector<std::string>;
+  EXPECT_EQ(deviations([](SceneGateRun& r) { r.frames.pop_back(); }), Strings{"frames"});
+  EXPECT_EQ(deviations([](SceneGateRun& r) { r.offsets[0] = -9.0; }), Strings{"offsets"});
+  EXPECT_EQ(deviations([](SceneGateRun& r) { r.threads = 2; }), Strings{"threads 2 (rule: 4)"});
+  EXPECT_EQ(deviations([](SceneGateRun& r) { r.num_candidates = 23; }), Strings{"yaw candidates 23 (rule: 24)"});
+  EXPECT_EQ(deviations([](SceneGateRun& r) { r.max_iterations = 20; }), Strings{"iterations 20 (rule: 10)"});
+  EXPECT_EQ(deviations([](SceneGateRun& r) { r.min_points = 50; }), Strings{"min points 50 (rule: 100)"});
+  EXPECT_EQ(deviations([](SceneGateRun& r) { r.threads = 1; r.min_points = 0; }).size(), 2u);
+}
+
+TEST(SceneGateTest, VerdictOnlyOnTheRuleRun) {
+  const SceneGateRun rule = scene_gate_rule_run();
+  const SceneGateVerdict pass = scene_gate_verdict(rule, 19);
+  EXPECT_TRUE(pass.judged);
+  EXPECT_TRUE(pass.passed);
+  EXPECT_EQ(pass.exit_code, 0);
+  EXPECT_EQ(pass.line, "scene gate (at least 19 of the 20 frames): PASS");
+  const SceneGateVerdict fail = scene_gate_verdict(rule, 18);
+  EXPECT_TRUE(fail.judged);
+  EXPECT_FALSE(fail.passed);
+  EXPECT_EQ(fail.exit_code, 1);
+  EXPECT_EQ(fail.line, "scene gate (at least 19 of the 20 frames): FAIL");
+
+  // The rule's frames and offsets with 2 threads: not judged, even when every frame passed or none did
+  SceneGateRun threads = rule;
+  threads.threads = 2;
+  for (const int passed : {0, 20}) {
+    const SceneGateVerdict v = scene_gate_verdict(threads, passed);
+    EXPECT_FALSE(v.judged);
+    EXPECT_FALSE(v.passed);
+    EXPECT_EQ(v.exit_code, 0);
+    EXPECT_EQ(v.line, "scene gate: not judged (not the rule's run: threads 2 (rule: 4))");
+  }
+  // Every other setting off the rule alone
+  SceneGateRun candidates = rule;
+  candidates.num_candidates = 12;
+  SceneGateRun iterations = rule;
+  iterations.max_iterations = 5;
+  SceneGateRun min_points = rule;
+  min_points.min_points = 10;
+  SceneGateRun frames = rule;
+  frames.frames = {0};
+  for (const auto& run : {candidates, iterations, min_points, frames}) {
+    const SceneGateVerdict v = scene_gate_verdict(run, 20);
+    EXPECT_FALSE(v.judged) << v.line;
+    EXPECT_EQ(v.exit_code, 0) << v.line;
+    EXPECT_EQ(v.line.rfind("scene gate: not judged", 0), 0u) << v.line;
+  }
+}
+
 TEST(SceneGateTest, GridOffsetsAndHint) {
   const std::vector<double> values = {-10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0};
   const auto offsets = grid_offsets(values);
@@ -192,6 +264,7 @@ TEST_F(SceneGateToolTest, ToolWritesOneRowPerCandidate) {
   EXPECT_NE(log.find("frame 0:"), std::string::npos) << log;
   EXPECT_NE(log.find("passed "), std::string::npos) << log;
   EXPECT_NE(log.find("not judged"), std::string::npos) << log;
+  EXPECT_EQ(log.find("scene gate (at least"), std::string::npos) << log;
 
   std::ifstream ifs(csv);
   std::string line;
@@ -202,6 +275,20 @@ TEST_F(SceneGateToolTest, ToolWritesOneRowPerCandidate) {
   ASSERT_EQ(lines.size(), 25u);
   EXPECT_EQ(lines[0], "frame,dx,dy,yaw_offset_deg,score,num_tiles,distance_m,angle_deg,far,x,y,z,qx,qy,qz,qw");
   EXPECT_EQ(lines[1].rfind("0,0,0,0,", 0), 0u) << lines[1];
+}
+
+// The shipped config with only the thread count off the rule: not judged, and only the threads are named
+TEST_F(SceneGateToolTest, NonRuleThreadsAreNotJudged) {
+  ASSERT_EQ(run(base_args() + " --frames 0 --offsets 0 --threads 2", "threads2.log"), 0) << read_file(*root_ / "threads2.log");
+  const std::string log = read_file(*root_ / "threads2.log");
+  EXPECT_NE(log.find("scene gate: not judged"), std::string::npos) << log;
+  EXPECT_NE(log.find("threads 2 (rule: 4)"), std::string::npos) << log;
+  // The shipped config has the rule's search settings, so they are not named
+  EXPECT_EQ(log.find("(rule: 24)"), std::string::npos) << log;
+  EXPECT_EQ(log.find("(rule: 10)"), std::string::npos) << log;
+  EXPECT_EQ(log.find("(rule: 100)"), std::string::npos) << log;
+  // The frame line has its own verdict; the gate's verdict line is absent
+  EXPECT_EQ(log.find("scene gate (at least"), std::string::npos) << log;
 }
 
 TEST_F(SceneGateToolTest, BadArgumentsExitTwo) {

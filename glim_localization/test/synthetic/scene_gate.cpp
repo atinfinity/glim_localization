@@ -14,6 +14,64 @@ bool is_far_pose(const Eigen::Isometry3d& pose, const Eigen::Isometry3d& truth, 
   return !near;
 }
 
+SceneGateRun scene_gate_rule_run() {
+  SceneGateRun run;
+  for (int i = 0; i <= 114; i += 6) {
+    run.frames.push_back(i);
+  }
+  for (int i = -10; i <= 10; i += 2) {
+    run.offsets.push_back(i);
+  }
+  run.threads = 4;
+  run.num_candidates = 24;
+  run.max_iterations = 10;
+  run.min_points = 100;
+  return run;
+}
+
+std::vector<std::string> scene_gate_rule_deviations(const SceneGateRun& run) {
+  const SceneGateRun rule = scene_gate_rule_run();
+  std::vector<std::string> deviations;
+  if (run.frames != rule.frames) {
+    deviations.push_back("frames");
+  }
+  if (run.offsets != rule.offsets) {
+    deviations.push_back("offsets");
+  }
+  if (run.threads != rule.threads) {
+    deviations.push_back("threads " + std::to_string(run.threads) + " (rule: " + std::to_string(rule.threads) + ")");
+  }
+  if (run.num_candidates != rule.num_candidates) {
+    deviations.push_back("yaw candidates " + std::to_string(run.num_candidates) + " (rule: " + std::to_string(rule.num_candidates) + ")");
+  }
+  if (run.max_iterations != rule.max_iterations) {
+    deviations.push_back("iterations " + std::to_string(run.max_iterations) + " (rule: " + std::to_string(rule.max_iterations) + ")");
+  }
+  if (run.min_points != rule.min_points) {
+    deviations.push_back("min points " + std::to_string(run.min_points) + " (rule: " + std::to_string(rule.min_points) + ")");
+  }
+  return deviations;
+}
+
+SceneGateVerdict scene_gate_verdict(const SceneGateRun& run, int passed) {
+  SceneGateVerdict verdict;
+  const std::vector<std::string> deviations = scene_gate_rule_deviations(run);
+  if (!deviations.empty()) {
+    verdict.line = "scene gate: not judged (not the rule's run:";
+    for (size_t i = 0; i < deviations.size(); i++) {
+      verdict.line += (i ? ", " : " ") + deviations[i];
+    }
+    verdict.line += ")";
+    return verdict;
+  }
+  verdict.judged = true;
+  verdict.passed = passed >= kSceneGateMinPassed;
+  verdict.exit_code = verdict.passed ? 0 : 1;
+  verdict.line = "scene gate (at least " + std::to_string(kSceneGateMinPassed) + " of the " + std::to_string(run.frames.size()) +
+                 " frames): " + (verdict.passed ? "PASS" : "FAIL");
+  return verdict;
+}
+
 SceneGateOffsets grid_offsets(const std::vector<double>& values) {
   SceneGateOffsets offsets;
   for (const double dx : values) {

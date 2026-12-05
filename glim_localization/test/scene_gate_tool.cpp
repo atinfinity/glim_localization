@@ -28,12 +28,6 @@ using namespace glim_localization::test;
 
 namespace {
 
-// The rule's frames (indices 0, 6, ..., 114), offsets ({-10, -8, ..., 10} m in x and y) and pass count
-const std::vector<int> kRuleFrames = {0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90, 96, 102, 108, 114};
-const std::vector<double> kRuleOffsets = {-10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0};
-constexpr int kRuleMinPassed = 19;
-constexpr int kRuleThreads = 4;
-
 struct UsageError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
@@ -45,7 +39,9 @@ void usage() {
             << "  traj_gt.txt moved by (dx, dy), dx and dy in --offsets) with score_candidate and no deadline, and prints per\n"
             << "  frame the highest score among the poses more than 1 m or 30 deg from the truth. A frame passes when they all\n"
             << "  score below 0.7. Defaults: the frames 0, 6, ..., 114, the offsets -10, -8, ..., 10 m, 4 threads; the gate\n"
-            << "  (at least 19 of the 20 frames pass) is judged only with the default frames and offsets.\n"
+            << "  (at least 19 of the 20 frames pass) is judged only with the default frames, offsets and threads and a config\n"
+            << "  with the shipped search settings (24 yaw candidates, 10 iterations, 100 minimum points); otherwise the\n"
+            << "  run is reported as not judged.\n"
             << "  --csv: one row per registered pose. Exit codes: 0 passed or not judged, 1 failed, 2 bad arguments or input.\n";
 }
 
@@ -108,9 +104,10 @@ double deg(double rad) {
 
 int main(int argc, char** argv) {
   std::string data, map_path, config, csv_path;
-  std::vector<int> frames = kRuleFrames;
-  std::vector<double> offset_values = kRuleOffsets;
-  int threads = kRuleThreads;
+  const SceneGateRun rule = scene_gate_rule_run();
+  std::vector<int> frames = rule.frames;
+  std::vector<double> offset_values = rule.offsets;
+  int threads = rule.threads;
   try {
     for (int i = 1; i < argc; i++) {
       const std::string arg = argv[i];
@@ -158,6 +155,15 @@ int main(int argc, char** argv) {
     scorer.map_factors.num_threads = threads;
     const YawCandidateGenerator generator(params->init_yaw_search.range, params->init_yaw_search.step);
     const SceneGateParams gate;
+    SceneGateRun run;
+    run.frames = frames;
+    run.offsets = offset_values;
+    run.threads = threads;
+    CandidateQuery count_query;
+    count_query.hint = Eigen::Isometry3d::Identity();
+    run.num_candidates = static_cast<int>(generator.generate(count_query).size());
+    run.max_iterations = scorer.max_iterations;
+    run.min_points = params->init_yaw_search.min_points;
 
     const auto dataset = ReplayDataset::open(data);
     const auto truth = read_truth(dataset);
@@ -234,13 +240,9 @@ int main(int argc, char** argv) {
     }
 
     std::printf("passed %d of %zu frames\n", passed, frames.size());
-    if (frames != kRuleFrames || offset_values != kRuleOffsets) {
-      std::printf("scene gate: not judged (not the rule's frames and offsets)\n");
-      return 0;
-    }
-    const bool gate_passed = passed >= kRuleMinPassed;
-    std::printf("scene gate (at least %d of the %zu frames): %s\n", kRuleMinPassed, kRuleFrames.size(), gate_passed ? "PASS" : "FAIL");
-    return gate_passed ? 0 : 1;
+    const SceneGateVerdict verdict = scene_gate_verdict(run, passed);
+    std::printf("%s\n", verdict.line.c_str());
+    return verdict.exit_code;
   } catch (const UsageError& e) {
     std::cerr << "error: " << e.what() << std::endl;
     return 2;

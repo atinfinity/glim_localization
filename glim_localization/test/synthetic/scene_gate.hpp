@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <Eigen/Core>
@@ -51,6 +52,35 @@ struct SceneGateFrame {
   std::optional<SceneGatePose> worst;  ///< The far pose with that score
   bool passed = false;                 ///< Every far pose scores below max_far_score of the params
 };
+
+/// The settings of a gate run that the rule fixes (docs/progress/2026-12-05-relocalizer-rule.md).
+struct SceneGateRun {
+  std::vector<int> frames;
+  std::vector<double> offsets;  ///< Values of dx and dy [m]
+  int threads = 0;
+  int num_candidates = 0;  ///< Yaw candidates per hint
+  int max_iterations = 0;  ///< Registration iterations per candidate
+  int min_points = 0;      ///< init_yaw_search_min_points
+};
+
+/// The rule's run: frames 0, 6, ..., 114, offsets -10, -8, ..., 10 m, 4 threads, 24 yaw candidates (range 180 deg,
+/// step 15 deg), 10 iterations, 100 minimum points.
+SceneGateRun scene_gate_rule_run();
+
+/// At least this many of the rule's 20 frames must pass.
+constexpr int kSceneGateMinPassed = 19;
+
+/// What differs from the rule's run, one item per setting; empty when the run may be judged.
+std::vector<std::string> scene_gate_rule_deviations(const SceneGateRun& run);
+
+/// The gate's verdict on a run in which `passed` frames passed
+struct SceneGateVerdict {
+  bool judged = false;  ///< Only the rule's run is judged
+  bool passed = false;
+  int exit_code = 0;    ///< 0 passed or not judged, 1 failed
+  std::string line;     ///< "scene gate: not judged (...)" or "scene gate (at least 19 of the 20 frames): PASS/FAIL"
+};
+SceneGateVerdict scene_gate_verdict(const SceneGateRun& run, int passed);
 
 /// Rotation angle of a.linear()^T b.linear() [rad], in [0, pi].
 double rotation_angle(const Eigen::Isometry3d& a, const Eigen::Isometry3d& b);
