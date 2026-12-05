@@ -182,6 +182,25 @@ Limit, accelerometer bias ([#6](https://github.com/atinfinity/glim_localization/
 > [!WARNING]
 > More generally, TRACKING means that the scan overlaps the map, not that the pose is right. The monitor decides on the inlier ratio alone, and a wrong pose that still puts the scan inside occupied voxels reads as good. In the synthetic robustness suite with the default config (208 cases, one run each), 72 runs had at least 10 TRACKING frames more than 2 m off; all 72 started from a wrong initial pose (the smallest offsets in the suite that did this were yaw 45 deg or 4 m). No per-frame detector is known yet ([#203](https://github.com/atinfinity/glim_localization/issues/203), [decision](progress/2026-12-04-close-tiling-wrong-pose.md)). Users who need the pose to be right should check it independently, for example against GNSS or a second localization source.
 
+### IMU and clock faults: what the operator sees ([#8](https://github.com/atinfinity/glim_localization/issues/8))
+
+LOST stays final until an external initialization, and there is no automatic recovery from a broken IMU or LiDAR clock. A constant clock offset cannot be told apart from motion using the stamps alone, so the core does not try. What exists is below, with what to read and what to do. "Status" is `~/status`; the counters of the core are in the replay `summary.json` (§6.5).
+
+| Symptom | What the status or summary shows | What to do |
+|---------|----------------------------------|------------|
+| IMU hole up to `imu_gap_reset_max` (default 0.5 s) | A few frames without a pose, then `reset_count` + 1 with `last_reset_reason` IMU_GAP and state INITIALIZING; replay: `imu_gap_resets` | Nothing for a single hole. If it repeats, fix the IMU driver or QoS; the pose after the reset is bridged from the gyro and is only approximate. |
+| IMU hole longer than `imu_gap_reset_max` | State LOST, no pose, ERROR on `/diagnostics`; replay: exit code 3 | Call `~/initialize` with a pose. Find why the IMU stopped. |
+| IMU stamps that go backward (clock step, or a restarted source) | The node logs "skip an invalid IMU sample"; frames then wait for IMU data. The node's `TimeKeeper` runs before the stamp gate of the core (`validate_imu_stamp` before `insert_imu` in the node), so the gate's 5-sample fault does not normally count a rewind there | Deactivate and activate the node (this creates a new `TimeKeeper`), then initialize. |
+| Constant offset between the LiDAR and IMU clocks, at start or left over after a fault | No first pose: `first_pose_wait_drops` above 0 with state INITIALIZING; an error log "check that the LiDAR and IMU stamps share a clock" once the dropped span exceeds `imu_gap_reset_max`; `~/initialize` is refused when its stamp is more than `max_init_pose_lead` ahead of the clouds | Put both on one clock, or set `imu_time_offset` in `config_ros.json`. The core cannot estimate it. |
+| LiDAR clock steps backward | The rewound clouds are rejected by `TimeKeeper` (logged); no new pose | Deactivate and activate. |
+| LiDAR clock steps forward | Frames wait for IMU data and the queue grows; the missing-cloud warning and the `input` entry of `/diagnostics` ([#184](https://github.com/atinfinity/glim_localization/issues/184)) show it, `pose_age` grows, and with `max_queued_frames` above 0 `input_backlog_drops` counts the frames dropped | Fix the clock. Set `max_queued_frames` for live use ([ros2.md](ros2.md)). A "no accepted cloud for N s" status is not provided. |
+| `hold_check_trips` above 0 | A frame was dropped as LOST by the hold check on the real queue; 0 on a valid stream | Treat it as a bug: keep the log and the input, and initialize again. |
+| `incomplete_drops` above 0 | Frames dropped without a pose and without LOST because the IMU does not reach the end of the scan; also seen at shutdown | Fine at shutdown. During a run, the IMU is behind the LiDAR; a hold above `imu_gap_reset_max` goes LOST. |
+
+The threshold of 5 rejected IMU stamps in a row (not finite, or not newer than the last accepted one) stays. A short late batch of N stamps leaves a hole of N sample periods (20 ms at 250 Hz, 50 ms at 100 Hz) and the frame-side gap policy handles any hole above `max_imu_gap`, whatever N is. A lower N would turn a short late batch into a final LOST, and a higher N only delays a LOST that the gap policy reaches anyway. No stored real stream has a rejected stamp, so there is nothing to measure. Trigger to change it: a recording or report with 2 or more consecutive rejected IMU stamps, or a LOST from this path. Then take a histogram of the run lengths on that data and set N to the longest benign run + 1.
+
+The real-data run with injected holes is set by the [rule "real-gap"](https://github.com/atinfinity/glim_localization/issues/8#issuecomment-7439809894), fixed before the run. Its result is pending; it will be recorded in a later entry ([entry](progress/2026-12-05-imu-gap-operator-table.md)).
+
 ### 5.5 Configuration (example)
 
 ```json
