@@ -595,6 +595,7 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
   msg.wheel_missing = status.wheel_missing;
   msg.first_pose_wait_drops = status.first_pose_wait_drops;
   msg.header.frame_id = params_.map_frame;
+  msg.pose_age = std::numeric_limits<double>::quiet_NaN();
 
   std::lock_guard<std::mutex> lock(mutex_);
   // A reset status is stamped with min_stamp, which may be 0 and is not a frame time: use the last
@@ -627,6 +628,12 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
     pending_.reset();
     if (frame.frame_id < 0 || frame.frame_id == status.frame_id) {
       publish_frame(frame, msg.state);
+      // Now minus the stamp on the node clock, which shares the time base of the stamps live and
+      // with a bag played with --clock. A sim clock that reads 0 has no time yet
+      const int64_t now_ns = clock_->now().nanoseconds();
+      if (now_ns != 0) {
+        msg.pose_age = static_cast<double>(now_ns - key_ns(msg.header.stamp)) * 1e-9;
+      }
     } else {
       // The status of another frame at the same stamp: the state is not this frame's
       ++unpaired_frames_;
@@ -638,6 +645,9 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
 
 void LocalizationPublisher::publish_diagnostics(const LocalizationStatus & msg)
 {
+  // The largest pose age since the previous message, this frame included: /diagnostics is
+  // throttled, so only the maximum keeps a spike visible there. fmax ignores NaN
+  pose_age_max_ = std::fmax(pose_age_max_, msg.pose_age);
   const uint8_t level = diagnostic_level(msg.state);
   const auto now = clock_->now();
   const bool changed = !last_diag_level_ || *last_diag_level_ != level;
@@ -691,6 +701,9 @@ void LocalizationPublisher::publish_diagnostics(const LocalizationStatus & msg)
   status.values.push_back(key_value("wheel_gated", std::to_string(msg.wheel_gated)));
   status.values.push_back(key_value("wheel_readmitted", std::to_string(msg.wheel_readmitted)));
   status.values.push_back(key_value("wheel_missing", std::to_string(msg.wheel_missing)));
+  status.values.push_back(key_value("pose_age", std::to_string(msg.pose_age)));
+  status.values.push_back(key_value("pose_age_max", std::to_string(pose_age_max_)));
+  pose_age_max_ = std::numeric_limits<double>::quiet_NaN();
 
   diagnostic_msgs::msg::DiagnosticArray array;
   array.header.stamp = now;

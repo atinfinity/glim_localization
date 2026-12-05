@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <array>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -150,7 +151,8 @@ public:
   /// never used as a pose time. Such a status drops the pending frame, which is from before the
   /// reset. An external reset re-anchors odom->base at the next frame. A status with
   /// first_pose_wait_drops above 0 is not for a frame either, but keeps its own stamp, that of the
-  /// dropped frame.
+  /// dropped frame. pose_age (node clock minus the stamp) is set only for a status paired with its
+  /// frame here (in LOST too, where only odom->base is published), otherwise it is NaN.
   void on_status(const glim_localization::LocalizationStatus & status);
 
   /// Frames for which external odom->base was not available, so no map->odom was published (for
@@ -221,6 +223,8 @@ private:
   // diagnostics state
   std::optional<uint8_t> last_diag_level_;
   rclcpp::Time last_diag_time_{0, 0, RCL_ROS_TIME};
+  /// Largest pose_age since the last /diagnostics message, NaN if none
+  double pose_age_max_ = std::numeric_limits<double>::quiet_NaN();
   int last_reset_count_ = 0;
 };
 

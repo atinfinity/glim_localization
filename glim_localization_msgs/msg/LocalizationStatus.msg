@@ -113,3 +113,11 @@ int32 wheel_missing
 # frame gets one status, with its stamp and the numbers of the frame at 0; the state is the one before it. 0 in every
 # other status, and it starts again after a reset and after the first pose.
 int32 first_pose_wait_drops
+
+# Age of the frame's estimate when it was published [s]: the node clock of the publisher (sim time under use_sim_time)
+# minus header.stamp, taken when the frame paired with this status is published (in LOST, where only odom->base is
+# published, too). It includes the wait in the input queue, which processing_time does not. NaN for a status without
+# a paired frame (reset, dropped while waiting for the first pose, unpaired) and while a sim clock reads 0. Not
+# clamped: a negative or very large value means that the stamps and the node clock disagree (for example a bag played
+# without --clock).
+float64 pose_age
