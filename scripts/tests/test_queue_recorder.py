@@ -51,3 +51,30 @@ def test_a_failed_harness_still_has_its_identity():
     assert result["scans_received"] == 0
     json.dumps(result)
     assert not math.isnan(result["scans_received"])
+
+
+def frame_statuses(lines):
+    """The count rule of the verdict: rows, minus the waiting drops, minus each row whose reset_count changed."""
+    header, *rows = [line.rstrip("\n").split(",") for line in lines]
+    index = {name: i for i, name in enumerate(header)}
+    count, previous = 0, 0
+    for row in rows:
+        reset, wait = int(row[index["reset_count"]]), int(row[index["first_pose_wait_drops"]])
+        if wait == 0 and reset == previous:
+            count += 1
+        previous = reset
+    return count
+
+
+def test_status_rows_carry_the_reset_and_wait_counts():
+    nan = float("nan")
+    rows = [(0.01, "INITIALIZING", nan, 0, 0.0, 1, 0),  # the reset of the initial pose
+            (0.0, "INITIALIZING", 0.1, 0, 0.01, 1, 0),
+            (0.1, "TRACKING", 0.05, 1, 0.01, 1, 0),
+            (0.1, "TRACKING", nan, 1, 0.0, 1, 2),  # dropped while waiting for the first pose
+            (4.999, "TRACKING", nan, 1, 0.0, 2, 0),  # a later reset
+            (5.0, "TRACKING", 0.05, 1, 0.01, 2, 0)]
+    lines = [queue_recorder.STATUS_HEADER] + [queue_recorder.status_row(r) for r in rows]
+    assert queue_recorder.STATUS_HEADER.split(",")[-2:] == ["reset_count", "first_pose_wait_drops\n"]
+    assert lines[1] == "0.010000000,INITIALIZING,nan,0,0.0,1,0\n"
+    assert frame_statuses(lines) == 3

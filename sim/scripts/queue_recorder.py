@@ -10,8 +10,8 @@ of the first message of the bag plus the offset, as `ros2 bag play --start-offse
 "first_stamp" and "last_stamp" (header stamps [s]).
 
 record runs until SIGINT or SIGTERM and writes to <dir>:
-- status.csv: stamp, state, pose_age, input_backlog_drops, processing_time of every message of ~/status
-  (the stamp in s, the state as the name; pose_age is nan for a status without a frame, see the message);
+- status.csv: stamp, state, pose_age, input_backlog_drops, processing_time, reset_count, first_pose_wait_drops of every message
+  of ~/status, the last two as the message has them (the stamp in s, the state as the name; pose_age is nan for a status without a frame, see the message);
 - pose.csv: stamp, x, y, z, qx, qy, qz, qw of every message of ~/pose;
 - run.json: the --meta fields as they are, plus the numbers below.
 --done-file is created once a status has a stamp at or after --last-stamp (the queue is drained: the last scan
@@ -54,6 +54,14 @@ STOPPING = re.compile(
     r"dropped frames: (\d+) without gyro, (\d+) unpaired, (\d+) stale, (\d+) by the input backlog; "
     r"(\d+) TF lookup failures")
 STATE_NAMES = {0: "INITIALIZING", 1: "TRACKING", 2: "DEGRADED", 3: "LOST"}
+
+
+STATUS_HEADER = "stamp,state,pose_age,input_backlog_drops,processing_time,reset_count,first_pose_wait_drops\n"
+
+
+def status_row(row):
+    """One line of status.csv from (stamp, state, pose_age, drops, processing_time, reset_count, wait_drops)."""
+    return "%.9f,%s,%r,%d,%r,%d,%d\n" % row
 
 
 def stopping_summary(text):
@@ -138,7 +146,7 @@ def record(args):
             open(args.progress_file, "w").close()
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         statuses.append((stamp, STATE_NAMES.get(msg.state, str(msg.state)), msg.pose_age,
-                         msg.input_backlog_drops, msg.processing_time))
+                         msg.input_backlog_drops, msg.processing_time, msg.reset_count, msg.first_pose_wait_drops))
         if args.last_stamp is not None and not done and stamp >= args.last_stamp - 1e-6 and msg.pose_age == msg.pose_age:
             done.append(True)
             if args.done_file:
@@ -177,8 +185,8 @@ def record(args):
 
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "status.csv"), "w") as handle:
-        handle.write("stamp,state,pose_age,input_backlog_drops,processing_time\n")
-        handle.writelines("%.9f,%s,%r,%d,%r\n" % row for row in statuses)
+        handle.write(STATUS_HEADER)
+        handle.writelines(status_row(row) for row in statuses)
     with open(os.path.join(args.out, "pose.csv"), "w") as handle:
         handle.write("stamp,x,y,z,qx,qy,qz,qw\n")
         handle.writelines("%.9f,%s\n" % (row[0], ",".join(repr(v) for v in row[1:])) for row in poses)
