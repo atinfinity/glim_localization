@@ -1574,9 +1574,14 @@ TEST(LocalizationPublisher, MapOdomIsPostDatedInInternalOdomAndNothingElse) {
     EXPECT_EQ(key(fixture.poses[k].header.stamp), frame_stamp) << k;
     EXPECT_EQ(key(fixture.odometries[k].header.stamp), frame_stamp) << k;
     EXPECT_EQ(key(fixture.statuses[k].header.stamp), frame_stamp) << k;
-    EXPECT_TRUE(fixture.find("map", "odom", frame_stamp + kToleranceNs)) << k;
+    const auto map_odom = fixture.find("map", "odom", frame_stamp + kToleranceNs);
+    const auto odom_base = fixture.find("odom", "base_link", frame_stamp);
+    ASSERT_TRUE(map_odom && odom_base) << k;
+    // Only the stamp moves: map->odom * odom->base is still the pose of the frame
+    const Eigen::Vector3d p = (*map_odom * *odom_base).translation();
+    EXPECT_NEAR(p.x(), fixture.poses[k].pose.pose.position.x, 1e-9) << k;
+    EXPECT_NEAR(p.y(), fixture.poses[k].pose.pose.position.y, 1e-9) << k;
     EXPECT_FALSE(fixture.find("map", "odom", frame_stamp)) << k;
-    EXPECT_TRUE(fixture.find("odom", "base_link", frame_stamp)) << k;
     EXPECT_FALSE(fixture.find("odom", "base_link", frame_stamp + kToleranceNs)) << k;
   }
   EXPECT_EQ(fixture.count("map", "odom"), static_cast<size_t>(kN));
@@ -1618,13 +1623,39 @@ TEST(LocalizationPublisher, MapOdomIsPostDatedInExternalOdom) {
     EXPECT_EQ(key(fixture.poses[k].header.stamp), frame_stamp) << k;
     EXPECT_EQ(key(fixture.odometries[k].header.stamp), frame_stamp) << k;
     EXPECT_EQ(key(fixture.statuses[k].header.stamp), frame_stamp) << k;
-    EXPECT_TRUE(fixture.find("map", "odom", frame_stamp + kToleranceNs)) << k;
+    const auto map_odom = fixture.find("map", "odom", frame_stamp + kToleranceNs);
+    ASSERT_TRUE(map_odom) << k;
+    // The other publisher's odom->base is the identity, so map->odom is the pose of the frame
+    EXPECT_NEAR(map_odom->translation().x(), fixture.poses[k].pose.pose.position.x, 1e-9) << k;
+    EXPECT_NEAR(map_odom->translation().y(), fixture.poses[k].pose.pose.position.y, 1e-9) << k;
+    EXPECT_GT(map_odom->translation().norm(), 0.1) << k;
     EXPECT_FALSE(fixture.find("map", "odom", frame_stamp)) << k;
     // The odom->base of the other publisher is not touched
     EXPECT_TRUE(fixture.find("odom", "base_link", frame_stamp)) << k;
   }
   EXPECT_EQ(fixture.count("odom", "base_link"), static_cast<size_t>(kN));
   fixture.executor_.remove_node(fake_node);
+}
+
+// A shift past the end of the stamp range saturates at the largest stamp: seconds and nanoseconds,
+// so the stamp never wraps or decreases.
+TEST(LocalizationPublisher, MapOdomStampSaturates) {
+  LocalizationPublisherParams params;
+  params.map_odom_transform_tolerance = 1e9;
+  Fixture fixture(params, "publisher_tol_saturate");
+  fixture.wait_for_discovery(1);
+  for (int k = 0; k < 2; ++k) {
+    // 1.2e9 s + 1e9 s is past the largest int32 second
+    fixture.feed(make_frame_at(1.2e9 + k * kDt, make_pose(k * kDt, 0.0, 0.0)));
+  }
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.count("map", "odom") >= 2;}));
+  const int64_t kMax =
+    static_cast<int64_t>(std::numeric_limits<int32_t>::max()) * 1000000000LL + 999999999LL;
+  for (const auto & t : fixture.transforms) {
+    if (t.child_frame_id == "odom") {
+      EXPECT_EQ(key(t.header.stamp), kMax);
+    }
+  }
 }
 
 // Default 0: map->odom has the frame stamp, as before the key existed.

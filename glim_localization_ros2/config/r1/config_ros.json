@@ -55,8 +55,9 @@
   //                             Default 0: stamped with the frame. A consumer that looks the transform up at the
   //                             current time (Nav2) needs it larger than the processing delay plus one LiDAR period
   //                             (see ~/status processing_time); the cost is that a correction is attributed that much
-  //                             late, and a stopped localizer is noticed only after it. A negative or a non-finite
-  //                             value is an error
+  //                             late, and after the localizer stops map->base keeps following odom for that long
+  //                             (TF never reports the stop; ~/status does). A negative or a non-finite value is an
+  //                             error
   // max_init_pose_lead : an /initialpose stamped more than this [s] ahead of the newest IMU sample the extension has
   //                      received (a second subscription on glim_ros.imu_topic, depth 10) is applied at the next frame
   //                      instead, with a warning: its clock differs, for example a bag played without --clock under an

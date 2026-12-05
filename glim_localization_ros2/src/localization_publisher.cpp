@@ -37,8 +37,8 @@ builtin_interfaces::msg::Time to_time_msg(double stamp)
   return msg;
 }
 
-/// `stamp` + `seconds` (>= 0), in integer nanoseconds so that the shift is exact. The seconds
-/// field saturates at its maximum
+/// `stamp` + `seconds` (>= 0), in integer nanoseconds so that the shift is exact. Saturates at
+/// the largest representable stamp, so the result never decreases
 builtin_interfaces::msg::Time add_seconds(builtin_interfaces::msg::Time stamp, double seconds)
 {
   if (seconds == 0.0) {
@@ -47,8 +47,12 @@ builtin_interfaces::msg::Time add_seconds(builtin_interfaces::msg::Time stamp, d
   constexpr int64_t kNs = 1000000000LL;
   const int64_t add_ns = std::llround(std::min(seconds, 1e9) * 1e9);
   const int64_t total = static_cast<int64_t>(stamp.sec) * kNs + stamp.nanosec + add_ns;
-  const int64_t sec = std::min<int64_t>(total / kNs, std::numeric_limits<int32_t>::max());
-  stamp.sec = static_cast<int32_t>(sec);
+  if (total / kNs > std::numeric_limits<int32_t>::max()) {
+    stamp.sec = std::numeric_limits<int32_t>::max();
+    stamp.nanosec = static_cast<uint32_t>(kNs - 1);
+    return stamp;
+  }
+  stamp.sec = static_cast<int32_t>(total / kNs);
   stamp.nanosec = static_cast<uint32_t>(total % kNs);
   return stamp;
 }
