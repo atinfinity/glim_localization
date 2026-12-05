@@ -1,7 +1,7 @@
-# QoS override of `ros2 bag play` for the OS1-128 bag in scripts/r2_queue_run.sh (--player-qos): the profile of the A2
-# runs of docs/progress/2026-12-04-os1-128-real-signals.md. Reliable writers with deep queues, so that the player does
-# not drop a message at a high rate. The keys are the played topics: for another bag write a file with its own topic
-# names (this file is named for the OS1-128 bag for that reason). The subscribers keep their own QoS.
+# QoS override of `ros2 bag play` for the OS1-128 bag in scripts/r2_queue_run.sh (--player-qos). Reliable, keep_last,
+# volatile; depth 100 on the points topic and 1000 on the IMU topic. It is chosen so that the player does not drop
+# scans at 4x. The keys are the played topics: for another bag write a file with its own topic names (this file is
+# named for the OS1-128 bag for that reason). The subscribers keep their own QoS.
 /os_cloud_node/points:
   history: keep_last
   depth: 100

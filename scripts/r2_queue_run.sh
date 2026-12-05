@@ -12,7 +12,8 @@
 # Writes <out>/{status.csv,pose.csv,run.json,node.log,play.log,launch.txt} (the 7 columns of status.csv, how to count its frame statuses and the run.json keys are in queue_recorder.py, plus
 # run.json "drain": last_stamp, quiet or timeout, and "player_exit"). <out> is emptied of these names first.
 # --player-qos: a QoS override file for the player (`ros2 bag play --qos-profile-overrides-path`); its topics must be the
-# played topics (sim/config/os1_128_queue_player_qos.yaml is for the OS1-128 bag). run.json "player_qos": its path and SHA-256, or null.
+# played topics (sim/config/os1_128_queue_player_qos.yaml is for the OS1-128 bag). run.json "player_qos": its path, SHA-256 and "applied" (an override line in play.log for every played topic; else
+# harness_failed is true), or null. A key of the file that is not a played topic is exit 2 before the launch.
 # A run that did not play (the node was not active, or the player failed) still has a run.json, with scans_played 0.
 # scans_played is the count of the bag from the start offset, assumed from the exit 0 of the player (not measured); drain
 # can show quiet when the status stamp differs from the header stamp of the last scan (a point time offset).
@@ -52,6 +53,15 @@ awk -v r="${rate}" 'BEGIN { exit !(r > 0) }' || { echo "FAIL: --rate must be abo
 [[ "${cell}" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "FAIL: --cell must be letters, digits, _ and -, got '${cell}'" >&2; exit 2; }
 test -e "${bag}" || { echo "FAIL: ${bag} is missing" >&2; exit 1; }
 [[ -z "${player_qos}" || -f "${player_qos}" ]] || { echo "FAIL: --player-qos ${player_qos} is not a file" >&2; exit 1; }
+if [[ -n "${player_qos}" ]]; then  # every key of the override file must be a played topic, or the player ignores it
+  python3 - "${player_qos}" "${play_topics}" << 'PY' || exit 2
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+bad = [str(k) for k in d if k not in sys.argv[2].split()] if isinstance(d, dict) and d else ["(not a mapping)"]
+if bad:
+    sys.exit("FAIL: --player-qos keys that are not played topics (" + sys.argv[2] + "): " + " ".join(bad))
+PY
+fi
 test -e "${map}" || { echo "FAIL: ${map} is missing" >&2; exit 1; }
 colcon_setup="${QUEUE_RUN_COLCON_SETUP:-/ws/build/colcon/install/setup.bash}"
 test -f "${colcon_setup}" || { echo "FAIL: the ROS packages are not built (run build_colcon.sh)" >&2; exit 1; }
@@ -194,13 +204,23 @@ if [[ "${active}" == true ]]; then
 fi
 
 stop_all  # the node writes its stopping line; the recorder reads it
-python3 - "${out}/meta.json" "${player_qos_json}" << PY
+# With an override file every played topic needs its "Overriding QoS profile" line in play.log; else the run is void
+qos_applied=null
+if [[ -n "${player_qos}" ]]; then
+  qos_applied=true
+  for t in ${play_topics}; do
+    grep -Fq "Overriding QoS profile for topic ${t}" "${out}/play.log" 2> /dev/null || qos_applied=false
+  done
+  [[ "${qos_applied}" == true ]] || echo "FAIL: the player did not override the QoS of every played topic: the run is void" >&2
+fi
+python3 - "${out}/meta.json" "${player_qos_json}" "${qos_applied}" << PY
 import json, sys
 json.dump({
     "cell": "${cell}", "rate": float("${rate}"), "bound": int("${bound}"), "run_index": int("${run_index}"),
     "attempt": int("${attempt}"), "scans_played": int("${scans_played}"), "active_before_play": "${active}" == "true",
     "load1": json.loads("${load1}"), "player_exit": json.loads("${player_exit}"), "drain": "${drain}", "start_offset": float("${start_offset}"),
-    "player_qos": json.loads(sys.argv[2]),
+    "player_qos": dict(json.loads(sys.argv[2]), applied=json.loads(sys.argv[3])) if sys.argv[3] != "null" else None,
+    "harness_failed": sys.argv[3] == "false",
 }, open(sys.argv[1], "w"), indent=2)
 PY
 sleep 1
