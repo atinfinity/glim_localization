@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -68,6 +69,15 @@ struct LocalizationPublisherParams
   /// Downsampling voxel of ~/aligned_points [m]: one point (the centroid) per voxel. 0 keeps every
   /// point
   double aligned_points_voxel = 0.0;
+  /// Diagonal of the covariance written to ~/pose and to the pose of ~/odometry: x, y, z [m^2],
+  /// then roll, pitch, yaw [rad^2] about the axes of the map frame. A tuning value, not an
+  /// estimate. All zero (the default) is the message default and means "not estimated"
+  std::array<double, 6> pose_covariance_diagonal{};
+  /// Same for the twist of ~/odometry, in the child frame: vx, vy, vz [m^2/s^2], then wx, wy, wz
+  /// [rad^2/s^2]
+  std::array<double, 6> twist_covariance_diagonal{};
+  /// Factor (>= 1) on both diagonals while the state is INITIALIZING or DEGRADED. 1 changes nothing
+  double degraded_covariance_scale = 1.0;
   std::string diagnostics_name = "glim_localization: localization";
   std::string diagnostics_hardware_id = "glim_localization";
 };
@@ -103,7 +113,8 @@ public:
     rclcpp::node_interfaces::NodeTopicsInterface>;
 
   /// @throw std::invalid_argument if a frame name is empty, or if the parameters are not finite or
-  /// negative (T_base_imu, diagnostics_period, aligned_points_voxel)
+  /// negative (T_base_imu, diagnostics_period, aligned_points_voxel), if a covariance diagonal
+  /// value is not finite or is negative, or if degraded_covariance_scale is not finite or below 1
   LocalizationPublisher(
     NodeInterfaces node,
     const LocalizationPublisherParams & params = LocalizationPublisherParams());

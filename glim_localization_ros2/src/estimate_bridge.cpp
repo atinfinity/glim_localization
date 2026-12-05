@@ -35,6 +35,16 @@ Eigen::Isometry3d parse_pose7(const std::vector<double> & v, const std::string &
   return T;
 }
 
+std::array<double, 6> parse_diagonal(const std::vector<double> & v, const std::string & name)
+{
+  if (v.size() != 6) {
+    throw std::invalid_argument(name + " must have 6 values");
+  }
+  std::array<double, 6> diagonal{};
+  std::copy(v.begin(), v.end(), diagonal.begin());
+  return diagonal;
+}
+
 LocalizationPublisherParams read_publisher_params(const glim::Config & config)
 {
   LocalizationPublisherParams params;
@@ -53,6 +63,13 @@ LocalizationPublisherParams read_publisher_params(const glim::Config & config)
   if (!std::isfinite(params.aligned_points_voxel) || params.aligned_points_voxel < 0.0) {
     throw std::invalid_argument("aligned_points_voxel must be finite and not negative");
   }
+  // Range checks are in the LocalizationPublisher constructor
+  params.pose_covariance_diagonal = parse_diagonal(config.param<std::vector<double>>(section,
+      "pose_covariance_diagonal", std::vector<double>(6, 0.0)), "pose_covariance_diagonal");
+  params.twist_covariance_diagonal = parse_diagonal(config.param<std::vector<double>>(section,
+      "twist_covariance_diagonal", std::vector<double>(6, 0.0)), "twist_covariance_diagonal");
+  params.degraded_covariance_scale = config.param<double>(section, "degraded_covariance_scale",
+      params.degraded_covariance_scale);
   params.T_base_imu = parse_pose7(config.param<std::vector<double>>(section, "T_base_imu",
       {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0}), "T_base_imu");
   return params;

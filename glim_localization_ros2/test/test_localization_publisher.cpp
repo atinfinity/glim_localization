@@ -8,10 +8,13 @@
 // display.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
+#include <limits>
 #include <map>
 #include <thread>
 
@@ -1380,4 +1383,153 @@ TEST(LocalizationPublisher, NegativeAlignedPointsVoxelIsRejected) {
   params.aligned_points_voxel = -0.1;
   auto node = std::make_shared<rclcpp::Node>("publisher_aligned_bad_voxel");
   EXPECT_THROW(LocalizationPublisher(*node, params), std::invalid_argument);
+}
+
+namespace
+{
+
+constexpr std::array<double, 6> kPoseDiagonal = {0.01, 0.02, 0.03, 0.004, 0.005, 0.006};
+constexpr std::array<double, 6> kTwistDiagonal = {0.1, 0.2, 0.3, 0.04, 0.05, 0.06};
+
+/// Publishes one frame per state and waits for the pose and odometry of each (LOST gives none)
+void feed_states(Fixture & fixture, const std::vector<LocalizationState> & states)
+{
+  fixture.wait_for_discovery(1);
+  int k = 0;
+  size_t published = 0;
+  for (const auto state : states) {
+    fixture.feed(make_frame(k++, 0.0), state);
+    published += state == LocalizationState::LOST ? 0 : 1;
+  }
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= states.size() && fixture.poses.size() >= published &&
+             fixture.odometries.size() >= published;
+    }));
+  fixture.spin_for(200ms);
+}
+
+/// Every element of a 6x6 covariance: `diagonal` * scale on the diagonal and 0 elsewhere
+template<typename Covariance>
+void expect_diagonal(
+  const Covariance & covariance, const std::array<double, 6> & diagonal, double scale,
+  const std::string & what)
+{
+  for (size_t i = 0; i < 36; ++i) {
+    const double expected = i % 7 == 0 ? diagonal[i / 7] * scale : 0.0;
+    EXPECT_DOUBLE_EQ(covariance[i], expected) << what << " index " << i;
+  }
+}
+
+}  // namespace
+
+// Default: all three matrices are the message default (36 zeros), as before the keys existed.
+TEST(LocalizationPublisher, CovarianceIsZeroByDefault) {
+  Fixture fixture(LocalizationPublisherParams(), "publisher_cov_default");
+  feed_states(fixture, {LocalizationState::TRACKING, LocalizationState::DEGRADED});
+  ASSERT_EQ(fixture.poses.size(), 2u);
+  ASSERT_EQ(fixture.odometries.size(), 2u);
+  for (size_t k = 0; k < 2; ++k) {
+    for (size_t i = 0; i < 36; ++i) {
+      EXPECT_EQ(fixture.poses[k].pose.covariance[i], 0.0) << "pose " << k << " index " << i;
+      EXPECT_EQ(fixture.odometries[k].pose.covariance[i], 0.0) << "odom pose " << k;
+      EXPECT_EQ(fixture.odometries[k].twist.covariance[i], 0.0) << "odom twist " << k;
+    }
+  }
+}
+
+// A configured diagonal lands at indices 0, 7, 14, 21, 28, 35 of the pose and of the twist, and
+// nowhere else; the twist diagonal is not mixed up with the pose diagonal. TRACKING is not scaled.
+TEST(LocalizationPublisher, ConfiguredDiagonalsAreWrittenToPoseAndTwist) {
+  LocalizationPublisherParams params;
+  params.pose_covariance_diagonal = kPoseDiagonal;
+  params.twist_covariance_diagonal = kTwistDiagonal;
+  params.degraded_covariance_scale = 4.0;
+  Fixture fixture(params, "publisher_cov_diagonal");
+  feed_states(fixture, {LocalizationState::TRACKING});
+  ASSERT_EQ(fixture.poses.size(), 1u);
+  ASSERT_EQ(fixture.odometries.size(), 1u);
+  expect_diagonal(fixture.poses[0].pose.covariance, kPoseDiagonal, 1.0, "pose");
+  expect_diagonal(fixture.odometries[0].pose.covariance, kPoseDiagonal, 1.0, "odometry pose");
+  expect_diagonal(fixture.odometries[0].twist.covariance, kTwistDiagonal, 1.0, "odometry twist");
+}
+
+// INITIALIZING and DEGRADED are scaled, TRACKING is not, and LOST publishes no pose at all.
+TEST(LocalizationPublisher, DegradedAndInitializingAreScaledTrackingIsNot) {
+  LocalizationPublisherParams params;
+  params.pose_covariance_diagonal = kPoseDiagonal;
+  params.twist_covariance_diagonal = kTwistDiagonal;
+  params.degraded_covariance_scale = 4.0;
+  Fixture fixture(params, "publisher_cov_scale");
+  feed_states(fixture, {LocalizationState::INITIALIZING, LocalizationState::TRACKING,
+      LocalizationState::DEGRADED, LocalizationState::LOST, LocalizationState::TRACKING});
+  ASSERT_EQ(fixture.poses.size(), 4u);
+  ASSERT_EQ(fixture.odometries.size(), 4u);
+  const double scales[] = {4.0, 1.0, 4.0, 1.0};
+  for (size_t k = 0; k < 4; ++k) {
+    expect_diagonal(fixture.poses[k].pose.covariance, kPoseDiagonal, scales[k],
+        "pose " + std::to_string(k));
+    expect_diagonal(fixture.odometries[k].pose.covariance, kPoseDiagonal, scales[k],
+        "odometry pose " + std::to_string(k));
+    expect_diagonal(fixture.odometries[k].twist.covariance, kTwistDiagonal, scales[k],
+        "odometry twist " + std::to_string(k));
+  }
+  // The frame of the LOST state (k = 3) has no pose: the stamps skip it
+  EXPECT_EQ(key(fixture.poses[2].header.stamp), key(to_msg(kStart + 2 * kDt)));
+  EXPECT_EQ(key(fixture.poses[3].header.stamp), key(to_msg(kStart + 4 * kDt)));
+}
+
+TEST(LocalizationPublisher, InvalidCovarianceParamsAreRejected) {
+  auto node = std::make_shared<rclcpp::Node>("publisher_cov_invalid");
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  const auto rejects = [&](const std::function<void(LocalizationPublisherParams &)> & edit) {
+      LocalizationPublisherParams params;
+      edit(params);
+      EXPECT_THROW(LocalizationPublisher(*node, params), std::invalid_argument);
+    };
+  rejects([](auto & p) {p.pose_covariance_diagonal[3] = -0.1;});
+  rejects([&](auto & p) {p.pose_covariance_diagonal[5] = nan;});
+  rejects([&](auto & p) {p.twist_covariance_diagonal[0] = inf;});
+  rejects([](auto & p) {p.twist_covariance_diagonal[4] = -1e-9;});
+  rejects([](auto & p) {p.degraded_covariance_scale = 0.99;});
+  rejects([&](auto & p) {p.degraded_covariance_scale = nan;});
+  rejects([&](auto & p) {p.degraded_covariance_scale = inf;});
+  // The edge values are accepted
+  LocalizationPublisherParams edge;
+  edge.pose_covariance_diagonal[0] = 0.0;
+  edge.degraded_covariance_scale = 1.0;
+  EXPECT_NO_THROW(LocalizationPublisher(*node, edge));
+}
+
+// read_publisher_params: the three keys, the defaults, and a wrong size
+TEST(LocalizationPublisher, CovarianceKeysAreReadFromTheConfig) {
+  const auto config_for = [](const std::string & name, const std::string & section) {
+      const std::string path = testing::TempDir() + name;
+      std::ofstream(path) << "{\"localization_ros\": {" << section << "}}";
+      return glim::Config(path);
+    };
+  const auto defaults = glim_localization_ros2::read_publisher_params(
+    config_for("covariance_default.json", ""));
+  EXPECT_EQ(defaults.pose_covariance_diagonal, (std::array<double, 6>{}));
+  EXPECT_EQ(defaults.twist_covariance_diagonal, (std::array<double, 6>{}));
+  EXPECT_EQ(defaults.degraded_covariance_scale, 1.0);
+
+  const auto params = glim_localization_ros2::read_publisher_params(
+    config_for("covariance_set.json",
+    "\"pose_covariance_diagonal\": [0.01, 0.02, 0.03, 0.004, 0.005, 0.006], "
+    "\"twist_covariance_diagonal\": [0.1, 0.2, 0.3, 0.04, 0.05, 0.06], "
+    "\"degraded_covariance_scale\": 4"));
+  EXPECT_EQ(params.pose_covariance_diagonal, kPoseDiagonal);
+  EXPECT_EQ(params.twist_covariance_diagonal, kTwistDiagonal);
+  EXPECT_EQ(params.degraded_covariance_scale, 4.0);
+
+  EXPECT_THROW(
+    glim_localization_ros2::read_publisher_params(
+      config_for("covariance_pose_size.json", "\"pose_covariance_diagonal\": [0.1, 0.1, 0.1]")),
+    std::invalid_argument);
+  EXPECT_THROW(
+    glim_localization_ros2::read_publisher_params(
+      config_for("covariance_twist_size.json",
+      "\"twist_covariance_diagonal\": [1, 1, 1, 1, 1, 1, 1]")),
+    std::invalid_argument);
 }
