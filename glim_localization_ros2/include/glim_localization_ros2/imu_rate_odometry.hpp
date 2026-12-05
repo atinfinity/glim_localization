@@ -57,9 +57,9 @@ struct ImuRateOdometryParams
 ///
 /// Thread-safe: one mutex of its own, held while publishing, so the stamps of the messages
 /// increase strictly, except after the clock steps back by more than 2 s (a bag played again):
-/// then output stops until the next correction and restarts from the new stamps. The IMU path
-/// (on_imu) takes only this mutex. A caller that holds other locks in the frame path takes them
-/// before this one.
+/// then output stops until a correction in the new time base and restarts from the new stamps.
+/// The IMU path (on_imu) takes only this mutex. A caller that holds other locks in the frame path
+/// takes them before this one.
 class ImuRateOdometry {
 public:
   using NodeInterfaces = rclcpp::node_interfaces::NodeInterfaces<
