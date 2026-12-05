@@ -90,7 +90,13 @@ Eigen::Vector3d synthetic_v_world_imu(double t) {
 std::vector<SyntheticImuSample> make_synthetic_imu(double t_begin, double t_end, const SyntheticImuParams& params) {
   std::mt19937 rng(params.seed);
   std::normal_distribution<double> unit(0.0, 1.0);
-  const auto noise = [&](double sigma) { return Eigen::Vector3d(sigma * unit(rng), sigma * unit(rng), sigma * unit(rng)); };
+  const auto noise = [&](double sigma) {
+    // Named draws: the order of function arguments is unspecified, and GCC differs between amd64 and arm64
+    const double nx = sigma * unit(rng);
+    const double ny = sigma * unit(rng);
+    const double nz = sigma * unit(rng);
+    return Eigen::Vector3d(nx, ny, nz);
+  };
 
   std::vector<SyntheticImuSample> samples;
   const int count = static_cast<int>(std::floor((t_end - t_begin) * params.rate + 1e-9)) + 1;
@@ -118,7 +124,14 @@ std::vector<SyntheticWheelSample> make_synthetic_wheel(double t_begin, double t_
   std::mt19937 rng(params.seed);
   std::normal_distribution<double> unit(0.0, 1.0);
   const auto noise = [&](double sigma) {
-    return sigma > 0.0 ? Eigen::Vector3d(sigma * unit(rng), sigma * unit(rng), sigma * unit(rng)) : Eigen::Vector3d::Zero();
+    if (sigma <= 0.0) {
+      return Eigen::Vector3d::Zero().eval();
+    }
+    // Named draws: the order of function arguments is unspecified, and GCC differs between amd64 and arm64
+    const double nx = sigma * unit(rng);
+    const double ny = sigma * unit(rng);
+    const double nz = sigma * unit(rng);
+    return Eigen::Vector3d(nx, ny, nz);
   };
 
   std::vector<SyntheticWheelSample> samples;

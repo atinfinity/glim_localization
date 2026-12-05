@@ -197,7 +197,11 @@ PointVector make_asymmetric_scene(const SyntheticMapParams& params) {
   std::mt19937 rng(params.seed);
   std::normal_distribution<double> noise(0.0, params.noise_sigma);
   for (auto& p : points) {
-    p.head<3>() += Eigen::Vector3d(noise(rng), noise(rng), noise(rng));
+    // Named draws: the order of function arguments is unspecified, and GCC differs between amd64 and arm64
+    const double nx = noise(rng);
+    const double ny = noise(rng);
+    const double nz = noise(rng);
+    p.head<3>() += Eigen::Vector3d(nx, ny, nz);
   }
   return points;
 }
@@ -228,7 +232,11 @@ PointVector make_scene(const SyntheticMapParams& params) {
   std::mt19937 rng(params.seed);
   std::normal_distribution<double> noise(0.0, params.noise_sigma);
   for (auto& p : points) {
-    p.head<3>() += Eigen::Vector3d(noise(rng), noise(rng), noise(rng));
+    // Named draws: the order of function arguments is unspecified, and GCC differs between amd64 and arm64
+    const double nx = noise(rng);
+    const double ny = noise(rng);
+    const double nz = noise(rng);
+    p.head<3>() += Eigen::Vector3d(nx, ny, nz);
   }
   return points;
 }

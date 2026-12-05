@@ -117,16 +117,17 @@ SyntheticMapParams asymmetric_params() {
 // The corridor without the asymmetric flag, as it was before the flag: the map points and the raycast boxes of the
 // localization tests (replay_map_params) and of the default params.
 //
-// The generator draws the noise as Eigen::Vector3d(noise(rng), noise(rng), noise(rng)), whose argument order C++
-// leaves unspecified: GCC draws x and z in the opposite order on amd64 and arm64. So the structure is checked per
-// component on the scene without noise, and the noisy scene only by what the swap keeps: the count, y, and x + z.
+// The structure is checked per component on the scene without noise, and the noisy scene by its count and its sums.
+// The generator draws the noise x, y, z in a fixed order (it once relied on the unspecified order of function
+// arguments, which GCC reverses between amd64 and arm64), so the noisy sums are the same on both. The noisy sums
+// were recorded on arm64 and carry a relative tolerance of 1e-9 for the summation order.
 TEST(SyntheticSceneTest, SymmetricSceneIsUnchanged) {
   const Digest points = digest(make_synthetic_world_points(noise_free(replay_map_params())));
   const Digest boxes = digest(make_scene_boxes(replay_map_params()));
   const Digest default_points = digest(make_synthetic_world_points(noise_free(SyntheticMapParams())));
   const Digest noisy = digest(make_synthetic_world_points(replay_map_params()));
   const Digest default_noisy = digest(make_synthetic_world_points());
-  // Recorded on the code before the flag (origin/main at 0a09bd7); the noisy values on arm64 and amd64 alike
+  // Recorded on the code before the flag (origin/main at 0a09bd7)
   EXPECT_EQ(points.count, 44264u);
   expect_components(points.sum, Eigen::Vector3d(893976.6, 1874.78, 35203.2), 1e-5, "points.sum");
   expect_components(points.sum_sq, Eigen::Vector3d(41510351.272855, 629108.329031, 71571.232), 1e-5, "points.sum_sq");
@@ -140,11 +141,13 @@ TEST(SyntheticSceneTest, SymmetricSceneIsUnchanged) {
   EXPECT_EQ(noisy.count, 44264u);
   EXPECT_NEAR(noisy.sum.y(), 1876.815445, 1e-5);
   EXPECT_NEAR(noisy.sum_sq.y(), 629133.619723, 1e-5);
-  EXPECT_NEAR(noisy.sum.x() + noisy.sum.z(), 893977.212478 + 35203.526263, 2e-5);
+  EXPECT_NEAR(noisy.sum.x(), 893977.212478, 893977.212478 * 1e-9);
+  EXPECT_NEAR(noisy.sum.z(), 35203.526263, 35203.526263 * 1e-9);
   EXPECT_EQ(default_noisy.count, 48832u);
   EXPECT_NEAR(default_noisy.sum.y(), -1115.495792, 1e-5);
   EXPECT_NEAR(default_noisy.sum_sq.y(), 689421.842397, 1e-5);
-  EXPECT_NEAR(default_noisy.sum.x() + default_noisy.sum.z(), 1702744.978930 + 30557.360711, 2e-5);
+  EXPECT_NEAR(default_noisy.sum.x(), 1702744.978930, 1702744.978930 * 1e-9);
+  EXPECT_NEAR(default_noisy.sum.z(), 30557.360711, 30557.360711 * 1e-9);
 }
 
 // Side walls at y = +5 and -8, none at y = -5 (the symmetric corridor's wall)

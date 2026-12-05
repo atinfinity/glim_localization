@@ -774,7 +774,13 @@ std::vector<SyntheticImuSample> make_trajectory_imu(const Trajectory& T_world_im
   const SyntheticImuParams params;
   std::mt19937 rng(params.seed);
   std::normal_distribution<double> unit(0.0, 1.0);
-  const auto noise = [&](double sigma) { return Eigen::Vector3d(sigma * unit(rng), sigma * unit(rng), sigma * unit(rng)); };
+  const auto noise = [&](double sigma) {
+    // Named draws: the order of function arguments is unspecified, and GCC differs between amd64 and arm64
+    const double nx = sigma * unit(rng);
+    const double ny = sigma * unit(rng);
+    const double nz = sigma * unit(rng);
+    return Eigen::Vector3d(nx, ny, nz);
+  };
   std::vector<SyntheticImuSample> samples;
   for (int i = 0; t_begin + i / params.rate <= t_end + 1e-9; i++) {
     const double t = t_begin + i / params.rate;
