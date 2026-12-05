@@ -713,6 +713,19 @@ TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheStampOfThePublishedPose
 
   // A stamp ahead of the clock gives a negative age, not 0
   fixture.feed(make_frame_at(kNow + 0.5, make_pose(0.1, 0.0, 0.0)));
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 2;}));
+  constexpr double kLater = 52.0;
+  ASSERT_TRUE(clock.set(kLater));
+  // The status of another frame at the stamp of the pending frame: not paired, no age
+  FrameEstimate other = make_frame_at(kLater - 1.0, make_pose(0.2, 0.0, 0.0));
+  other.frame_id = 7;
+  fixture.publisher->on_frame(other);
+  glim_localization::LocalizationStatus other_status;
+  other_status.stamp = other.stamp;
+  other_status.frame_id = 8;
+  fixture.publisher->on_status(other_status);
+  // A paired LOST frame has an age, whatever the publisher sends for it
+  fixture.feed(make_frame_at(kLater - 0.8, make_pose(0.3, 0.0, 0.0)), LocalizationState::LOST);
   // A status without its frame, a reset, and a frame dropped while waiting for the first pose
   fixture.publisher->on_status(frame_status(1000, LocalizationState::TRACKING));
   fixture.reset(ResetReason::EXTERNAL);
@@ -722,14 +735,21 @@ TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheStampOfThePublishedPose
   wait.last_reset_reason = ResetReason::EXTERNAL;
   wait.first_pose_wait_drops = 1;
   fixture.publisher->on_status(wait);
-  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 5;}));
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 7;}));
   EXPECT_NEAR(fixture.statuses[1].pose_age, -0.5, 1e-6);
-  EXPECT_EQ(fixture.poses.size(), 2u);
-  for (size_t i = 2; i < 5; ++i) {
+  EXPECT_TRUE(std::isnan(fixture.statuses[2].pose_age)) << "status of another frame";
+  EXPECT_EQ(fixture.publisher->unpaired_frames(), 1u);
+  ASSERT_EQ(fixture.statuses[3].state, StatusMsg::LOST);
+  const int64_t later_ns = rclcpp::Time(to_msg(kLater), RCL_ROS_TIME).nanoseconds();
+  EXPECT_DOUBLE_EQ(fixture.statuses[3].pose_age,
+    static_cast<double>(later_ns - key(to_msg(kLater - 0.8))) * 1e-9);
+  EXPECT_NEAR(fixture.statuses[3].pose_age, 0.8, 1e-6);
+  EXPECT_EQ(fixture.poses.size(), 2u);  // Not in LOST
+  for (size_t i = 4; i < 7; ++i) {
     EXPECT_TRUE(std::isnan(fixture.statuses[i].pose_age)) << "status " << i;
   }
-  EXPECT_EQ(fixture.statuses[3].reset_count, 1);
-  EXPECT_EQ(fixture.statuses[4].first_pose_wait_drops, 1);
+  EXPECT_EQ(fixture.statuses[5].reset_count, 1);
+  EXPECT_EQ(fixture.statuses[6].first_pose_wait_drops, 1);
 }
 
 // Under use_sim_time before any /clock, the node clock reads 0: there is no age to report.
@@ -940,10 +960,7 @@ TEST(LocalizationPublisher, WheelCountersAreReported) {
   EXPECT_EQ(msg.wheel_gated, 3);
   EXPECT_EQ(msg.wheel_readmitted, 2);
   EXPECT_EQ(msg.wheel_missing, 5);
-  std::map<std::string, std::string> values;
-  for (const auto & kv : fixture.diagnostics[0].status.at(0).values) {
-    values[kv.key] = kv.value;
-  }
+  auto values = diagnostic_values(fixture.diagnostics[0]);
   EXPECT_EQ(values["wheel_factors"], "7");
   EXPECT_EQ(values["wheel_gated"], "3");
   EXPECT_EQ(values["wheel_readmitted"], "2");
