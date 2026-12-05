@@ -178,6 +178,8 @@ class TestR2TfConsumer(unittest.TestCase):
             if after <= row[0] <= last_pose]
         kept = [row for row in lookups if row[1] == 'o']
         failed = [row for row in lookups if row[1] == 'f']
+        # A discarded sample saw a new odom->base during the call, so its lag is not defined;
+        # this is how the probe measures, not part of the frozen criteria. MIN_SAMPLES bounds it.
         discarded = [row for row in lookups if row[1] == 'x']
         lags = [row[2] for row in kept]
         lag_fraction = sum(1 for lag in lags if lag > 1e-9) / max(len(lags), 1)
@@ -209,6 +211,7 @@ class TestR2TfConsumer(unittest.TestCase):
             problems.append(f'only {len(kept) + len(failed)} lookups in the window')
         if failed:
             problems.append(f'T1: {len(failed)} failed time-0 lookups, at {failed[:5]}')
+        # The frozen text gives 1e-6 m; rotation uses the same number, as tf_composes_to_pose does
         if missing or compared == 0 or worst_t > COMPOSE_TOLERANCE or worst_r > COMPOSE_TOLERANCE:
             problems.append(
                 f'T1: map->odom * odom->base differs from the pose: {compared} compared, '
