@@ -38,9 +38,11 @@ import json
 import math
 import os
 import sys
+import threading
 import unittest
 
 from diagnostic_msgs.msg import DiagnosticArray
+from geometry_msgs.msg import PoseWithCovarianceStamped
 import launch
 from launch_ros.actions import Node
 import launch_testing
@@ -51,6 +53,8 @@ from lifecycle_msgs.msg import State, Transition
 from nav_msgs.msg import Odometry
 import pytest
 import rclpy
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.parameter import Parameter
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -139,11 +143,29 @@ class TestR2Ekf(unittest.TestCase):
         cls.outputs = {name: [] for name in FILTERS}
         for name, messages in cls.outputs.items():
             node.create_subscription(Odometry, OUTPUT_TOPIC.format(name), messages.append, qos)
+        # The latency of ~/pose (sim clock at arrival minus stamp), printed, not a criterion. A
+        # node of its own, spun in a thread: the client's spin_once loop lags the 100 Hz /clock.
+        cls.latency_node = rclpy.create_node(
+            'r2_ekf_latency', parameter_overrides=[Parameter('use_sim_time', value=True)])
+        cls.latency = []
+        cls.latency_node.create_subscription(
+            PoseWithCovarianceStamped, '/glim_localization/pose',
+            lambda m: cls.latency.append((
+                r2_helpers.stamp_s(m.header.stamp),
+                r2_helpers.stamp_s(cls.latency_node.get_clock().now().to_msg()) -
+                r2_helpers.stamp_s(m.header.stamp))), qos)
+        cls.latency_executor = SingleThreadedExecutor()
+        cls.latency_executor.add_node(cls.latency_node)
+        cls.latency_thread = threading.Thread(target=cls.latency_executor.spin, daemon=True)
+        cls.latency_thread.start()
         cls.diagnostics = []
         node.create_subscription(DiagnosticArray, '/diagnostics', cls.diagnostics.append, qos)
 
     @classmethod
     def tearDownClass(cls):
+        cls.latency_executor.shutdown()
+        cls.latency_thread.join(5.0)
+        cls.latency_node.destroy_node()
         cls.client.destroy()
         rclpy.shutdown()
 
@@ -274,6 +296,11 @@ class TestR2Ekf(unittest.TestCase):
         if refused:
             problems.append(f'E4: {refused[:5]}')
 
+        latency = [lat for stamp, lat in self.latency if after <= stamp <= last_pose]
+        lines.append(
+            f'~/pose latency (sim clock at arrival minus stamp): max '
+            f'{max(latency, default=math.nan):.3f} s, median '
+            f'{integration_helpers.median(latency):.3f} s over {len(latency)}')
         print('EKF: ' + '; '.join(lines))
         self.assertEqual(problems, [], '; '.join(problems))
 
