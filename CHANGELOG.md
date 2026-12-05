@@ -1,5 +1,83 @@
 # Changelog
 
+## [0.6.0](https://github.com/atinfinity/glim_localization/compare/v0.5.0...v0.6.0) (2026-12-05)
+
+
+### Features
+
+* **odometry:** add pose covariance and map observability math ([4b8a521](https://github.com/atinfinity/glim_localization/commit/4b8a5210132a6c3588bf078bea44fd7e6b039c02))
+* **odometry:** add pose covariance and map observability math ([ae5f9ec](https://github.com/atinfinity/glim_localization/commit/ae5f9eca57ff3cd2c63bf876e298f8e4e104f4cb))
+* **odometry:** IMU propagator for an IMU-rate prediction ([d2463dd](https://github.com/atinfinity/glim_localization/commit/d2463ddbbe28a1a56ae08ad59e96df31a9d00d3d))
+* **odometry:** IMU propagator for an IMU-rate prediction ([a92613b](https://github.com/atinfinity/glim_localization/commit/a92613bc9e48c4eb92da50517b612d1015c7751c))
+* **odometry:** record the smoother covariance and map observability ([7b0050b](https://github.com/atinfinity/glim_localization/commit/7b0050b55c3100f5a3db4fb62f2dd2271ff93712))
+* **odometry:** record the smoother covariance and map observability ([3c87ce4](https://github.com/atinfinity/glim_localization/commit/3c87ce459881fe591fdf9d64e2adaadcc7e43a73))
+* **relocalization:** add distinct_translation to decide_candidates ([fe9d1c8](https://github.com/atinfinity/glim_localization/commit/fe9d1c87773f311aed6de5f25817c4c9d95d0797))
+* **relocalization:** add distinct_translation to decide_candidates ([f26d111](https://github.com/atinfinity/glim_localization/commit/f26d111166d52458ff09f654d76e9acd207c2368))
+* **replay:** report the hold check and incomplete drop counts ([3274d00](https://github.com/atinfinity/glim_localization/commit/3274d00191ed448b2d25e32666ebf7bb10f11caa))
+* **replay:** report the hold check and incomplete drop counts ([b149380](https://github.com/atinfinity/glim_localization/commit/b1493804f55d63c11bd29a2be6fb3688e5913323))
+* **ros2:** ~/odometry_imu in R1 and R2 ([2a8311e](https://github.com/atinfinity/glim_localization/commit/2a8311e866822d52c475bfd4aa82a0332f08ec61))
+* **ros2:** ~/odometry_imu in R1 and R2 ([a48b376](https://github.com/atinfinity/glim_localization/commit/a48b37664c6163a182b79586f55ddbae4de5ef0e))
+* **ros2:** configurable pose and twist covariance ([89e71cc](https://github.com/atinfinity/glim_localization/commit/89e71cce1e9989f8bb3cd6135ac90d1331f1d23d))
+* **ros2:** configurable pose and twist covariance ([eaefbad](https://github.com/atinfinity/glim_localization/commit/eaefbad6fa0357537e812ef8d17ca280b7a4df2b))
+* **ros2:** IMU-rate odom-&gt;base in the publisher ([c85b197](https://github.com/atinfinity/glim_localization/commit/c85b197e5daf070d2fbba51846aece9732785e87))
+* **ros2:** IMU-rate odom-&gt;base in the publisher ([4ac4f8d](https://github.com/atinfinity/glim_localization/commit/4ac4f8d317e3e41e9664fa838553ad6fcad3ed10))
+* **ros2:** ImuRateOdometry for an IMU-rate odom-&gt;base and odometry ([33cfabe](https://github.com/atinfinity/glim_localization/commit/33cfabe24a3d40e99a547a1b6e6460d978bcfabb))
+* **ros2:** ImuRateOdometry for an IMU-rate odom-&gt;base and odometry ([a99c9f6](https://github.com/atinfinity/glim_localization/commit/a99c9f6682088511d8100baf078fd8a3d73c7666))
+* **ros2:** post-date map-&gt;odom by a configurable tolerance ([fa80932](https://github.com/atinfinity/glim_localization/commit/fa80932fa23a0bed80b29b94f9f3543438a1af2e))
+* **ros2:** post-date map-&gt;odom by a configurable tolerance ([c06a60b](https://github.com/atinfinity/glim_localization/commit/c06a60bdf6f687668b3489896e9c1930f3b62e9b))
+* **ros2:** report the pose age in the status and diagnostics ([6999187](https://github.com/atinfinity/glim_localization/commit/699918746dacc47360d1ce5a91e30f83d8e02904))
+* **ros2:** report the pose age in the status and diagnostics ([df4c4f4](https://github.com/atinfinity/glim_localization/commit/df4c4f4e639ef7ea8a7b0511b4804138561d19f8))
+* **ros2:** ship a live parameter file with a bounded input queue ([7ea3613](https://github.com/atinfinity/glim_localization/commit/7ea361329f334ae5bacf33f113277dff420d3da9))
+* **ros2:** ship a live parameter file with a bounded input queue ([7a0d4cd](https://github.com/atinfinity/glim_localization/commit/7a0d4cdc699e40f4fcdf30472fde450991e592f4))
+* **ros:** report dropped input frames in ~/status and add an optional pose age level ([386f8d9](https://github.com/atinfinity/glim_localization/commit/386f8d9256e5ac1cd6e2c3b97752c2217e5d73b7))
+* **ros:** report dropped input frames in ~/status and add an optional pose age level ([0a7f6ea](https://github.com/atinfinity/glim_localization/commit/0a7f6ea11354f1a60e2eb357dc9adb6309f75c99))
+* **scripts:** add --scene to replay_robustness.py ([64f8c56](https://github.com/atinfinity/glim_localization/commit/64f8c5692821bf7aa0041ad80030497305556049))
+* **scripts:** add a gate-m command to odyssey_align.py ([e065158](https://github.com/atinfinity/glim_localization/commit/e0651583bcc87d084d45daa67421e9fc80a0bdaa))
+* **scripts:** add a map-only mode to odyssey_eval.sh ([e2c277b](https://github.com/atinfinity/glim_localization/commit/e2c277b48a1a2e7ea35f5e5a3e9837f312229996))
+* **scripts:** add gate M and a map-only mode for the Odyssey tunnel rule ([9282cae](https://github.com/atinfinity/glim_localization/commit/9282caedaf953268576c4acdf8831d8588fa100a))
+* **scripts:** add the harness for the queue bound run ([2f80538](https://github.com/atinfinity/glim_localization/commit/2f8053853e47dd4d9468b2e4aa5022c7c17fcbb3))
+* **scripts:** add the harness for the queue bound run ([2b07ad4](https://github.com/atinfinity/glim_localization/commit/2b07ad4db99ee2d55ba14a40f04f805f0b5b767f))
+* **scripts:** add the Odyssey tunnel sweep and rule options ([1f280f1](https://github.com/atinfinity/glim_localization/commit/1f280f12c07b1592ec68ed034e428ebafd8048ab))
+* **scripts:** add the verdict script for the queue bound run ([3feb475](https://github.com/atinfinity/glim_localization/commit/3feb475760c715620107b22abf0f3c817778493d))
+* **scripts:** add the verdict script for the queue bound run ([37896cc](https://github.com/atinfinity/glim_localization/commit/37896cc8e920f6020633ec52568f7a434edb70d6))
+* **scripts:** record inherited settings in sweep_meta.json ([c8ec54a](https://github.com/atinfinity/glim_localization/commit/c8ec54a844a1611d36588a56966b58f58406c8c7))
+* **tools:** add --submaps to synthetic_replay_dataset ([904f2ac](https://github.com/atinfinity/glim_localization/commit/904f2ac88df9e06b50a046042d268ddce96b3a20))
+* **tools:** add scan color and size options to render_demo ([24a4a62](https://github.com/atinfinity/glim_localization/commit/24a4a62843f4a4413d262e3e2ecac65c2e5ad0e4))
+* **tools:** report NEES in evaluate.py ([aab2f1d](https://github.com/atinfinity/glim_localization/commit/aab2f1de3b9158987b0fa184aa4540f797cdb3d1))
+* **tools:** unit-free NEES singular test and L4 degeneracy numbers in evaluate.py ([c82ef34](https://github.com/atinfinity/glim_localization/commit/c82ef3417a82509170a0904e345973c47bc7bc82))
+
+
+### Bug Fixes
+
+* **odometry:** count each point in the first tile with a planar voxel ([a454c53](https://github.com/atinfinity/glim_localization/commit/a454c53ce3a6cb81a69ee41a105ee381c19d33f0))
+* **odometry:** match GLIM's gravity and bound the IMU propagation ([51d9511](https://github.com/atinfinity/glim_localization/commit/51d95116d7df2c1fec0958d92a5b3580e4168026))
+* **odometry:** validate the IMU propagator parameters ([718d0eb](https://github.com/atinfinity/glim_localization/commit/718d0ebd3767f05640f5fed84773cd2dd29a1907))
+* **replay:** keep the default results.md title for the symmetric scene ([6dfa525](https://github.com/atinfinity/glim_localization/commit/6dfa5251fa9c29c5dd9e25dab8fae9cf8e536de6))
+* **ros2:** drop a frame with a non-finite IMU bias while the IMU-rate output is on ([3dd68bb](https://github.com/atinfinity/glim_localization/commit/3dd68bb6837b083534365c93addf0935c73e0864))
+* **ros2:** reject a covariance out of range when the config is read ([02889c4](https://github.com/atinfinity/glim_localization/commit/02889c419c308f2edb15d61290038727417b752f))
+* **ros2:** saturate the post-dated stamp fully and state what TF shows after a stop ([d8b4f14](https://github.com/atinfinity/glim_localization/commit/d8b4f14feaa423367cc33b9eb983876424b94a4e))
+* **ros2:** state the step-back exception to strict stamps, check the twist by finite differences ([306ef41](https://github.com/atinfinity/glim_localization/commit/306ef41570ea3fa4121bc568067bedbab2682ddb))
+* **scripts:** count frame statuses and void harness failures in the queue verdict ([0e7cf1e](https://github.com/atinfinity/glim_localization/commit/0e7cf1e52559427dad7aa2682c5b1c57fd59a748))
+* **scripts:** count statuses by frame in the queue harness ([8cdf835](https://github.com/atinfinity/glim_localization/commit/8cdf835dea5e7c873b1eace4e82583627a0c811b))
+* **scripts:** fail gate E on a run that starts one frame late ([06477af](https://github.com/atinfinity/glim_localization/commit/06477af1f71acdbb7d7c6d4a52f37ebf7d6c3777))
+* **scripts:** judge finite ages and keep node failures as fails in the queue verdict ([2fb2cbd](https://github.com/atinfinity/glim_localization/commit/2fb2cbddec06e619efddd50faea79438056c3bc6))
+* **scripts:** keep first pose wait rows in the frame status count ([097ba35](https://github.com/atinfinity/glim_localization/commit/097ba352c72a130fc9a3e1e8dae428fe7ca6c142))
+* **scripts:** normalize integer arguments of the queue harness ([b4cc135](https://github.com/atinfinity/glim_localization/commit/b4cc13599718676830a342b2c8c0c72c7567ca3d))
+* **scripts:** record reset and wait counts in the queue harness ([0864ea8](https://github.com/atinfinity/glim_localization/commit/0864ea8e54e0d06b65920b0f30ead01b9269f130))
+* **scripts:** refuse an exported MAP_ONLY in the pose sweep ([f92a6c6](https://github.com/atinfinity/glim_localization/commit/f92a6c67bea7cc2f9b9609e7e18c60b377780542))
+* **scripts:** require gate E rows to cover the window and report p25/p75 in tunnel mode ([441d499](https://github.com/atinfinity/glim_localization/commit/441d4992788bcbee3ed4601d7c2e44ecefdc7497))
+* **scripts:** validate numeric arguments of the queue harness ([750ada3](https://github.com/atinfinity/glim_localization/commit/750ada31adc29e64f5a3f1d19fbf3dbaf40be40e))
+* **scripts:** write strict JSON in the queue verdict ([69cab9e](https://github.com/atinfinity/glim_localization/commit/69cab9e5348805bc7b9ed1357e7b9f28eb4d2b31))
+* **synthetic:** draw the scene noise in a fixed order ([06793f5](https://github.com/atinfinity/glim_localization/commit/06793f5a257934101aeac98b6d211e4a1b44626c))
+* **synthetic:** draw the scene noise in a fixed order ([816ad79](https://github.com/atinfinity/glim_localization/commit/816ad7993dc2af8f00925ebc21e15b790e18f87d))
+* **test:** judge the scene gate only on the rule's full run ([97436fc](https://github.com/atinfinity/glim_localization/commit/97436fc3959958d3f6c39bb5bcab03d7d1d968dc))
+
+
+### Performance Improvements
+
+* **map:** skip voxel lookups outside a tile's voxel bounds ([fa5e5bb](https://github.com/atinfinity/glim_localization/commit/fa5e5bb696b67c2da4ba7bc9895ccd33963c1780))
+* **map:** skip voxel lookups outside a tile's voxel bounds ([17bf95d](https://github.com/atinfinity/glim_localization/commit/17bf95d6a5218efa785050a780a161dae42fcf93))
+
 ## [0.5.0](https://github.com/atinfinity/glim_localization/compare/v0.4.0...v0.5.0) (2026-12-04)
 
 
