@@ -11,6 +11,10 @@ ImuPropagator::ImuPropagator(const ImuPropagatorParams& params) : params_(params
 
 bool ImuPropagator::step(const Sample* prev, const Sample& sample) {
   // The first sample after the anchor has no sample before it in the buffer: hold it from the anchor.
+  if (sample.stamp - anchor_stamp_ > params_.max_propagation_duration) {
+    expired_ = true;
+    return false;
+  }
   const double sample_gap = sample.stamp - (prev ? prev->stamp : current_.stamp);
   if (sample_gap > params_.max_sample_gap) {
     gap_ = true;
@@ -41,12 +45,14 @@ bool ImuPropagator::set_state(double stamp, const Eigen::Isometry3d& T_world_imu
 
   has_state_ = true;
   gap_ = false;
+  expired_ = false;
+  anchor_stamp_ = stamp;
   bias_ = bias;
   current_.stamp = stamp;
   current_.T_world_imu = T_world_imu;
   current_.v_world_imu = v_world_imu;
 
-  for (size_t i = 0; i < buffer_.size() && !gap_; i++) {
+  for (size_t i = 0; i < buffer_.size() && !gap_ && !expired_; i++) {
     if (buffer_[i].stamp > stamp) {
       step(i > 0 ? &buffer_[i - 1] : nullptr, buffer_[i]);
     }
@@ -67,14 +73,14 @@ bool ImuPropagator::add_imu(double stamp, const Eigen::Vector3d& acc, const Eige
     buffer_.pop_front();
   }
 
-  if (has_state_ && !gap_ && stamp > current_.stamp) {
+  if (has_state_ && !gap_ && !expired_ && stamp > current_.stamp) {
     step(buffer_.size() > 1 ? &buffer_[buffer_.size() - 2] : nullptr, buffer_.back());
   }
   return true;
 }
 
 std::optional<ImuPropagatorState> ImuPropagator::latest() const {
-  if (!has_state_ || gap_) {
+  if (!has_state_ || gap_ || expired_) {
     return std::nullopt;
   }
   return current_;
@@ -84,6 +90,8 @@ void ImuPropagator::clear() {
   buffer_.clear();
   has_state_ = false;
   gap_ = false;
+  expired_ = false;
+  anchor_stamp_ = 0.0;
   bias_ = gtsam::imuBias::ConstantBias();
   current_ = ImuPropagatorState();
 }

@@ -14,6 +14,13 @@ constexpr double kDt = 0.005;  // 200 Hz
 const ImuPropagatorParams kParams;
 const Eigen::Vector3d kGravityReading(0.0, 0.0, kParams.gravity);  // specific force of a body at rest
 
+/// Default parameters, but with a propagation duration that does not end the 30 s runs
+ImuPropagatorParams long_params() {
+  ImuPropagatorParams params;
+  params.max_propagation_duration = 100.0;
+  return params;
+}
+
 using Reading = std::function<std::pair<Eigen::Vector3d, Eigen::Vector3d>(double)>;  // (acc, gyro) at t
 
 Reading constant(const Eigen::Vector3d& acc, const Eigen::Vector3d& gyro) {
@@ -37,7 +44,7 @@ Eigen::Isometry3d pose(double yaw, const Eigen::Vector3d& p) {
 }
 
 ImuPropagatorState run(const Reading& reading, double duration, const Eigen::Isometry3d& T0, const Eigen::Vector3d& v0, const ConstantBias& bias = ConstantBias()) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   prop.set_state(0.0, T0, v0, bias);
   feed(prop, 0.0, duration, reading);
   const auto state = prop.latest();
@@ -48,7 +55,7 @@ ImuPropagatorState run(const Reading& reading, double duration, const Eigen::Iso
 }  // namespace
 
 TEST(ImuPropagator, NothingBeforeTheFirstState) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   EXPECT_FALSE(prop.latest().has_value());
   prop.add_imu(0.0, kGravityReading, Eigen::Vector3d::Zero());
   prop.add_imu(0.005, kGravityReading, Eigen::Vector3d::Zero());
@@ -61,7 +68,7 @@ TEST(ImuPropagator, NothingBeforeTheFirstState) {
 }
 
 TEST(ImuPropagator, StateWithoutSamplesIsReturnedAsIs) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   prop.set_state(3.0, pose(0.3, Eigen::Vector3d(1, 2, 3)), Eigen::Vector3d(0.1, 0.2, 0.3), ConstantBias());
   const auto s = prop.latest();
   ASSERT_TRUE(s.has_value());
@@ -150,11 +157,11 @@ TEST(ImuPropagator, LateCorrectionEqualsFeedingInOrder) {
   const Eigen::Vector3d v_a(0.3, 0.1, 0.0);
   const ConstantBias bias(Eigen::Vector3d(0.01, 0.02, 0.0), Eigen::Vector3d(0.0, 0.01, 0.0));
 
-  ImuPropagator in_order;
+  ImuPropagator in_order(long_params());
   in_order.set_state(0.5, T_a, v_a, bias);
   feed(in_order, 0.0, 1.0, reading, false);
 
-  ImuPropagator late;
+  ImuPropagator late(long_params());
   feed(late, 0.0, 1.0, reading, false);
   EXPECT_FALSE(late.latest().has_value());
   late.set_state(0.5, T_a, v_a, bias);
@@ -167,17 +174,19 @@ TEST(ImuPropagator, LateCorrectionEqualsFeedingInOrder) {
 
   // A second correction replaces the first: the same as a fresh propagator given only the second state
   late.set_state(0.8, T_a, v_a, ConstantBias());
-  ImuPropagator fresh;
+  ImuPropagator fresh(long_params());
   fresh.set_state(0.8, T_a, v_a, ConstantBias());
   feed(fresh, 0.8, 1.0, reading);
-  // fresh has no sample before 0.8 + dt except those fed: the first interval holds the sample at 0.805 alone, so
-  // compare after one more interval only through the stamp and a loose bound
+  // fresh holds the sample at 0.805 alone in its first interval, late averages it with the one at 0.8: they differ
+  // by half a sample interval of the change of the reading, well below 1e-5
+  ASSERT_TRUE(late.latest().has_value());
+  ASSERT_TRUE(fresh.latest().has_value());
   EXPECT_NEAR(late.latest()->stamp, fresh.latest()->stamp, 1e-12);
-  EXPECT_LT((late.latest()->T_world_imu.translation() - fresh.latest()->T_world_imu.translation()).norm(), 1e-3);
+  EXPECT_LT((late.latest()->T_world_imu.translation() - fresh.latest()->T_world_imu.translation()).norm(), 1e-5);
 }
 
 TEST(ImuPropagator, SampleOlderThanStateDoesNotMoveLatest) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   prop.add_imu(0.96, kGravityReading, Eigen::Vector3d::Zero());
   prop.set_state(1.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
   EXPECT_TRUE(prop.add_imu(0.98, kGravityReading, Eigen::Vector3d::Zero()));  // buffered, but before the state
@@ -192,7 +201,7 @@ TEST(ImuPropagator, SampleOlderThanStateDoesNotMoveLatest) {
 }
 
 TEST(ImuPropagator, DuplicateAndOutOfOrderSamplesAreDropped) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   prop.set_state(0.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
   EXPECT_TRUE(prop.add_imu(0.01, kGravityReading, Eigen::Vector3d::Zero()));
   EXPECT_TRUE(prop.add_imu(0.02, kGravityReading, Eigen::Vector3d::Zero()));
@@ -206,14 +215,14 @@ TEST(ImuPropagator, DuplicateAndOutOfOrderSamplesAreDropped) {
 }
 
 TEST(ImuPropagator, NonFiniteStateIsRejected) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   EXPECT_FALSE(prop.set_state(std::nan(""), Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias()));
   EXPECT_FALSE(prop.set_state(0.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d(0, std::nan(""), 0), ConstantBias()));
   EXPECT_FALSE(prop.latest().has_value());
 }
 
 TEST(ImuPropagator, ClearForgetsEverything) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   prop.set_state(0.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
   feed(prop, 0.0, 0.1, constant(kGravityReading, Eigen::Vector3d::Zero()));
   ASSERT_TRUE(prop.latest().has_value());
@@ -222,14 +231,14 @@ TEST(ImuPropagator, ClearForgetsEverything) {
   EXPECT_EQ(prop.buffer_size(), 0u);
   prop.add_imu(0.2, kGravityReading, Eigen::Vector3d::Zero());
   EXPECT_FALSE(prop.latest().has_value());
-  // Older stamps are accepted again after clear()
-  EXPECT_TRUE(prop.add_imu(0.0, kGravityReading, Eigen::Vector3d::Zero()) == false);  // 0.0 <= 0.2: still the old order
+  // Without clear() an older stamp is dropped (0.0 <= 0.2); after clear() it is accepted
+  EXPECT_FALSE(prop.add_imu(0.0, kGravityReading, Eigen::Vector3d::Zero()));
   prop.clear();
   EXPECT_TRUE(prop.add_imu(0.0, kGravityReading, Eigen::Vector3d::Zero()));
 }
 
 TEST(ImuPropagator, NoOutputAcrossAGap) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   prop.set_state(0.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
   feed(prop, 0.0, 0.1, constant(kGravityReading, Eigen::Vector3d::Zero()));
   ASSERT_TRUE(prop.latest().has_value());
@@ -250,7 +259,7 @@ TEST(ImuPropagator, NoOutputAcrossAGap) {
 }
 
 TEST(ImuPropagator, GapBetweenStateAndFirstSample) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   prop.set_state(0.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
   prop.add_imu(0.06, kGravityReading, Eigen::Vector3d::Zero());  // 0.06 s after the state: a gap
   EXPECT_FALSE(prop.latest().has_value());
@@ -259,7 +268,7 @@ TEST(ImuPropagator, GapBetweenStateAndFirstSample) {
 }
 
 TEST(ImuPropagator, BufferStaysBounded) {
-  ImuPropagator prop;
+  ImuPropagator prop(long_params());
   prop.set_state(0.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
   feed(prop, 0.0, 30.0, constant(kGravityReading, Eigen::Vector3d::Zero()));
   // 2 s at 200 Hz, plus the sample at the edge
@@ -272,7 +281,7 @@ TEST(ImuPropagator, BufferStaysBounded) {
 
 TEST(ImuPropagator, LinearlyChangingAcceleration) {
   // a(t) = j t (world, no rotation): v = j t^2 / 2 and p = j t^3 / 6 within 1e-4 at 200 Hz (the mean of two samples; only the first
-  // interval holds one sample, which costs j dt^2 / 4 = 1.3e-5 in v). Using the newest sample alone is off by j dt t / 2 = 5e-3
+  // interval holds one sample, which costs j dt^2 / 2 = 2.5e-5 in v). Using the newest sample alone is off by j dt t / 2 = 5e-3
   const double j = 2.0;
   const Reading reading = [j](double t) { return std::make_pair(Eigen::Vector3d(j * t, 0.0, kParams.gravity), Eigen::Vector3d::Zero()); };
   for (const double t : {0.2, 1.0}) {
@@ -280,4 +289,54 @@ TEST(ImuPropagator, LinearlyChangingAcceleration) {
     EXPECT_NEAR(s.v_world_imu.x(), j * t * t / 2, 1e-4) << "t=" << t;
     EXPECT_NEAR(s.T_world_imu.translation().x(), j * t * t * t / 6, 1e-4) << "t=" << t;
   }
+}
+
+TEST(ImuPropagator, SetStateOlderThanTheTrimmedBufferGivesNothing) {
+  ImuPropagatorParams params = long_params();
+  params.max_buffer_duration = 0.1;
+  ImuPropagator prop(params);
+  prop.set_state(0.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
+  feed(prop, 0.0, 1.0, constant(kGravityReading, Eigen::Vector3d::Zero()));
+  ASSERT_TRUE(prop.latest().has_value());
+  // The samples around 0.5 are gone: the first buffered sample is 0.4 s after the state, a gap
+  prop.set_state(0.5, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
+  EXPECT_FALSE(prop.latest().has_value());
+  prop.set_state(0.95, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
+  EXPECT_TRUE(prop.latest().has_value());
+}
+
+TEST(ImuPropagator, FirstIntervalAveragesWithTheSampleBeforeTheState) {
+  // Samples 0.98 (acc x 0) and then 1.01 and 1.02 (acc x 2) around the state at 1.0. Interval [1.0, 1.01] holds
+  // the mean 1, interval [1.01, 1.02] holds 2: v = 1 * 0.01 + 2 * 0.01 = 0.03, p = 0.5 * 1e-4 + 0.01 * 0.01 + 1e-4
+  ImuPropagator prop(long_params());
+  prop.add_imu(0.98, kGravityReading, Eigen::Vector3d::Zero());
+  prop.set_state(1.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
+  prop.add_imu(1.01, kGravityReading + Eigen::Vector3d(2, 0, 0), Eigen::Vector3d::Zero());
+  ASSERT_TRUE(prop.latest().has_value());
+  EXPECT_NEAR(prop.latest()->v_world_imu.x(), 0.01, 1e-12);
+  EXPECT_NEAR(prop.latest()->T_world_imu.translation().x(), 5e-5, 1e-12);
+  prop.add_imu(1.02, kGravityReading + Eigen::Vector3d(2, 0, 0), Eigen::Vector3d::Zero());
+  EXPECT_NEAR(prop.latest()->v_world_imu.x(), 0.03, 1e-12);
+  EXPECT_NEAR(prop.latest()->T_world_imu.translation().x(), 2.5e-4, 1e-12);
+}
+
+TEST(ImuPropagator, NoOutputBeyondTheMaxPropagationDuration) {
+  ImuPropagator prop;  // 0.5 s
+  prop.set_state(0.0, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
+  feed(prop, 0.0, 0.5, constant(kGravityReading, Eigen::Vector3d::Zero()));
+  ASSERT_TRUE(prop.latest().has_value());
+  EXPECT_NEAR(prop.latest()->stamp, 0.5, 1e-9);
+  feed(prop, 0.5, 0.6, constant(kGravityReading, Eigen::Vector3d::Zero()));
+  EXPECT_FALSE(prop.latest().has_value());
+  // A new state resumes; one that is still within the duration of the newest sample also re-propagates
+  prop.set_state(0.55, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
+  ASSERT_TRUE(prop.latest().has_value());
+  EXPECT_NEAR(prop.latest()->stamp, 0.6, 1e-9);
+  prop.set_state(0.05, Eigen::Isometry3d::Identity(), Eigen::Vector3d::Zero(), ConstantBias());
+  EXPECT_FALSE(prop.latest().has_value());
+}
+
+TEST(ImuPropagator, DefaultGravityIsGlimsAndTheSyntheticSensors) {
+  // GLIM calls PreintegrationParams::MakeSharedU() without an argument: 9.81
+  EXPECT_EQ(ImuPropagatorParams().gravity, 9.81);
 }
