@@ -17,10 +17,11 @@ int main(int argc, char** argv) {
     argv += 2;
     argc -= 2;
   }
-  if (argc < 2 || argc > 4 || (scene != "symmetric" && scene != "asymmetric")) {
-    std::cerr << "usage: synthetic_replay_dataset [--scene symmetric|asymmetric] <out_dir> [duration_s=12] [seed]\n"
+  if (argc < 2 || argc > 4 || (scene != "symmetric" && scene != "asymmetric" && scene != "plain")) {
+    std::cerr << "usage: synthetic_replay_dataset [--scene symmetric|asymmetric|plain] <out_dir> [duration_s=12] [seed]\n"
               << "  --scene: symmetric (default, the corridor of the localization tests) or asymmetric (side walls at y = +5\n"
-              << "  and -8, boxes of non-repeating size, a side branch; the scene of the relocalizer rule). The trajectory is the same.\n"
+              << "  and -8, boxes of non-repeating size, a side branch; the scene of the relocalizer rule)\n"
+              << "  or plain (the floor and the two side walls only, degenerate along x). The trajectory is the same.\n"
               << "  writes <out_dir>/map (a GLIM dump), <out_dir>/map.pcd (the same points as one cloud),\n"
               << "  and <out_dir>/data (a replay dataset with traj_gt.txt)\n"
               << "  seed: 0 to " << UINT_MAX - 1 << ", the noise of the map points (seed) and of the LiDAR ranges (seed + 1);\n"
@@ -50,6 +51,7 @@ int main(int argc, char** argv) {
   try {
     auto map_params = glim_localization::test::replay_map_params();
     map_params.asymmetric = scene == "asymmetric";
+    map_params.plain = scene == "plain";  // Leaves out the pillars, the boxes and the cross walls of replay_map_params
     glim_localization::test::SyntheticReplayOptions options;
     if (argc == 4) {
       map_params.seed = static_cast<unsigned int>(seed);

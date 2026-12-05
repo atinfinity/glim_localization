@@ -24,6 +24,10 @@ struct SyntheticMapParams {
   // the y = -8 wall. It replaces the pillars, the low boxes and the cross walls (cross_walls is ignored). Off keeps
   // the corridor above unchanged.
   bool asymmetric = false;
+  // The plain corridor: the floor and the two side walls at y = +-5 only, with no pillars, boxes or cross walls
+  // (cross_walls is ignored). Nothing constrains translation along x, so the scene is degenerate along the corridor
+  // axis. Ignored when asymmetric is set. Off keeps the corridor above unchanged.
+  bool plain = false;
 };
 
 struct SyntheticSubmapTruth {

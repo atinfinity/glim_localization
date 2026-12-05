@@ -259,3 +259,80 @@ TEST(SyntheticSceneTest, AsymmetricDiffersFromSymmetric) {
     EXPECT_EQ(same_seed[i], asymmetric[i]);
   }
 }
+
+namespace {
+
+SyntheticMapParams plain_params() {
+  auto params = replay_map_params();  // Sets cross_walls, which the plain scene ignores
+  params.plain = true;
+  return params;
+}
+
+}  // namespace
+
+// The plain corridor: the floor and the two side walls, nothing that constrains x
+TEST(SyntheticSceneTest, PlainHasNoStructureAlongX) {
+  const auto params = plain_params();
+  const auto points = make_synthetic_world_points(noise_free(params));
+  double min_x = 1e9, max_x = -1e9;
+  for (const auto& p : points) {
+    min_x = std::min(min_x, p.x());
+    max_x = std::max(max_x, p.x());
+    if (p.z() > 0.1) {  // Not the floor: the point is on a side wall
+      EXPECT_NEAR(std::abs(p.y()), 5.0, 1e-6) << p.transpose();
+    } else {
+      EXPECT_LE(std::abs(p.y()), 5.0 + 1e-6);
+    }
+  }
+  EXPECT_NEAR(min_x, -20.0, 1e-6);
+  const double x_end = (params.num_submaps - 1) * params.submap_spacing + 20.0;
+  EXPECT_NEAR(max_x, x_end, 0.25);  // The full length of the corridor, as for the other scenes
+
+  // The rectangles for the raycast: the floor and two walls
+  const auto boxes = make_scene_boxes(params);
+  ASSERT_EQ(boxes.size(), 3u);
+  for (const auto& b : boxes) {
+    EXPECT_EQ((b.max - b.min).minCoeff(), 0.0);  // Rectangles only, no box
+    EXPECT_DOUBLE_EQ(b.min.x(), -20.0);
+    EXPECT_DOUBLE_EQ(b.max.x(), x_end);
+  }
+
+  // The profile of the points does not depend on x: the same number of points per 10 m slice, to within the step of
+  // the grid (the x of the floor accumulates the step)
+  size_t first = 0;
+  for (int slice = 0; slice < 5; slice++) {
+    size_t n = 0;
+    for (const auto& p : points) {
+      n += p.x() >= slice * 10.0 && p.x() < (slice + 1) * 10.0;
+    }
+    if (slice == 0) {
+      first = n;
+    }
+    EXPECT_NEAR(static_cast<double>(n), static_cast<double>(first), 0.02 * first) << "slice " << slice;
+  }
+}
+
+// The flag off keeps the replay corridor: plain is a strict subset of it
+TEST(SyntheticSceneTest, PlainIsTheCorridorWithoutObstacles) {
+  const auto plain = make_synthetic_world_points(noise_free(plain_params()));
+  const auto symmetric = make_synthetic_world_points(noise_free(replay_map_params()));
+  EXPECT_LT(plain.size(), symmetric.size());
+  EXPECT_FALSE(SyntheticMapParams().plain);
+  EXPECT_FALSE(replay_map_params().plain);
+  // The same floor and walls, in the same order, ahead of the obstacles
+  for (size_t i = 0; i < plain.size(); i += 101) {
+    EXPECT_EQ(plain[i].head<3>(), symmetric[i].head<3>());
+  }
+}
+
+// Recorded on arm64. The noise draws x, y, z in a fixed order, so the sums are the same on amd64.
+TEST(SyntheticSceneTest, PlainSums) {
+  const Digest clean = digest(make_synthetic_world_points(noise_free(plain_params())));
+  const Digest noisy = digest(make_synthetic_world_points(plain_params()));
+  EXPECT_EQ(clean.count, 31200u);
+  expect_components(clean.sum, Eigen::Vector3d(620880.0, -2000.0, 16800.0), 1e-5, "clean.sum");
+  expect_components(clean.sum_sq, Eigen::Vector3d(28995408.0, 446800.0, 32480.0), 1e-5, "clean.sum_sq");
+  EXPECT_EQ(noisy.count, 31200u);
+  expect_components(noisy.sum, Eigen::Vector3d(620879.197958, -1997.928898, 16800.171471), 1e-5, "noisy.sum");
+  expect_components(noisy.sum_sq, Eigen::Vector3d(28995248.878660, 446825.444040, 32481.145694), 1e-5, "noisy.sum_sq");
+}

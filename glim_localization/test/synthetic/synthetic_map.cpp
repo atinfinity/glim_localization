@@ -77,6 +77,9 @@ void add_box_surface(PointVector& points, const Eigen::Vector3d& min, const Eige
 
 // Pillars and boxes break the translational symmetry along the corridor.
 std::vector<SceneBox> scene_obstacles(const SyntheticMapParams& params) {
+  if (params.plain) {
+    return {};
+  }
   const double x_min = -kMargin;
   const double x_max = (params.num_submaps - 1) * params.submap_spacing + kMargin;
   std::vector<SceneBox> boxes;
