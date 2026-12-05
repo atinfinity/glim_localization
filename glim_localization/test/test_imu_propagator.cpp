@@ -1,5 +1,7 @@
 #include <cmath>
 #include <functional>
+#include <limits>
+#include <stdexcept>
 
 #include <gtest/gtest.h>
 
@@ -339,4 +341,23 @@ TEST(ImuPropagator, NoOutputBeyondTheMaxPropagationDuration) {
 TEST(ImuPropagator, DefaultGravityIsGlimsAndTheSyntheticSensors) {
   // GLIM calls PreintegrationParams::MakeSharedU() without an argument: 9.81
   EXPECT_EQ(ImuPropagatorParams().gravity, 9.81);
+}
+
+TEST(ImuPropagator, InvalidParamsAreRejected) {
+  const double bad_values[] = {0.0, -1.0, std::nan(""), std::numeric_limits<double>::infinity()};
+  EXPECT_NO_THROW(ImuPropagator{ImuPropagatorParams()});
+  for (const double bad : bad_values) {
+    ImuPropagatorParams p;
+    p.gravity = bad;
+    EXPECT_THROW(ImuPropagator{p}, std::invalid_argument) << bad;
+    p = ImuPropagatorParams();
+    p.max_buffer_duration = bad;
+    EXPECT_THROW(ImuPropagator{p}, std::invalid_argument) << bad;
+    p = ImuPropagatorParams();
+    p.max_sample_gap = bad;
+    EXPECT_THROW(ImuPropagator{p}, std::invalid_argument) << bad;
+    p = ImuPropagatorParams();
+    p.max_propagation_duration = bad;
+    EXPECT_THROW(ImuPropagator{p}, std::invalid_argument) << bad;
+  }
 }

@@ -62,6 +62,7 @@ struct ImuPropagatorParams {
 /// Thread-safety: none. The caller locks if add_imu() and set_state() run on different threads.
 class ImuPropagator {
 public:
+  /// @throws std::invalid_argument unless gravity and the three durations are finite and > 0
   explicit ImuPropagator(const ImuPropagatorParams& params = ImuPropagatorParams());
 
   /// Set the anchor and re-propagate the buffered samples after stamp. Returns false (state unchanged) for a

@@ -2,12 +2,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include <gtsam/geometry/Rot3.h>
 
 namespace glim_localization {
 
-ImuPropagator::ImuPropagator(const ImuPropagatorParams& params) : params_(params) {}
+ImuPropagator::ImuPropagator(const ImuPropagatorParams& params) : params_(params) {
+  for (const double value : {params.gravity, params.max_buffer_duration, params.max_sample_gap, params.max_propagation_duration}) {
+    if (!std::isfinite(value) || value <= 0.0) {
+      throw std::invalid_argument("ImuPropagator: gravity, max_buffer_duration, max_sample_gap and max_propagation_duration must be finite and > 0");
+    }
+  }
+}
 
 bool ImuPropagator::step(const Sample* prev, const Sample& sample) {
   // The first sample after the anchor has no sample before it in the buffer: hold it from the anchor.
