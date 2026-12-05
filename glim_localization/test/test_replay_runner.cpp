@@ -836,6 +836,21 @@ TEST_F(ReplayRunnerTest, WritesOutputsIncrementally) {
   EXPECT_EQ(first_line.substr(0, 12), "0.000000000 ");
 }
 
+// Each counter goes to its own key: distinct non-zero values catch a swap that the clean runs (all 0) cannot
+TEST_F(ReplayRunnerTest, WriterWritesTheGapCountersUnderTheirOwnKeys) {
+  const fs::path out = *dir_ / "out";
+  ReplaySummary summary;
+  summary.imu_gap_resets = 2;
+  summary.hold_check_trips = 3;
+  summary.incomplete_drops = 5;
+  ReplayOutputWriter writer(out.string());
+  writer.write_summary(summary, 0.0);
+  const auto json = nlohmann::json::parse(std::ifstream(out / "summary.json"));
+  EXPECT_EQ(json.at("imu_gap_resets"), 2);
+  EXPECT_EQ(json.at("hold_check_trips"), 3);
+  EXPECT_EQ(json.at("incomplete_drops"), 5);
+}
+
 // bias.csv has a row per estimated frame with the bias of its record, exactly as printed; frames.csv keeps its columns
 TEST_F(ReplayRunnerTest, WriterWritesTheBiasOfEstimatedFrames) {
   const fs::path out = *dir_ / "bias_csv";
@@ -1971,6 +1986,8 @@ TEST_F(ReplayRunnerTest, AHoleBetweenAnEarlyScanEndAndTheStampGoesLostThroughThe
     }
   }
   EXPECT_EQ(run.odometry->hold_check_trips(), 1u);
+  EXPECT_EQ(run.summary.hold_check_trips, 1);  // The summary reports the module counters
+  EXPECT_EQ(run.summary.incomplete_drops, 0);
   EXPECT_EQ(run.odometry->status().reset_count, 0);
   EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-6);  // No pose across the hole
   EXPECT_TRUE(queue_and_history_agree(*run.odometry));
@@ -2915,6 +2932,50 @@ const ReplayFrameRecord* record_at(const Records& records, double t) {
 
 }  // namespace
 
+// The module counters outlive a run: the summary of a run holds the counts of that run only, also when the module counted
+// before. Run 1 trips a counter at 4.0 or 4.1 s, then run 2 (after an external reset, frames from 6 s on) is clean
+TEST_F(ReplayRunnerTest, SummaryCountsOnlyTheRunOnAModuleThatCountedBefore) {
+  for (const bool hold : {true, false}) {
+    SCOPED_TRACE(hold ? "hold check" : "incomplete drop");
+    ProbeOdometry odometry(perturbed_start_params(), *map_);
+    if (hold) {
+      odometry.imu_hook = imu_without(3.94, 4.0);
+      odometry.frame_hook = [](const glim::PreprocessedFrame::Ptr& frame) {
+        if (std::abs(frame->stamp - 4.0) < 1e-6) {
+          frame->scan_end_time = 3.94;
+        }
+      };
+    } else {
+      odometry.imu_hook = swallow({{4.005, 4.075}, {4.095, 4.115}});
+    }
+    glim::CloudPreprocessor preprocessor;
+    ReplayOptions first;
+    first.on_imu_gap = ReplayOptions::OnImuGap::RESET;
+    first.imu_gap_reset_max = 1000.0;
+    first.end = 4.6;
+    const auto first_summary = ReplayRunner(*dataset_, odometry, preprocessor, first).run();
+    EXPECT_EQ(first_summary.hold_check_trips, hold ? 1 : 0);
+    EXPECT_EQ(first_summary.incomplete_drops, hold ? 0 : 1);
+    const size_t trips_before = odometry.hold_check_trips();
+    const size_t drops_before = odometry.incomplete_drops();
+    EXPECT_EQ(trips_before, hold ? 1u : 0u);
+    EXPECT_EQ(drops_before, hold ? 0u : 1u);
+
+    ReplayOptions second = first;
+    second.start = 6.0;
+    second.end = std::nullopt;
+    second.initial_reset = ReplayOptions::InitialReset();
+    second.initial_reset->T_world_imu = synthetic_T_world_imu(6.0);
+    second.initial_reset->min_stamp = 6.0;
+    const auto second_summary = ReplayRunner(*dataset_, odometry, preprocessor, second).run();
+    EXPECT_GT(second_summary.num_frames, 0);
+    EXPECT_EQ(second_summary.hold_check_trips, 0);
+    EXPECT_EQ(second_summary.incomplete_drops, 0);
+    EXPECT_EQ(odometry.hold_check_trips(), trips_before);
+    EXPECT_EQ(odometry.incomplete_drops(), drops_before);
+  }
+}
+
 // The runner feeds the IMU up to the first sample after the scan end (4.11 s for the frame at 4.1 s): swallowing 4.10 s and
 // 4.11 s leaves that frame uncovered (INCOMPLETE) while the next frame's samples, from 4.12 s, arrive as usual.
 
@@ -2943,6 +3004,8 @@ TEST_F(ReplayRunnerTest, AnUncoveredFrameAboveTheLimitIsDroppedAndTheNextFrameFo
   }
   EXPECT_EQ(run.odometry->incomplete_drops(), 1u);
   EXPECT_EQ(run.odometry->hold_check_trips(), 0u);
+  EXPECT_EQ(run.summary.incomplete_drops, 1);
+  EXPECT_EQ(run.summary.hold_check_trips, 0);
   EXPECT_EQ(run.records.back().result, ReplayResult::ESTIMATED);
   EXPECT_EQ(run.records.back().reset_count, 1);
   EXPECT_EQ(run.odometry->status().last_reset_reason, ResetReason::IMU_GAP);
@@ -2957,6 +3020,8 @@ TEST_F(ReplayRunnerTest, UncoveredFramesBeyondTheResetLimitGoLost) {
   const auto run = run_probe(*dataset_, [](ProbeOdometry& o) { o.imu_hook = swallow({{4.015, 1e9}}); });
   expect_fails_closed(run.records, run.summary, *run.odometry);
   EXPECT_EQ(run.odometry->incomplete_drops(), 5u);
+  EXPECT_EQ(run.summary.incomplete_drops, 5);
+  EXPECT_EQ(run.summary.hold_check_trips, 0);
   const auto* lost = record_at(run.records, 4.6);
   ASSERT_NE(lost, nullptr);
   EXPECT_EQ(lost->state, LocalizationState::LOST);

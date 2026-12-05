@@ -591,6 +591,8 @@ TEST_F(ReplayToolTest, WritesTheTrackingRatioToTheSummary) {
   EXPECT_DOUBLE_EQ(summary.at("tracking_ratio").get<double>(), 1.0);
   EXPECT_DOUBLE_EQ(summary.at("min_tracking_ratio").get<double>(), 0.9);  // The default gate
   EXPECT_EQ(summary.at("imu_gap_resets"), 0);
+  EXPECT_EQ(summary.at("hold_check_trips"), 0);  // Present and 0 on the clean set
+  EXPECT_EQ(summary.at("incomplete_drops"), 0);
 }
 
 TEST_F(ReplayToolTest, TrackingRatioGateAtAndBelowTheThreshold) {

@@ -120,6 +120,8 @@ struct ReplaySummary {
   std::map<std::string, int> estimated_by_state;
   double wall_seconds = 0.0;
   int imu_gap_resets = 0;  ///< Resets the odometry made after an IMU gap (OnImuGap::RESET)
+  int hold_check_trips = 0;  ///< Frames the odometry dropped as LOST by the hold check during the run (0 on a valid stream)
+  int incomplete_drops = 0;  ///< INCOMPLETE frames the odometry dropped without a pose and without LOST during the run
   /// Wheel odometry totals over the run; set only if wheel odometry was fed
   struct WheelOdom {
     int fed = 0;  ///< Samples inserted
