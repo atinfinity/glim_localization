@@ -15,11 +15,18 @@ namespace {
 
 Eigen::Isometry3d random_pose(std::mt19937& rng, double translation_range) {
   std::uniform_real_distribution<double> uniform(-1.0, 1.0);
-  Eigen::Vector3d axis(uniform(rng), uniform(rng), uniform(rng));
-  axis.normalize();
+  // One draw per statement, so that every compiler draws in the same order
+  const double ax = uniform(rng);
+  const double ay = uniform(rng);
+  const double az = uniform(rng);
+  const double angle = 3.0 * uniform(rng);
+  const double tx = uniform(rng);
+  const double ty = uniform(rng);
+  const double tz = uniform(rng);
+  const Eigen::Vector3d axis = Eigen::Vector3d(ax, ay, az).normalized();
   Eigen::Isometry3d T = Eigen::Isometry3d::Identity();
-  T.linear() = Eigen::AngleAxisd(3.0 * uniform(rng), axis).toRotationMatrix();
-  T.translation() = translation_range * Eigen::Vector3d(uniform(rng), uniform(rng), uniform(rng));
+  T.linear() = Eigen::AngleAxisd(angle, axis).toRotationMatrix();
+  T.translation() = translation_range * Eigen::Vector3d(tx, ty, tz);
   return T;
 }
 
