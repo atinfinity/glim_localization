@@ -1496,7 +1496,7 @@ TEST(LocalizationPublisher, InvalidCovarianceParamsAreRejected) {
   rejects([&](auto & p) {p.degraded_covariance_scale = inf;});
   // The edge values are accepted
   LocalizationPublisherParams edge;
-  edge.pose_covariance_diagonal[0] = 0.0;
+  edge.pose_covariance_diagonal[0] = 1e-12;
   edge.degraded_covariance_scale = 1.0;
   EXPECT_NO_THROW(LocalizationPublisher(*node, edge));
 }
@@ -1531,5 +1531,15 @@ TEST(LocalizationPublisher, CovarianceKeysAreReadFromTheConfig) {
     glim_localization_ros2::read_publisher_params(
       config_for("covariance_twist_size.json",
       "\"twist_covariance_diagonal\": [1, 1, 1, 1, 1, 1, 1]")),
+    std::invalid_argument);
+  // The range is checked when the config is read (R2 configure), not only in the constructor
+  EXPECT_THROW(
+    glim_localization_ros2::read_publisher_params(
+      config_for("covariance_pose_negative.json",
+      "\"pose_covariance_diagonal\": [0.1, 0.1, -0.1, 0.1, 0.1, 0.1]")),
+    std::invalid_argument);
+  EXPECT_THROW(
+    glim_localization_ros2::read_publisher_params(
+      config_for("covariance_scale.json", "\"degraded_covariance_scale\": 0.5")),
     std::invalid_argument);
 }

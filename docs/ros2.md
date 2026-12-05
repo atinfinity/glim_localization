@@ -123,7 +123,7 @@ By default the covariance of `~/pose` and `~/odometry` is all zero, which means 
 | `twist_covariance_diagonal` | `[0, 0, 0, 0, 0, 0]` | vx, vy, vz [m^2/s^2], then wx, wy, wz [rad^2/s^2] in the base frame. Written to the twist of `~/odometry` |
 | `degraded_covariance_scale` | `1.0` | Factor (>= 1) on both diagonals while the state is INITIALIZING or DEGRADED. TRACKING is not scaled |
 
-Only the diagonal is set (indices 0, 7, 14, 21, 28, 35 of the row-major 6x6 matrix); the rest stays zero. Exactly 6 values each, finite and not negative, and a scale of at least 1, otherwise the start fails with an error. In LOST no pose is published, so no covariance either. With `tf_mode` `none` and an all-zero `pose_covariance_diagonal` the start logs one warning. Example (a 10 cm and 0.5 deg position and yaw uncertainty, four times wider while DEGRADED):
+Only the diagonal is set (indices 0, 7, 14, 21, 28, 35 of the row-major 6x6 matrix); the rest stays zero. Exactly 6 values each, finite and not negative, and a scale of at least 1, otherwise the start fails with an error (R2: at configure). In LOST no pose is published, so no covariance either. With `tf_mode` `none` and an all-zero `pose_covariance_diagonal` the start logs one warning. Example (standard deviations of 10 cm in x and y, 20 cm in z and about 0.6 deg in roll, pitch and yaw; the variances four times larger, so the standard deviations twice, while INITIALIZING or DEGRADED):
 
 ```json
 "localization_ros": {
