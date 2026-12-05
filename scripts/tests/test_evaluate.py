@@ -312,3 +312,160 @@ def test_malformed_frames_and_nan_pose_exit_2(straight_line):
     quats[10] = (0.0, 0.0, float("nan"), 1.0)
     write_tum(tmp_path / "est.txt", stamps, gt_positions, quats)
     assert run(tmp_path) == 2
+
+
+# ---- --nees ----
+
+COV_PAIRS = [(i, j) for i in range(6) for j in range(i, 6)]
+
+
+def quat_of(rotation):
+    from scipy.spatial.transform import Rotation
+
+    return tuple(Rotation.from_matrix(rotation).as_quat())  # x y z w
+
+
+def rot(axis, angle):
+    from scipy.spatial.transform import Rotation
+
+    return Rotation.from_rotvec(np.array(axis, float) * angle).as_matrix()
+
+
+def nees_frames(path, stamps, covs, extra=None, columns=True):
+    """frames.csv with the upper triangle of each 6x6 (None gives empty cells), plus optional extra columns."""
+    (path.parent / "summary.json").write_text(json.dumps({"num_frames": len(stamps)}))
+    extra = extra or {}
+    header = ["stamp_ns", "result", "t_load_ms", "t_preprocess_ms", "t_odometry_ms"]
+    if columns:
+        header += [f"cov_{i}{j}" for i, j in COV_PAIRS]
+    header += list(extra)
+    with open(path, "w") as handle:
+        handle.write(",".join(header) + "\n")
+        for k, (t, cov) in enumerate(zip(stamps, covs)):
+            cells = [str(round(t * 1e9)), "estimated", "1.0", "1.0", "5.0"]
+            if columns:
+                cells += ["" if cov is None else repr(float(cov[i, j])) for i, j in COV_PAIRS]
+            cells += [str(values[k]) for values in extra.values()]
+            handle.write(",".join(cells) + "\n")
+
+
+def nees_run(tmp_path, *extra):
+    return run(tmp_path, "--nees", *extra, frames=tmp_path / "frames.csv")
+
+
+def test_nees_of_a_known_error_and_covariance(straight_line):
+    tmp_path, stamps, gt_positions, _ = straight_line
+    # Error: 0.3 m in x and 0.2 rad about the map z axis, the same on every frame
+    write_tum(tmp_path / "gt.txt", stamps, gt_positions, [quat_z(0.0)] * len(stamps))
+    write_tum(tmp_path / "est.txt", stamps, gt_positions + np.array([0.3, 0.0, 0.0]), [quat_z(0.2)] * len(stamps))
+    e = np.array([0.3, 0, 0, 0, 0, 0.2])
+
+    # Diagonal: 0.3^2 / 0.09 + 0.2^2 / 0.04 = 2
+    cov = np.diag([0.09, 1, 1, 1, 1, 0.04])
+    nees_frames(tmp_path / "frames.csv", stamps, [cov] * len(stamps))
+    assert nees_run(tmp_path) == 0
+    nees = json.load(open(tmp_path / "eval" / "eval.json"))["nees"]
+    assert nees["available"]
+    assert nees["mean"] == pytest.approx(2.0, abs=1e-6)
+    assert nees["fraction_below_bound"] == 1.0
+    assert nees["num_without_covariance"] == 0 and nees["num_singular"] == 0
+    assert "NEES: mean 2.000" in (tmp_path / "eval" / "eval.txt").read_text()
+
+    # Correlated x and rz: an off-diagonal entry (cov_05) that is read from the right place, with e^T P^-1 e as reference
+    cov = np.diag([0.09, 1, 1, 1, 1, 0.04])
+    cov[0, 5] = cov[5, 0] = 0.03
+    nees_frames(tmp_path / "frames.csv", stamps, [cov] * len(stamps))
+    assert nees_run(tmp_path) == 0
+    expected = e @ np.linalg.inv(cov) @ e
+    assert expected != pytest.approx(2.0, abs=0.1)
+    assert json.load(open(tmp_path / "eval" / "eval.json"))["nees"]["mean"] == pytest.approx(expected, abs=1e-6)
+
+    # An error above the bound: one frame in four is far outside its covariance
+    covs = [np.diag([0.09, 1, 1, 1, 1, 0.04]) if k % 4 else np.diag([1e-4, 1, 1, 1, 1, 1e-4]) for k in range(len(stamps))]
+    nees_frames(tmp_path / "frames.csv", stamps, covs)
+    assert nees_run(tmp_path) == 0
+    nees = json.load(open(tmp_path / "eval" / "eval.json"))["nees"]
+    assert nees["fraction_below_bound"] == pytest.approx(0.75)
+
+
+def test_nees_rotation_error_is_about_the_map_axes(straight_line):
+    tmp_path, stamps, gt_positions, _ = straight_line
+    # gt is turned about x; est is gt turned about the map z axis by 0.2 rad, so Log(R_est R_gt^T) = [0, 0, 0.2]
+    R_gt = rot([1, 0, 0], 0.5)
+    R_est = rot([0, 0, 1], 0.2) @ R_gt
+    write_tum(tmp_path / "gt.txt", stamps, gt_positions, [quat_of(R_gt)] * len(stamps))
+    write_tum(tmp_path / "est.txt", stamps, gt_positions, [quat_of(R_est)] * len(stamps))
+    cov = np.diag([1, 1, 1, 1, 1, 0.01])
+    nees_frames(tmp_path / "frames.csv", stamps, [cov] * len(stamps))
+    assert nees_run(tmp_path) == 0
+    assert json.load(open(tmp_path / "eval" / "eval.json"))["nees"]["mean"] == pytest.approx(0.2**2 / 0.01, abs=1e-6)
+
+
+def test_nees_singular_and_missing_covariance(straight_line):
+    tmp_path, stamps, gt_positions, _ = straight_line
+    write_tum(tmp_path / "est.txt", stamps, gt_positions + np.array([0.1, 0.0, 0.0]), [quat_z(0.0)] * len(stamps))
+    good = np.diag([0.04, 1, 1, 1, 1, 1])
+    singular = np.diag([0.04, 1, 1, 1, 1, 0.0])
+    nan = np.full((6, 6), np.nan)
+    covs = []
+    for k in range(len(stamps)):
+        covs.append([good, singular, nan, None][k % 4])
+    nees_frames(tmp_path / "frames.csv", stamps, covs)
+    assert nees_run(tmp_path) == 0
+    nees = json.load(open(tmp_path / "eval" / "eval.json"))["nees"]
+    assert nees["num_frames"] == 100
+    assert nees["num_without_covariance"] == 50  # k % 4 in {2, 3}
+    assert nees["num_singular"] == 25  # k % 4 == 1: counted as above the bound, left out of the mean
+    assert nees["num_with_covariance"] == 50
+    assert nees["mean"] == pytest.approx(0.1**2 / 0.04)  # 0.25 on the good frames
+    assert nees["fraction_below_bound"] == pytest.approx(0.5)
+
+
+def test_nees_without_the_columns_says_no_covariance(straight_line, capsys):
+    tmp_path, stamps, gt_positions, gt_quats = straight_line
+    write_tum(tmp_path / "est.txt", stamps, gt_positions, gt_quats)
+    frames_csv(tmp_path / "frames.csv", stamps, ["estimated"] * len(stamps))
+    assert nees_run(tmp_path) == 2
+    captured = capsys.readouterr()
+    assert "no covariance" in captured.err
+    assert "NEES: no covariance" in captured.out
+    assert json.load(open(tmp_path / "eval" / "eval.json"))["nees"]["available"] is False
+    # Without --frames there is nothing to read either
+    assert run(tmp_path, "--nees") == 2
+
+
+def test_nees_passes_the_degeneracy_columns_through(straight_line):
+    tmp_path, stamps, gt_positions, gt_quats = straight_line
+    write_tum(tmp_path / "est.txt", stamps, gt_positions, gt_quats)
+    cov = np.eye(6)
+    n = len(stamps)
+    flagged = np.arange(n) % 4 == 0  # a quarter of the frames
+    extra = {
+        "n_eff_0": [3.0] * n,
+        "n_eff_1": [50.0 if f else 400.0 for f in flagged],
+        "n_eff_2": [900.0] * n,
+        "degenerate_axis_x": [1.0 if f else "nan" for f in flagged],
+        "degenerate_axis_y": [0.0 if f else "nan" for f in flagged],
+        "degenerate_axis_z": [0.0 if f else "nan" for f in flagged],
+    }
+    nees_frames(tmp_path / "frames.csv", stamps, [cov] * n, extra=extra)
+    assert nees_run(tmp_path) == 0
+    nees = json.load(open(tmp_path / "eval" / "eval.json"))["nees"]
+    assert nees["degenerate_fraction"] == pytest.approx(0.25)
+    assert nees["n_eff"]["n_eff_1"]["min"] == 50.0
+    assert nees["n_eff"]["n_eff_0"]["median"] == 3.0
+
+
+def test_output_is_unchanged_without_nees(straight_line):
+    tmp_path, stamps, gt_positions, gt_quats = straight_line
+    write_tum(tmp_path / "est.txt", stamps, gt_positions + np.array([0.0, 0.05, 0.0]), gt_quats)
+    nees_frames(tmp_path / "frames.csv", stamps, [np.eye(6)] * len(stamps))
+    assert run(tmp_path, frames=tmp_path / "frames.csv") == 0
+    report = json.load(open(tmp_path / "eval" / "eval.json"))
+    assert "nees" not in report
+    text = (tmp_path / "eval" / "eval.txt").read_text()
+    assert "NEES" not in text and "degenerate" not in text
+    # The same lines, and --nees only adds its own
+    assert nees_run(tmp_path) == 0
+    with_nees = (tmp_path / "eval" / "eval.txt").read_text()
+    assert [line for line in with_nees.splitlines() if not line.startswith("NEES")] == text.splitlines()
