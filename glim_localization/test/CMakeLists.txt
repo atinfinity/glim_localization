@@ -247,3 +247,11 @@ if(TARGET glim_localization_mapper)
   add_dependencies(test_mapper_tool glim_localization_mapper)
   gtest_discover_tests(test_mapper_tool PROPERTIES TIMEOUT 300)
 endif()
+
+add_executable(test_pose_covariance test_pose_covariance.cpp)
+target_link_libraries(test_pose_covariance PRIVATE glim_localization GTest::gtest_main)
+gtest_discover_tests(test_pose_covariance)
+
+add_executable(test_map_observability test_map_observability.cpp)
+target_link_libraries(test_map_observability PRIVATE glim_localization GTest::gtest_main)
+gtest_discover_tests(test_map_observability)
