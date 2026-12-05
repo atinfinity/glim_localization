@@ -80,6 +80,20 @@ scripts/docker_run.sh bash -c 'env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/render
 - The published image therefore includes `fonts-noto-core` under the SIL Open Font License 1.1; the license text is in `/usr/share/doc/fonts-noto-core/copyright` in the image. No font file is in this repository.
 - Keep each committed file at about 2 MB or less, and commit only the image: never a bag, dataset or map.
 
+### Real-data clip
+
+`docs/media/replay_os1_128.gif` (the README) is rendered from the held-out tail of the [smoke test](#evaluation-mapper) on the OS1-128 sequence `os1_128_01_downsampled` ([Zenodo](https://doi.org/10.5281/zenodo.7233945), CC BY 4.0, credit in the README). The map is the 80 s prefix map and the replay starts at 85 s. Run `scripts/smoke_os1_128.sh` first, then export the prefix map as a PCD file and render:
+
+```bash
+scripts/docker_run.sh bash -c '/ws/build/core/tools/map_compiler /ws/out/smoke_os1_128/cache/map_prefix/dump /ws/out/os1_map --export-pcd /ws/out/os1_map.pcd &&
+  env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/render_demo.py --data <dataset> --run /ws/out/smoke_os1_128/run/replay_heldout \
+    --map /ws/out/os1_map.pcd --no-gt --t-lidar-imu 0.006253 -0.011775 0.007645 0 0 0 1 --stride 3 --margin 25 --z-max 12 \
+    --max-map-points 120000 --max-scan-points 2500 --title "glim_localization on a prebuilt map (OS1-128)" --out docs/media/replay_os1_128.gif'
+```
+
+- There is no ground truth, so `--no-gt` draws none. GLIM's own trajectory is a consistency reference, not a truth, and is not drawn.
+- `--margin 25` and `--z-max 12` crop the outdoor map to the path and drop the tree tops, and the map is a random subset of 120000 points (`--max-map-points`), so the file stays near 1.5 MB.
+
 ### Yaw search clip
 
 `docs/media/replay_yaw_search.gif` shows the initial yaw search ([#3](https://github.com/atinfinity/glim_localization/issues/3)) on the same data: the replay starts from a pose with the yaw about 60 deg off, the search finds the right yaw on the first scan, and tracking starts. `--init-search` adds two held images before the run: the first scan placed by the given pose ("INITIAL GUESS"), then by the pose the search picked ("YAW SEARCH", with the yaw correction and the number of candidates). It reads `replay_args.json` and the `init_search` record of `summary.json`, so the run needs `init_yaw_search: true` in a copied config; without an accepted search the script exits 2.
