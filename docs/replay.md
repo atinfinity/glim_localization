@@ -60,7 +60,9 @@ The results are in `<out>/results.md` and `<out>/results.json`, written even whe
 
 ## Demo animation
 
-The animation in the README (`docs/media/replay_synthetic.gif`) is rendered offscreen from the synthetic end-to-end run above. To regenerate it after `test_replay_e2e.sh`:
+<img src="media/replay_synthetic.gif" width="720" alt="Localization on the synthetic replay data in an oblique 3D view: the map colored by height above a light gray floor, the current scan in red, the current pose in orange, the estimate in blue and the ground truth dashed">
+
+`docs/media/replay_synthetic.gif` is rendered offscreen from the synthetic end-to-end run above; it has a ground truth (dashed). The README shows the [real-data clip](#real-data-clip) instead. To regenerate it after `test_replay_e2e.sh`:
 
 ```bash
 scripts/docker_run.sh bash -c 'env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/render_demo.py \
@@ -76,13 +78,13 @@ scripts/docker_run.sh bash -c 'env -u PYTHONPATH $GLIM_LOC_PYTHON scripts/render
 - Top view (`--view top`): the map in gray from above. `--z-min` and `--z-max` draw only the map and scan points in a map-frame height band, for example `--z-min 1.0 --z-max 3.0` to hide the floor and the low boxes, which the path passes over and would otherwise seem to drive through. The band also applies to the 3D views.
 - The map is a PCD file (ascii or binary); non-finite points are dropped. Pass `--t-lidar-imu` with the value of `config_sensors.json` when it is not the identity.
 - The output is a GIF or WebP, chosen by the extension. The layout is `--width` px wide (default 720) and is rendered at `--scale` times that (default 2, so 1440 px); the README shows it at `width="720"`, so it stays sharp on high-density screens and in a column wider than 720 px. A GIF uses one palette of `--colors` entries (default 256) that holds black, white, the text, state, plot and height colors exactly, plus adaptive colors from the first, middle and last frames; frames are mapped to it without dithering. Other options: `--fps`, `--stride`, `--max-frames`, `--max-map-points`, `--max-scan-points` (default 4000 for top, 1000 for the 3D views), `--title`.
-- Text uses `--font` (default `Noto Sans`). The image installs it (`fonts-noto-core`) and builds the matplotlib font cache after it, so the README GIF uses Noto Sans when rendered in the image. Where the font is missing, the script warns on stderr and uses DejaVu Sans, which ships with matplotlib.
+- Text uses `--font` (default `Noto Sans`). The image installs it (`fonts-noto-core`) and builds the matplotlib font cache after it, so the committed GIFs use Noto Sans when rendered in the image. Where the font is missing, the script warns on stderr and uses DejaVu Sans, which ships with matplotlib.
 - The published image therefore includes `fonts-noto-core` under the SIL Open Font License 1.1; the license text is in `/usr/share/doc/fonts-noto-core/copyright` in the image. No font file is in this repository.
 - Keep each committed file at about 2 MB or less, and commit only the image: never a bag, dataset or map.
 
 ### Real-data clip
 
-`docs/media/replay_os1_128.gif` (the README) is rendered from the held-out tail of the [smoke test](#evaluation-mapper) on the OS1-128 sequence `os1_128_01_downsampled` ([Zenodo](https://doi.org/10.5281/zenodo.7233945), CC BY 4.0, credit in the README). The map is the 80 s prefix map and the replay starts at 85 s. Run `scripts/smoke_os1_128.sh` first, then export the prefix map as a PCD file and render:
+`docs/media/replay_os1_128.gif` (the README) is rendered from the held-out tail of the [smoke test](#evaluation-mapper) on the OS1-128 sequence `os1_128_01_downsampled` ([Zenodo](https://doi.org/10.5281/zenodo.7233945), CC BY 4.0, credit in the README). The map is the 80 s prefix map and the replay starts at 85 s. Run `scripts/smoke_os1_128.sh` first, then export the prefix map as a PCD file and render. `map_compiler` refuses an existing output, so remove `/ws/out/os1_map` and `/ws/out/os1_map.pcd` before a second run; the CUDA image keeps the cache in `cache-cuda/`, not `cache/`:
 
 ```bash
 scripts/docker_run.sh bash -c '/ws/build/core/tools/map_compiler /ws/out/smoke_os1_128/cache/map_prefix/dump /ws/out/os1_map --export-pcd /ws/out/os1_map.pcd &&

@@ -7,7 +7,7 @@ LiDAR-IMU localization on a prebuilt 3D map, built on top of [GLIM](https://gith
 *Offline replay on a real sequence, oblique 3D view: the last 30 s of a run, localized on a map built from its first 80 s (scans not used for the map). Each scan (red) is placed on the prebuilt map (colored by height) by the estimated pose (orange dot), the estimated path is blue, and the tracking state and inlier ratio are above. Regenerate with [`scripts/render_demo.py`](docs/replay.md#real-data-clip). The [synthetic-data version](docs/replay.md#demo-animation) has a ground truth.*
 
 > [!NOTE]
-> Demo data: "LiDAR-IMU Mapping Test Dataset (OS1-128)", sequence `os1_128_01_downsampled`, by Kenji Koide (AIST), <https://doi.org/10.5281/zenodo.7233945>, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The animation is rendered from glim_localization replay outputs on this data (map and trajectory visualization). The data is not redistributed here.
+> Demo data: "LiDAR-IMU Mapping Test Dataset (OS1-128)", sequence `os1_128_01_downsampled`, by Kenji Koide (AIST), <https://doi.org/10.5281/zenodo.7233945>, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The animation is rendered from glim_localization replay outputs on this data Changes: the data was mapped, localized, subsampled, cropped and rendered as an animation; the animation is not the original data, and the data is not redistributed here.
 
 <img src="docs/media/sim_viz.webp" width="640" alt="RViz2 view from above a Gazebo room: the prebuilt map in gray, the current scan in orange on the walls, the pose axes, and the estimated path in cyan over the white ground truth">
 
