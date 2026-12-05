@@ -78,3 +78,11 @@ def test_status_rows_carry_the_reset_and_wait_counts():
     assert queue_recorder.STATUS_HEADER.split(",")[-2:] == ["reset_count", "first_pose_wait_drops\n"]
     assert lines[1] == "0.010000000,INITIALIZING,nan,0,0.0,1,0\n"
     assert frame_statuses(lines) == 4  # the wait row stays
+
+
+def test_player_qos_is_null_by_default_and_kept_when_given():
+    assert queue_recorder.build_result(META, 0, 0, None, [], [], "")["player_qos"] is None
+    qos = {"path": "/q.yaml", "sha256": "ab" * 32}
+    assert queue_recorder.build_result(dict(META, player_qos=qos), 0, 0, None, [], [], "")["player_qos"] == qos
+    failed = queue_recorder.build_result({"cell": "UL", "player_qos": qos, "harness_failed": True}, 0, 0, None, [], [], "")
+    assert failed["player_qos"] == qos
