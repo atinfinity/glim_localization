@@ -222,7 +222,7 @@ The given pose is accepted only when all three hold (four with `init_yaw_search_
 > The search scores the first scan after the pose, and that scan is not deskewed. On one real sequence (GLIM's public OS1-128 sample) the shipped settings rejected the right pose with LOW_SCORE at 2 of 6 start stamps (best inlier ratio 0.686 and 0.485 against 0.7) and accepted it at the other 4 (0.727 to 0.993), while tracking read up to 0.288 higher than the first scan at the same stamp ([progress entry](progress/2026-12-05-yaw-search-start-stamps.md), [#210](https://github.com/atinfinity/glim_localization/issues/210)). So:
 >
 > - A LOW_SCORE rejection is not proof that the given pose is wrong. It never leads to a wrong pose being accepted: the state goes to LOST.
-> - The recourse is to send the pose again (`/initialpose` or `~/initialize`); the search then scores a later scan. On that sequence the pose was accepted at four of the five later starts.
+> - The recourse is to send the robot's current pose again (`/initialpose` or `~/initialize`), not the earlier one: frames are dropped while LOST, so a moving robot is no longer where it was, and a stale position far from the true one can register into a wrong pose. The search then scores a later scan. On that sequence the pose at a later stamp was accepted at four of the five later starts.
 > - Do not lower `init_yaw_search_min_inlier_ratio` on this evidence: one sequence cannot choose a threshold, and 0.7 was set from the synthetic margins in [DESIGN 5.3](DESIGN.md#53-initialization-and-relocalization).
 >
 > Whether a slower start avoids the rejection is not measured. The search stays opt-in, and whether it should score a deskewed scan waits for other real data ([parked](progress/2026-12-05-yaw-search-parked.md)).
