@@ -78,6 +78,13 @@ LocalizationPublisherParams read_publisher_params(const glim::Config & config)
   if (!std::isfinite(params.degraded_covariance_scale) || params.degraded_covariance_scale < 1.0) {
     throw std::invalid_argument("degraded_covariance_scale must be finite and at least 1");
   }
+  params.map_odom_transform_tolerance = config.param<double>(section,
+      "map_odom_transform_tolerance", params.map_odom_transform_tolerance);
+  if (!std::isfinite(params.map_odom_transform_tolerance) ||
+    params.map_odom_transform_tolerance < 0.0)
+  {
+    throw std::invalid_argument("map_odom_transform_tolerance must be finite and not negative");
+  }
   params.T_base_imu = parse_pose7(config.param<std::vector<double>>(section, "T_base_imu",
       {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0}), "T_base_imu");
   return params;

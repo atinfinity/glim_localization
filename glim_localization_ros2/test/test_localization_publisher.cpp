@@ -1543,3 +1543,138 @@ TEST(LocalizationPublisher, CovarianceKeysAreReadFromTheConfig) {
       config_for("covariance_scale.json", "\"degraded_covariance_scale\": 0.5")),
     std::invalid_argument);
 }
+
+namespace
+{
+
+constexpr double kTolerance = 0.75;
+constexpr int64_t kToleranceNs = 750000000;
+
+}  // namespace
+
+// The tolerance is added to the stamp of map->odom only: odom->base, ~/pose, ~/odometry and
+// ~/status keep the frame stamp.
+TEST(LocalizationPublisher, MapOdomIsPostDatedInInternalOdomAndNothingElse) {
+  LocalizationPublisherParams params;
+  params.tf_mode = TfMode::INTERNAL_ODOM;
+  params.map_odom_transform_tolerance = kTolerance;
+  Fixture fixture(params, "publisher_tol_internal");
+  fixture.wait_for_discovery(1);
+  constexpr int kN = 5;
+  for (int k = 0; k < kN; ++k) {
+    fixture.feed(make_frame(k, 0.0));
+  }
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.poses.size() >= kN && fixture.odometries.size() >= kN &&
+             fixture.statuses.size() >= kN && fixture.count("map", "odom") >= kN &&
+             fixture.count("odom", "base_link") >= kN;
+    }));
+  for (int k = 0; k < kN; ++k) {
+    const int64_t frame_stamp = key(to_msg(kStart + k * kDt));
+    EXPECT_EQ(key(fixture.poses[k].header.stamp), frame_stamp) << k;
+    EXPECT_EQ(key(fixture.odometries[k].header.stamp), frame_stamp) << k;
+    EXPECT_EQ(key(fixture.statuses[k].header.stamp), frame_stamp) << k;
+    EXPECT_TRUE(fixture.find("map", "odom", frame_stamp + kToleranceNs)) << k;
+    EXPECT_FALSE(fixture.find("map", "odom", frame_stamp)) << k;
+    EXPECT_TRUE(fixture.find("odom", "base_link", frame_stamp)) << k;
+    EXPECT_FALSE(fixture.find("odom", "base_link", frame_stamp + kToleranceNs)) << k;
+  }
+  EXPECT_EQ(fixture.count("map", "odom"), static_cast<size_t>(kN));
+  EXPECT_EQ(fixture.count("odom", "base_link"), static_cast<size_t>(kN));
+}
+
+TEST(LocalizationPublisher, MapOdomIsPostDatedInExternalOdom) {
+  LocalizationPublisherParams params;
+  params.tf_mode = TfMode::EXTERNAL_ODOM;
+  params.map_odom_transform_tolerance = kTolerance;
+  Fixture fixture(params, "publisher_tol_external");
+  auto fake_node = std::make_shared<rclcpp::Node>("fake_odom_tol");
+  fixture.executor_.add_node(fake_node);
+  tf2_ros::TransformBroadcaster fake(fake_node);
+  ASSERT_TRUE(fixture.spin_until([&] {return fake_node->count_subscribers("/tf") >= 2;}));
+  fixture.wait_for_discovery(2);
+  constexpr int kN = 3;
+  for (int k = 0; k < kN; ++k) {
+    const auto frame = make_frame(k, 0.0);
+    geometry_msgs::msg::TransformStamped t;
+    t.header.frame_id = "odom";
+    t.child_frame_id = "base_link";
+    t.header.stamp = to_msg(frame.stamp);
+    t.transform.rotation.w = 1.0;
+    fake.sendTransform(t);
+    const tf2::TimePoint tp(std::chrono::nanoseconds(key(t.header.stamp)));
+    ASSERT_TRUE(fixture.spin_until([&] {
+        return fixture.publisher->tf_buffer()->canTransform("odom", "base_link", tp);
+      }))
+      << "frame " << k;
+    fixture.feed(frame);
+  }
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.poses.size() >= kN && fixture.odometries.size() >= kN &&
+             fixture.statuses.size() >= kN && fixture.count("map", "odom") >= kN;
+    }));
+  for (int k = 0; k < kN; ++k) {
+    const int64_t frame_stamp = key(to_msg(kStart + k * kDt));
+    EXPECT_EQ(key(fixture.poses[k].header.stamp), frame_stamp) << k;
+    EXPECT_EQ(key(fixture.odometries[k].header.stamp), frame_stamp) << k;
+    EXPECT_EQ(key(fixture.statuses[k].header.stamp), frame_stamp) << k;
+    EXPECT_TRUE(fixture.find("map", "odom", frame_stamp + kToleranceNs)) << k;
+    EXPECT_FALSE(fixture.find("map", "odom", frame_stamp)) << k;
+    // The odom->base of the other publisher is not touched
+    EXPECT_TRUE(fixture.find("odom", "base_link", frame_stamp)) << k;
+  }
+  EXPECT_EQ(fixture.count("odom", "base_link"), static_cast<size_t>(kN));
+  fixture.executor_.remove_node(fake_node);
+}
+
+// Default 0: map->odom has the frame stamp, as before the key existed.
+TEST(LocalizationPublisher, MapOdomHasTheFrameStampByDefault) {
+  Fixture fixture(LocalizationPublisherParams(), "publisher_tol_default");
+  fixture.wait_for_discovery(1);
+  for (int k = 0; k < 3; ++k) {
+    fixture.feed(make_frame(k, 0.0));
+  }
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.poses.size() >= 3 && fixture.count("map", "odom") >= 3 &&
+             fixture.count("odom", "base_link") >= 3;
+    }));
+  for (int k = 0; k < 3; ++k) {
+    const int64_t frame_stamp = key(to_msg(kStart + k * kDt));
+    EXPECT_TRUE(fixture.find("map", "odom", frame_stamp)) << k;
+    EXPECT_TRUE(fixture.find("odom", "base_link", frame_stamp)) << k;
+  }
+}
+
+TEST(LocalizationPublisher, InvalidMapOdomToleranceIsRejected) {
+  auto node = std::make_shared<rclcpp::Node>("publisher_tol_invalid");
+  for (const double bad : {-0.1, -1e-9, std::numeric_limits<double>::quiet_NaN(),
+      std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()})
+  {
+    LocalizationPublisherParams params;
+    params.map_odom_transform_tolerance = bad;
+    EXPECT_THROW(LocalizationPublisher(*node, params), std::invalid_argument) << bad;
+  }
+  LocalizationPublisherParams edge;
+  edge.map_odom_transform_tolerance = 0.0;
+  EXPECT_NO_THROW(LocalizationPublisher(*node, edge));
+  edge.map_odom_transform_tolerance = 1e-9;
+  EXPECT_NO_THROW(LocalizationPublisher(*node, edge));
+}
+
+TEST(LocalizationPublisher, MapOdomToleranceIsReadFromTheConfig) {
+  const auto config_for = [](const std::string & name, const std::string & section) {
+      const std::string path = testing::TempDir() + name;
+      std::ofstream(path) << "{\"localization_ros\": {" << section << "}}";
+      return glim::Config(path);
+    };
+  EXPECT_EQ(glim_localization_ros2::read_publisher_params(
+      config_for("tolerance_default.json", "")).map_odom_transform_tolerance, 0.0);
+  EXPECT_EQ(glim_localization_ros2::read_publisher_params(
+      config_for("tolerance_set.json", "\"map_odom_transform_tolerance\": 1.5"))
+    .map_odom_transform_tolerance, 1.5);
+  // The range is checked when the config is read (R2 configure), not only in the constructor
+  EXPECT_THROW(
+    glim_localization_ros2::read_publisher_params(
+      config_for("tolerance_negative.json", "\"map_odom_transform_tolerance\": -0.5")),
+    std::invalid_argument);
+}
