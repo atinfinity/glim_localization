@@ -294,10 +294,9 @@ def test_bad_view_options_exit_2(replay):
         assert error.value.code == 2, extra
 
 
-def count_pixels(path, color, index=0):
-    image = Image.open(path)
-    image.seek(index)
-    rgb = np.asarray(image.convert("RGB"))
+def count_pixels(path, color, top=0):
+    """Pixels of an exact color from row top on (the plot starts below the 64 px header at --scale 1)."""
+    rgb = np.asarray(Image.open(path).convert("RGB"))[top:]
     return int((rgb == np.array(ImageColor.getrgb(color))).all(axis=2).sum())
 
 
@@ -316,7 +315,7 @@ def test_default_render_draws_height_colors_and_the_default_scan_color(replay):
     out = replay / "default.gif"
     assert render_demo.main(args(replay, out, "--max-frames", "1")) == 0
     assert count_pixels(out, render_demo.SCAN_COLOR) > 0
-    assert sum(count_pixels(out, c) for c in render_demo.HEIGHT_COLORS) > 0
+    assert sum(count_pixels(out, c, top=64) for c in render_demo.HEIGHT_COLORS) > 0  # not the header key
 
 
 def test_default_palette_does_not_change_with_the_new_options():
