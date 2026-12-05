@@ -2725,8 +2725,9 @@ TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactl
     }
     EXPECT_EQ(sum, classes.h) << "seed " << seed << ": every frame of H is in exactly one class";
     // The pass line of the plan is C6 == 0. It is not met: every C6 frame is a pose with no last pose in the module (the first pose after
-    // a reset applied at an earlier frame), which the classes of the plan have no place for. Pinned to exactly that, so a C6 frame with a real
-    // hold (an oracle bug) still fails here.
+    // a reset applied at an earlier frame), which the classes of the plan have no place for. This and the two checks against the probe
+    // oracle below guard the classifier's own consistency only: the probe oracle and the classes read one hold measure, so they hold by
+    // construction and do not detect a fault in the module or in the oracle.
     EXPECT_EQ(classes.c[6], classes.c6_without_prior_pose) << "seed " << seed << ": an oracle bug, first at " << classes.first_c6;
     total.c6_without_prior_pose += classes.c6_without_prior_pose;
     EXPECT_EQ(stream.run.odometry->hold_check_trips(), 0u) << "seed " << seed;  // Nothing is checked with the policy off
