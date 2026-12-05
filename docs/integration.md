@@ -1,6 +1,6 @@
 # Integration with navigation stacks and EKFs
 
-What has been checked about using `~/pose`, `~/odometry` and the TF of the R2 node (and the R1 extension, which shares the publisher) in a navigation or filtering stack, and what has not.
+What has been checked about using `~/pose`, `~/odometry` and the TF of the R2 node in the modes named below (and the R1 extension, which shares the publisher) in a navigation or filtering stack, and what has not.
 
 > [!WARNING]
 > **Verified on synthetic data only, with two narrow probes.** The EKF is robot_localization 3.8.4 `ekf_node`. The navigation side is the tf2 lookup patterns of Nav2 Jazzy (c704655), run through the real `tf2_ros` classes in a test executable. **Nav2 itself was not run** (the costmap smoke is not done). Nothing here says that a robot navigates with this package.
@@ -35,10 +35,10 @@ Measured (Docker arm64, 12 s bag at rate 1.0, window 5.00 to 12.00 s, three iden
 The filters accept the covariances of the example: with a zero covariance, `ekf_node` clamps the variance and reports it in `/diagnostics`, which the test checks. The estimate follows the ground truth with a margin, but this is a check that the interface works, not a statement about EKF accuracy or tuning.
 
 > [!IMPORTANT]
-> **A twist with an unknown frame is dropped silently.** robot_localization ignores the twist of `~/odometry`, without any diagnostics, when its `child_frame_id` differs from the filter's `base_link_frame` and no TF connects the two frames. The filter then fuses the pose only. In the test, with a wrong child frame the output of `ekf_odometry` became number for number the same as that of `ekf_pose`, and only a check on the output twist variance showed it. Keep `child_frame_id` of `~/odometry` equal to the `base_link_frame` of the filter, or provide the TF.
+> **A twist with an unknown frame is dropped.** robot_localization ignores the twist of `~/odometry`, with no `/diagnostics` status saying so (the log of `ekf_node` was not checked), when its `child_frame_id` differs from the filter's `base_link_frame` and no TF connects the two frames. The filter then fuses the pose only. In a mutant run of the test (not committed) with a wrong child frame, the output of `ekf_odometry` became number for number the same as that of `ekf_pose`; the test now checks the output twist variance (E6), which catches it. The `child_frame_id` of `~/odometry` is set by `localization_ros.base_frame_id`: keep it equal to the `base_link_frame` of the filter, or provide the TF.
 
 > [!NOTE]
-> `~/pose` and the pose and twist of `~/odometry` come from one estimator, so they are **not independent measurements**. Fusing both in one filter is acceptable in the tested setup, but the filter counts the same information twice and its output covariance is then optimistic. Choose one input, or inflate the covariances, if that matters.
+> `~/pose` and the pose and twist of `~/odometry` come from one estimator, so they are **not independent measurements**. Each tested filter reads one input (`ekf_odometry` fuses the pose and twist of one message); fusing both topics in one filter was **not tested**. It would count the same information twice, so its output covariance is expected to be optimistic (not measured).
 
 ## Tested: tf2 lookups of a navigation stack
 
@@ -47,7 +47,7 @@ The filters accept the covariances of the example: with a zero covariance, `ekf_
 - `tf2_ros::Buffer::transform` of an identity pose in the base frame to `map` at time 0, as `getCurrentPose` does (0.3 s timeout, 20 Hz);
 - `tf2_ros::MessageFilter<PointStamped>` with target frame `map`, `setTolerance(0.05)` and a 0.3 s timeout, one message per `/points` stamp, as a costmap sensor source does.
 
-Measured (Docker amd64, F = 0.1 s frame period; CI on both architectures gave the same numbers within the ranges noted in the entry):
+Measured (Docker amd64, F = 0.1 s frame period; CI on both architectures gave close numbers; for example the median wait at tolerance 0 was 0.1204 s on amd64 and 0.1135 s on arm64, see the entry):
 
 | Quantity | Tolerance 0 | Tolerance 1.0 |
 | --- | --- | --- |
@@ -68,5 +68,6 @@ With the tolerance, a lookup at time 0 returns the pose at the newest `odom->bas
 - Real data and real robots; the tests use the synthetic bag only.
 - UKF, `navsat_transform`, IMU or wheel inputs to the EKF, `smooth_lagged_data`, `two_d_mode`, and EKF tuning or accuracy.
 - The EKF publishing TF (`publish_tf` is `false` in both filters).
+- `tf_mode: internal_odom`: the tf2 probe ran only `external_odom` and the EKF test only `none`; `publish_odometry_imu` under the probe is a follow-up.
 - R1 (the extension): the publisher is shared, but the EKF and tf2 tests ran with R2 only.
 - Other distributions than Jazzy, and other robot_localization versions.

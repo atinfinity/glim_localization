@@ -4,7 +4,7 @@
 - **Decisions**:
   - Wording: "verified with robot_localization 3.8.4 `ekf_node` and with the tf2 lookup patterns of Nav2 Jazzy (c704655), on synthetic data"; "Nav2 itself not run", because the costmap smoke (PR D of the plan) is not done.
   - The silent drop of the `~/odometry` twist (child frame differing from the filter's `base_link_frame`, no TF) is documented as found by the EKF test mutant, together with the advice to match the frames.
-  - Fusing `~/pose` and `~/odometry` from one estimator is called acceptable in the tested setup but not independent.
+  - Fusing `~/pose` and `~/odometry` in one filter is stated as not tested; the two come from one estimator, so double counting and an optimistic covariance are expected, not measured.
   - The `map_odom_transform_tolerance` recommendation for the IMU-rate output stays in `ros2.md`; `integration.md` links to it.
 - **Verification**: every number in `integration.md` is copied from the [EKF](2026-12-05-ekf-robot-localization.md) and [tf2 consumer probe](2026-12-05-tf-consumer-probe.md) entries or from the two YAML files; relative links of the changed files were checked with a script. No build or test was run.
 - **Open**: the costmap smoke (Nav2 itself), real data, and the not-tested list in `integration.md`.
