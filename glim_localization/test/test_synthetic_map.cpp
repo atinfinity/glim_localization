@@ -120,7 +120,7 @@ SyntheticMapParams asymmetric_params() {
 // The structure is checked per component on the scene without noise, and the noisy scene by its count and its sums.
 // The generator draws the noise x, y, z in a fixed order (it once relied on the unspecified order of function
 // arguments, which GCC reverses between amd64 and arm64), so the noisy sums are the same on both. The noisy sums
-// were recorded on arm64 and carry a relative tolerance of 1e-9 for the summation order.
+// were recorded on arm64; digest() adds in one sequential order, so the tolerance only covers the recorded decimals.
 TEST(SyntheticSceneTest, SymmetricSceneIsUnchanged) {
   const Digest points = digest(make_synthetic_world_points(noise_free(replay_map_params())));
   const Digest boxes = digest(make_scene_boxes(replay_map_params()));
@@ -141,13 +141,20 @@ TEST(SyntheticSceneTest, SymmetricSceneIsUnchanged) {
   EXPECT_EQ(noisy.count, 44264u);
   EXPECT_NEAR(noisy.sum.y(), 1876.815445, 1e-5);
   EXPECT_NEAR(noisy.sum_sq.y(), 629133.619723, 1e-5);
-  EXPECT_NEAR(noisy.sum.x(), 893977.212478, 893977.212478 * 1e-9);
-  EXPECT_NEAR(noisy.sum.z(), 35203.526263, 35203.526263 * 1e-9);
+  EXPECT_NEAR(noisy.sum.x(), 893977.212478, 1e-5 + 1e-12 * 893977.212478);
+  EXPECT_NEAR(noisy.sum.z(), 35203.526263, 1e-5 + 1e-12 * 35203.526263);
   EXPECT_EQ(default_noisy.count, 48832u);
   EXPECT_NEAR(default_noisy.sum.y(), -1115.495792, 1e-5);
   EXPECT_NEAR(default_noisy.sum_sq.y(), 689421.842397, 1e-5);
-  EXPECT_NEAR(default_noisy.sum.x(), 1702744.978930, 1702744.978930 * 1e-9);
-  EXPECT_NEAR(default_noisy.sum.z(), 30557.360711, 30557.360711 * 1e-9);
+  EXPECT_NEAR(default_noisy.sum.x(), 1702744.978930, 1e-5 + 1e-12 * 1702744.978930);
+  EXPECT_NEAR(default_noisy.sum.z(), 30557.360711, 1e-5 + 1e-12 * 30557.360711);
+}
+
+// The noisy asymmetric scene, recorded on arm64 at the generator before the fixed draw order (the same bytes after it)
+TEST(SyntheticSceneTest, AsymmetricNoisySums) {
+  const Digest noisy = digest(make_synthetic_world_points(asymmetric_params()));
+  EXPECT_EQ(noisy.count, 67098u);
+  expect_components(noisy.sum, Eigen::Vector3d(1335600.317076, -91727.042067, 47573.951953), 1e-5, "noisy.sum");
 }
 
 // Side walls at y = +5 and -8, none at y = -5 (the symmetric corridor's wall)

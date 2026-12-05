@@ -1050,6 +1050,23 @@ protected:
 };
 
 // Braking through the gap: the constant velocity overshoots, and the velocity it restarts with is too high
+// The noise of make_trajectory_imu draws x, y, z in a fixed order (recorded on arm64): a reorder moves these sums
+TEST(WheelTrajectoryImuTest, NoiseKeepsItsDrawOrder) {
+  const auto imu = make_trajectory_imu(turning_T_world_imu, 0.0, 12.0);
+  Eigen::Vector3d acc = Eigen::Vector3d::Zero(), gyro = Eigen::Vector3d::Zero();
+  for (const auto& s : imu) {
+    acc += s.linear_acc;
+    gyro += s.angular_vel;
+  }
+  const Eigen::Vector3d expected_acc(-0.038615, 1924.356746, 11781.930979);
+  const Eigen::Vector3d expected_gyro(0.083291, -0.036470, 960.742027);
+  ASSERT_EQ(imu.size(), 1201u);
+  for (int i = 0; i < 3; i++) {
+    EXPECT_NEAR(acc[i], expected_acc[i], 1e-5 + 1e-12 * std::abs(expected_acc[i])) << "acc[" << i << "]";
+    EXPECT_NEAR(gyro[i], expected_gyro[i], 1e-5 + 1e-12 * std::abs(expected_gyro[i])) << "gyro[" << i << "]";
+  }
+}
+
 TEST_F(WheelGapResetTest, ExtrapolatesWithTheWheelsWhileBraking) {
   const Trajectory trajectory = braking_T_world_imu;
   const WheelSamples wheel = make_trajectory_wheel(trajectory, kGapStartTime - 0.2, kGapEndTime + 0.05, test_T_imu_base());

@@ -37,6 +37,44 @@ TEST_F(SyntheticSensorTest, TrajectoryStartsAtRest) {
   EXPECT_NEAR(synthetic_T_world_imu(12.0).translation().x() - synthetic_T_world_imu(0.0).translation().x(), 20.0, 1e-9);
 }
 
+namespace {
+void expect_sum(const Eigen::Vector3d& actual, const Eigen::Vector3d& expected, const char* name) {
+  for (int i = 0; i < 3; i++) {
+    EXPECT_NEAR(actual[i], expected[i], 1e-5 + 1e-12 * std::abs(expected[i])) << name << "[" << i << "]";
+  }
+}
+}  // namespace
+
+// The noisy streams, recorded on arm64 at the generators before the fixed draw order (the same bytes after it).
+// A reordered draw or a changed number of draws moves these sums.
+TEST_F(SyntheticSensorTest, NoisyStreamsKeepTheirDraws) {
+  const auto imu = make_synthetic_imu(0.0, 12.0);
+  ASSERT_EQ(imu.size(), 1201u);
+  Eigen::Vector3d acc = Eigen::Vector3d::Zero(), gyro = Eigen::Vector3d::Zero();
+  for (const auto& s : imu) {
+    acc += s.linear_acc;
+    gyro += s.angular_vel;
+  }
+  expect_sum(acc, Eigen::Vector3d(280.782925, 97.687839, 11804.040666), "imu acc");
+  expect_sum(gyro, Eigen::Vector3d(3.576475, -5.131754, 57.597957), "imu gyro");
+
+  // A zero-sigma channel draws nothing, so the noisy channel after it keeps its stream (linear 0, angular noisy)
+  for (const bool linear_noisy : {false, true}) {
+    SyntheticWheelParams params;
+    params.linear_noise = linear_noisy ? 0.1 : 0.0;
+    params.angular_noise = 0.01;
+    const auto wheel = make_synthetic_wheel(0.0, 12.0, params);
+    ASSERT_EQ(wheel.size(), 601u);
+    Eigen::Vector3d linear = Eigen::Vector3d::Zero(), angular = Eigen::Vector3d::Zero();
+    for (const auto& s : wheel) {
+      linear += s.linear;
+      angular += s.angular;
+    }
+    expect_sum(linear, linear_noisy ? Eigen::Vector3d(1085.917267, 11.515166, -4.824627) : Eigen::Vector3d(1091.496629, 12.083358, -4.223352), "wheel linear");
+    expect_sum(angular, linear_noisy ? Eigen::Vector3d(0.178310, -1.940580, 28.414462) : Eigen::Vector3d(0.185815, -1.832126, 27.988607), "wheel angular");
+  }
+}
+
 TEST_F(SyntheticSensorTest, NoiselessWheelTwistIntegratesToTruth) {
   // Integrating the twist of the base frame (constant over each 1 ms step) must reproduce its motion
   SyntheticWheelParams params;
