@@ -17,7 +17,7 @@ ros2 launch glim_localization_ros2 localization_r1.launch.py map_path:=/ws/out/m
 
 | Argument | R2 `localization.launch.py` | R1 `localization_r1.launch.py` |
 | --- | --- | --- |
-| `params_file` | `config/localization.param.yaml` (every node parameter, with comments) | `config/localization_r1.param.yaml` (the GLIM node's parameters, with comments) |
+| `params_file` | `config/localization.param.yaml` (every node parameter, with comments); `config/localization_live.param.yaml` for a live sensor ([Bounded latency](#bounded-latency)) | `config/localization_r1.param.yaml` (the GLIM node's parameters, with comments) |
 | `config_path` | empty: the value in `params_file` (`config/r2`; relative: from the package share) | `share/glim_localization_ros2/config/r1` (relative: from the current directory) |
 | `map_path` | empty: the value in `params_file`, then the JSON config | empty: the JSON config; otherwise a temporary copy of the config with this map in the odometry config that `config.json` names (removed when the launch ends normally) |
 | `use_sim_time` | `false` | `false` |
@@ -70,7 +70,7 @@ ROS parameters:
 | `map_path` | (empty) | GLIM dump or compiled map; overrides `odometry_estimation.map_path` |
 | `max_init_pose_delay` | 0.2 | Largest accepted delay [s] of a stamped initial pose behind the last input frame. Both are frame time (cloud header + `glim_ros.points_time_offset`) |
 | `max_init_pose_lead` | 10.0 | A stamped initial pose more than this [s] ahead of the newest point cloud is rejected: the clocks differ, or no point cloud was accepted for that long (also after a LiDAR outage). Stamp 0 applies at the next frame and is always accepted. After a backward step of the sensor clock the node rejects the rewound data until it is deactivated and activated again |
-| `max_queued_frames` | 0 (no bound) | Frames waiting for the odometry (its input queue plus the frame in progress) at which a new frame is dropped; IMU samples are never dropped. With 0 the node warns at 10 queued frames. When saturated, the latency is about the bound times the processing time of a frame; frames waiting for IMU data count too. Use 5 for live use; slow CI runners and faster-than-real-time playback would drop frames at a low bound |
+| `max_queued_frames` | 0 (no bound) | Frames waiting for the odometry (its input queue plus the frame in progress) at which a new frame is dropped; IMU samples are never dropped. With 0 the node warns at 10 queued frames. When saturated, the latency is about the bound times the processing time of a frame; frames waiting for IMU data count too. `config/localization_live.param.yaml` sets 5 for live use ([Bounded latency](#bounded-latency)); slow CI runners and faster-than-real-time playback would drop frames at a low bound |
 | `autostart` | false (`true` in the launch file) | Configure and activate once the node spins; a failed step is logged and leaves the node in the state it reached |
 
 Everything else comes from the JSON files: input topics, QoS and time offsets from `glim_ros` in `config_ros.json` (default `/points` and `/imu`), the publisher settings from `localization_ros`, and the odometry settings from `config/r1/config_odometry_localization_cpu.json`. `config/r2/config.json` refers to the `r1` files, so copy the whole `config` directory to customize it.
@@ -158,6 +158,27 @@ Gravity (9.81), the largest gap between samples (0.05 s) and the buffer (2 s) ar
 > [!NOTE]
 > Tested on synthetic data only ([progress entry](progress/2026-12-05-odometry-imu-topic.md)).
 
+## Bounded latency
+
+By default (`max_queued_frames: 0`) the R2 node queues every frame. When a frame takes longer than the LiDAR period, the frames behind it wait, and every pose after it comes out that much late until the odometry catches up. `config/localization_live.param.yaml` is `config/localization.param.yaml` with `max_queued_frames: 5`; a test keeps the two files identical otherwise. Use it for a live sensor:
+
+```bash
+ros2 launch glim_localization_ros2 localization.launch.py map_path:=/ws/out/map \
+  params_file:=$(ros2 pkg prefix glim_localization_ros2)/share/glim_localization_ros2/config/localization_live.param.yaml
+```
+
+With the bound, a saturated node runs about the bound times the processing time of a frame behind, instead of a delay that grows for as long as the odometry is slower than the sensor. The cost is dropped frames:
+- The incoming frame is dropped, not the oldest one (GLIM's queue cannot be popped from outside). IMU samples are kept, so a drop is not an IMU gap.
+- Poses are further apart while frames are dropped.
+- Frames waiting for IMU data count toward the bound.
+- Drops over a span longer than `max_init_pose_delay` can make `~/relocalize` fail: the estimate it restarts from is then too old.
+
+Keep 0 (the default file) for faster-than-real-time playback, offline evaluation and the tests: there the odometry falls behind on purpose, and a bound would change the result with the speed of the host.
+
+5 is a starting point, not a tuned value: about 0.5 s of frames at 10 Hz (a bound of 1 already drops a frame that arrives while one is in progress). No run with the bound at 5 on real data exists. The numbers behind it: the node at 1x on a 10 Hz OS1-128 sample spent 77 to 81 ms of CPU per scan with a latency median of 42 to 44 ms and a maximum of 95 to 125 ms ([entry](progress/2026-12-04-os1-128-real-signals.md)), so the queue stays far below 5 there; the replay of another OS1-128 recording had a mean of 93.4 ms, a p99 of 1600 ms and a maximum of 2525 ms per frame ([PROGRESS](PROGRESS.md)), so one such frame queues about 25 frames without a bound, against about 0.5 s of delay with the bound at 5. Tune it on your hardware from `pose_age` of `~/status`, `pose_age_max` of `/diagnostics` and the `input backlog: dropped` warning in the log (the count of dropped frames is also in the summary at deactivate).
+
+R2 only: in R1, `glim_rosnode` owns the subscription and the queue, GLIM is not modified, and the extension cannot drop input; `config/localization_r1.param.yaml` has no such key.
+
 ## Post-dating map->odom
 
 `map_odom_transform_tolerance` in `localization_ros` (seconds, default `0`) is added to the stamp of the `map->odom` transform, and to nothing else: not to `odom->base_link`, `~/pose`, `~/odometry`, `~/status` or any other message. It applies in `internal_odom` and `external_odom`, the two modes that publish `map->odom`; with `tf_mode` `none` it does nothing. No mode publishes `map->base_link` itself. The value must be finite and not negative, otherwise the start fails with an error (R2: at configure). At `0` the output is the same as before the key existed.
@@ -166,7 +187,7 @@ Why: `map->odom` carries the stamp of its frame but reaches TF only after the pr
 
 The cost: every correction is attributed to a time later by the tolerance, so a jump of the correction shows up that much late in a lookup at a past stamp. TF does not report a localizer that stops, with or without the tolerance (in LOST, `map->odom` is no longer published, so this is the case there too). A lookup at time 0 (the latest common time, as Nav2's `getCurrentPose` does) does not fail on age at first: `map->base` follows `odom->base` until the last stamp plus the tolerance, then stays at that time without an error. It fails only once the consumer's TF buffer has dropped `odom->base` at that time, after its cache time (10 s by default), with the tolerance or without it. A lookup at a given stamp (a message filter, for example) succeeds up to the last stamp plus the tolerance and fails after it. A stopped localizer is seen in `~/status`.
 
-The tolerance must exceed the processing delay plus one LiDAR period. No value is measured or recommended here; read the delay from `processing_time` of `~/status` on your hardware and choose from it.
+The tolerance must exceed the delay of a pose plus one LiDAR period. No value is measured or recommended here; read the delay from `pose_age` of `~/status` and `pose_age_max` of `/diagnostics` on your hardware (the largest age plus one LiDAR period) and choose from it. `processing_time` alone misses the wait in the input queue. The age is meaningless when the stamps and the node clock differ (a bag played without `--clock`, `glim_rosbag`).
 
 Example (syntax only, not a recommendation):
 
