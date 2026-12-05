@@ -731,9 +731,11 @@ def render(args):
         # Height key on the title line: one swatch per level, from the ground cut to z_high (the floor
         # below the cut is gray, in the legend)
         z_low, z_high = view.z_range
-        bar_right, bar_w, bar_h = width_px - pad_px - 30, 96, 8
-        text(-(pad_px + 30 + bar_w + 4), 18, f"map height  {z_low:g} m", ha="right", fontsize=9.4)
-        text(-pad_px, 18, f"{z_high:g} m", ha="right", fontsize=9.4)
+        high_label = f"{z_high:g} m"
+        high_w = 30 if len(high_label) <= 5 else 8 * len(high_label) - 4  # room for the top value, also when it has two digits
+        bar_right, bar_w, bar_h = width_px - pad_px - high_w, 96, 8
+        text(-(pad_px + high_w + bar_w + 4), 18, f"map height  {z_low:g} m", ha="right", fontsize=9.4)
+        text(-pad_px, 18, high_label, ha="right", fontsize=9.4)
         step = bar_w / HEIGHT_LEVELS
         for k, color in enumerate(HEIGHT_COLORS):
             x0 = bar_right - bar_w + k * step
