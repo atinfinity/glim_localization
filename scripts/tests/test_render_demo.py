@@ -300,12 +300,13 @@ def count_pixels(path, color, top=0):
     return int((rgb == np.array(ImageColor.getrgb(color))).all(axis=2).sum())
 
 
-def test_scan_color_and_size_change_the_drawn_scan(replay):
+@pytest.mark.parametrize("view", ["oblique", "top"])
+def test_scan_color_and_size_change_the_drawn_scan(replay, view):
     color = "#d500f9"
     sizes = {}
     for size in ("1", "2"):
-        out = replay / f"size{size}.gif"
-        assert render_demo.main(args(replay, out, "--scan-color", color, "--scan-size", size, "--max-frames", "1", "--scale", "2")) == 0
+        out = replay / f"size{size}_{view}.gif"
+        assert render_demo.main(args(replay, out, "--view", view, "--scan-color", color, "--scan-size", size, "--max-frames", "1", "--scale", "2")) == 0
         sizes[size] = count_pixels(out, color)
     assert sizes["1"] > 0
     assert sizes["2"] > 1.1 * sizes["1"]
