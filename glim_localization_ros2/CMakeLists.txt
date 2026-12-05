@@ -171,6 +171,12 @@ if(BUILD_TESTING)
   target_link_libraries(test_wheel_odom_input Eigen3::Eigen ${nav_msgs_TARGETS})
   target_include_directories(test_wheel_odom_input PRIVATE include)
 
+  # No node: the live parameter file differs from the default one only in max_queued_frames. Through the
+  # isolated runner like the other Python tests (scripts/test_colcon.sh lists only gtests as no_ros_tests).
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_param_files test/test_param_files.py RUNNER "${ros_isolated_runner}"
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+
   # Test-only: the consumer of map->odom of test_r2_tf_consumer (a tf2 buffer, a time-0 lookup and a message
   # filter, next to the R2 node). Installed with the package so that the launch test finds it like the node.
   find_package(tf2_geometry_msgs REQUIRED)
