@@ -90,11 +90,15 @@ public:
   std::function<void(const glim::PreprocessedFrame::Ptr&)> frame_hook;
 
   void insert_imu(double stamp, const Eigen::Vector3d& acc, const Eigen::Vector3d& gyro) override {
+    const auto forward = [&](double s) {
+      fed_stamps.push_back(s);
+      OdometryEstimationLocalizationCPU::insert_imu(s, acc, gyro);
+    };
     if (!imu_hook) {
-      OdometryEstimationLocalizationCPU::insert_imu(stamp, acc, gyro);
+      forward(stamp);
       return;
     }
-    imu_hook(stamp, [&](double s) { OdometryEstimationLocalizationCPU::insert_imu(s, acc, gyro); });
+    imu_hook(stamp, forward);
   }
 
   glim::EstimationFrame::ConstPtr insert_frame(const glim::PreprocessedFrame::Ptr& original, std::vector<glim::EstimationFrame::ConstPtr>& marginalized) override {
@@ -126,8 +130,16 @@ public:
       const auto& queue = imu_integration->imu_data_in_queue();
       covered = !queue.empty() && queue.back()[0] >= frame->scan_end_time - 1e-6;
     }
+    // The stream model: the hold from the IMU stamps that were fed, not from the module's queue (see classify_frame)
+    const double model_hold = stream_model_hold(frame->stamp);
     const auto result = OdometryEstimationLocalizationCPU::insert_frame(frame, marginalized);
-    if (result && hold && status().reset_count == resets_before) {  // A pose was integrated from the last pose
+    const bool reset_changed = status().reset_count != resets_before;
+    bool oracle_flagged = false;  // The probe oracle below saw a hold above the limit integrated from the last pose
+    if (result && hold && !reset_changed) {  // A pose was integrated from the last pose
+      oracle_flagged = *hold > kModelMaxImuGap + 1e-6;
+      if (oracle_flagged) {
+        (covered ? classes.oracle_flags_covered : classes.oracle_flags_uncovered)++;
+      }
       if (covered) {
         max_hold = std::max(max_hold, *hold);
         covered_integrations++;
@@ -143,8 +155,45 @@ public:
         }
       }
     }
+    if (oracle_flagged && !(model_hold > kModelMaxImuGap + 1e-6)) {
+      (covered ? classes.outside_h_covered : classes.outside_h_uncovered)++;  // The oracle flags it, the stream model does not
+    }
+    if (model_hold > kModelMaxImuGap + 1e-6) {
+      classify_frame(frame->stamp, hold, covered, reset_changed, result != nullptr, oracle_flagged);
+    }
+    if (result) {
+      model_last_pose = frame->stamp;
+    }
+    classes.frames++;
+    if (!first_lost_frame_stamp && status().state == LocalizationState::LOST) {
+      first_lost_frame_stamp = frame->stamp;
+    }
     return result;
   }
+
+  /// Test-only model of the stream (item 5 of the plan on #8). The module's policy is off, so the odometry integrates across holes.
+  /// H is the set of frames where the model says a hold above max_imu_gap was integrated: the largest interval between the model's last
+  /// pose and the frame stamp over the IMU stamps fed to the module (resets are ignored). It never reads the module's queue.
+  /// Each frame of H goes to the first class that matches:
+  ///   C1 no pose returned, C2 a pose with a changed reset_count (not integrated from the last pose),
+  ///   C3 the hold on upstream's real queue is at most max_imu_gap + 1e-6 (the stream and the queue differ),
+  ///   C4 uncovered (the queue ends before the scan end), real hold above the limit,
+  ///   C5 covered, real hold above the limit, flagged by the probe oracle below, C6 everything else (an oracle bug).
+  struct HoldClasses {
+    int frames = 0;      ///< Frames that reached insert_frame
+    int h = 0;           ///< Frames of H
+    int c[7] = {};       ///< c[1] to c[6]
+    int oracle_flags_covered = 0;    ///< Integrations above the limit the probe oracle recorded, counted where it records them
+    int oracle_flags_uncovered = 0;
+    int outside_h_covered = 0;       ///< Of those, the frames that are not in H
+    int outside_h_uncovered = 0;
+    int c6_without_prior_pose = 0;  ///< Frames of C6 with no real hold at all: the module had no last pose to integrate from
+    std::string first_c6;  ///< The first frame of C6
+  };
+  HoldClasses classes;
+  std::vector<double> fed_stamps;
+  std::optional<double> model_last_pose;
+  std::optional<double> first_lost_frame_stamp;  ///< Stamp of the first frame that found the odometry LOST
 
   double max_hold = 0.0;  ///< The longest hold upstream integrated across, over the poses published so far (covered integrations only)
   int covered_integrations = 0;
@@ -152,6 +201,48 @@ public:
   double max_uncovered_hold = 0.0;  ///< The longest hold over the uncovered integrations (also at most max_imu_gap)
   std::vector<double> uncovered_boundary_holds;  ///< Uncovered holds within 1e-6 of max_imu_gap (the tail ends exactly one interval before the frame)
   std::vector<double> boundary_holds;  ///< Covered holds within 1e-6 of max_imu_gap or above
+
+  static constexpr double kModelMaxImuGap = 0.05;
+
+  double stream_model_hold(double frame_stamp) const {
+    if (!model_last_pose || !(frame_stamp > *model_last_pose)) {
+      return 0.0;
+    }
+    double previous = *model_last_pose;
+    double largest = 0.0;
+    for (const double s : fed_stamps) {
+      if (s > *model_last_pose && s <= frame_stamp) {
+        largest = std::max(largest, s - previous);
+        previous = s;
+      }
+    }
+    return std::max(largest, frame_stamp - previous);
+  }
+
+  void classify_frame(double stamp, const std::optional<double>& real_hold, bool covered, bool reset_changed, bool pose, bool oracle_flagged) {
+    // real_hold is empty exactly when the module has no pose to integrate from (frames is empty): after a reset applied at an earlier frame
+    classes.h++;
+    int k = 6;
+    if (!pose) {
+      k = 1;
+    } else if (reset_changed) {
+      k = 2;
+    } else if (real_hold && *real_hold <= kModelMaxImuGap + 1e-6) {
+      k = 3;
+    } else if (oracle_flagged && !covered) {
+      k = 4;
+    } else if (oracle_flagged && covered) {
+      k = 5;
+    }
+    classes.c[k]++;
+    if (k == 6) {
+      classes.c6_without_prior_pose += real_hold ? 0 : 1;
+      if (classes.first_c6.empty()) {
+        classes.first_c6 = "frame " + std::to_string(stamp) + " s, real hold " + (real_hold ? std::to_string(*real_hold) : std::string("none")) + ", covered " + std::to_string(covered) +
+                           ", reset_count " + std::to_string(status().reset_count);
+      }
+    }
+  }
 
   std::vector<double> queue_stamps() const {
     std::vector<double> stamps;
@@ -269,6 +360,14 @@ protected:
   static void check_two_backward_steps(bool through_min_stamp, double t);
 
   static ProbeRun run_first_frame_before_restart(const ReplayDataset& dataset, double first, double restart, bool external_reset, double min_stamp);
+
+  struct RandomStream {
+    ProbeRun run;
+    bool two_old_frames = false;
+  };
+
+  /// One of the random streams (see ReplayRunnerRandomStreamsTest) with the given parameters
+  static RandomStream run_random_stream(const ReplayDataset& dataset, unsigned seed, const OdometryEstimationLocalizationCPU::Params& params);
 
   /// Writes a modified copy of the synthetic dataset and opens it
   static ReplayDataset make_variant(const std::string& name, const Variant& variant);
@@ -2494,6 +2593,65 @@ constexpr unsigned kMinTwoOldFramesPerCase = 2;
 static_assert((kRandomStreams - kForcedReplaySeedsAbove) / kRandomStreamChunks >= kMinTwoOldFramesPerCase,
               "every case has enough seeds that force two replays");
 
+ReplayRunnerTest::RandomStream ReplayRunnerTest::run_random_stream(const ReplayDataset& dataset, unsigned seed, const OdometryEstimationLocalizationCPU::Params& params) {
+  std::mt19937 rng(seed);
+  const auto uniform = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+  const int holes = static_cast<int>(rng() % 3);
+  std::vector<std::pair<double, double>> hole_list;
+  for (int h = 0; h < holes; h++) {
+    const double from = uniform(4.0, 4.6);
+    hole_list.emplace_back(from, from + uniform(0.02, 0.45));
+  }
+  const bool do_reset = rng() % 2 == 0;
+  const double reset_at = std::floor(uniform(4.0, 4.7) * 10.0) / 10.0;
+  const double min_stamp = reset_at - uniform(0.0, 1.0);
+  const bool replay = rng() % 2 == 0 || seed > kForcedReplaySeedsAbove;
+  const double replay_at = std::floor(uniform(4.1, 4.9) * 10.0) / 10.0;
+  const double age = uniform(0.02, 0.8);
+  // Drawn last, so the streams above keep their values: a second old frame after the first, with a reset between the two
+  const bool replay_twice = replay && (rng() % 2 == 0 || seed > kForcedReplaySeedsAbove);
+  const double replay2_at = replay_at + 0.1 * static_cast<double>(1 + rng() % 3);
+  const double age2 = uniform(0.02, 2.0);
+  const double mid_min_stamp = replay_at + 0.1 - uniform(0.0, 2.0);
+  auto mid_reset_done = std::make_shared<bool>(false);
+  auto second_replayed = std::make_shared<bool>(false);
+  auto reset_done = std::make_shared<bool>(false);
+  auto run = run_probe(
+    dataset,
+    [&](ProbeOdometry& o) {
+      o.imu_hook = [hole_list](double stamp, const Forward& forward) {
+        for (const auto& hole : hole_list) {
+          if (stamp > hole.first + 1e-9 && stamp < hole.second - 1e-9) {
+            return;
+          }
+        }
+        forward(stamp);
+      };
+      o.frame_hook = [=](const glim::PreprocessedFrame::Ptr& frame) {
+        if (replay && std::abs(frame->stamp - replay_at) < 1e-6) {
+          frame->stamp -= age;
+          frame->scan_end_time = frame->stamp;
+        } else if (replay_twice && std::abs(frame->stamp - replay2_at) < 1e-6) {
+          frame->stamp -= age2;
+          frame->scan_end_time = frame->stamp;
+          *second_replayed = true;
+        }
+      };
+    },
+    [&](ProbeOdometry& odometry, const ReplayFrameRecord& record) {
+      if (replay_twice && !*mid_reset_done && record.stamp_ns * 1e-9 > replay_at - 1e-6) {
+        *mid_reset_done = odometry.reset(synthetic_T_world_imu(replay_at + 0.1) * initial_error(), synthetic_v_world_imu(replay_at + 0.1), mid_min_stamp);
+      }
+      if (do_reset && !*reset_done && record.stamp_ns * 1e-9 > reset_at - 1e-6) {
+        *reset_done = odometry.reset(synthetic_T_world_imu(reset_at + 0.1) * initial_error(), synthetic_v_world_imu(reset_at + 0.1), min_stamp);
+      }
+    },
+    init_stamp_options(3.8),
+    params);
+  const bool two_old_frames = replay_twice && *mid_reset_done && *second_replayed;
+  return {std::move(run), two_old_frames};
+}
+
 class ReplayRunnerRandomStreamsTest : public ReplayRunnerTest, public testing::WithParamInterface<unsigned> {};
 
 TEST_P(ReplayRunnerRandomStreamsTest, RandomGapsResetsAndReplayedFramesNeverMakeUpstreamHoldAcrossAGap) {
@@ -2513,59 +2671,8 @@ TEST_P(ReplayRunnerRandomStreamsTest, RandomGapsResetsAndReplayedFramesNeverMake
   std::vector<double> boundary;
   std::vector<double> uncovered_boundary;
   for (unsigned seed = chunk == 0 ? kRandomStreamChunks : chunk; seed <= kRandomStreams; seed += kRandomStreamChunks) {
-    std::mt19937 rng(seed);
-    const auto uniform = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
-    const int holes = static_cast<int>(rng() % 3);
-    std::vector<std::pair<double, double>> hole_list;
-    for (int h = 0; h < holes; h++) {
-      const double from = uniform(4.0, 4.6);
-      hole_list.emplace_back(from, from + uniform(0.02, 0.45));
-    }
-    const bool do_reset = rng() % 2 == 0;
-    const double reset_at = std::floor(uniform(4.0, 4.7) * 10.0) / 10.0;
-    const double min_stamp = reset_at - uniform(0.0, 1.0);
-    const bool replay = rng() % 2 == 0 || seed > kForcedReplaySeedsAbove;
-    const double replay_at = std::floor(uniform(4.1, 4.9) * 10.0) / 10.0;
-    const double age = uniform(0.02, 0.8);
-    // Drawn last, so the streams above keep their values: a second old frame after the first, with a reset between the two
-    const bool replay_twice = replay && (rng() % 2 == 0 || seed > kForcedReplaySeedsAbove);
-    const double replay2_at = replay_at + 0.1 * static_cast<double>(1 + rng() % 3);
-    const double age2 = uniform(0.02, 2.0);
-    const double mid_min_stamp = replay_at + 0.1 - uniform(0.0, 2.0);
-    auto mid_reset_done = std::make_shared<bool>(false);
-    auto second_replayed = std::make_shared<bool>(false);
-    auto reset_done = std::make_shared<bool>(false);
-    const auto run = run_probe(
-      dataset,
-      [&](ProbeOdometry& o) {
-        o.imu_hook = [hole_list](double stamp, const Forward& forward) {
-          for (const auto& hole : hole_list) {
-            if (stamp > hole.first + 1e-9 && stamp < hole.second - 1e-9) {
-              return;
-            }
-          }
-          forward(stamp);
-        };
-        o.frame_hook = [=](const glim::PreprocessedFrame::Ptr& frame) {
-          if (replay && std::abs(frame->stamp - replay_at) < 1e-6) {
-            frame->stamp -= age;
-            frame->scan_end_time = frame->stamp;
-          } else if (replay_twice && std::abs(frame->stamp - replay2_at) < 1e-6) {
-            frame->stamp -= age2;
-            frame->scan_end_time = frame->stamp;
-            *second_replayed = true;
-          }
-        };
-      },
-      [&](ProbeOdometry& odometry, const ReplayFrameRecord& record) {
-        if (replay_twice && !*mid_reset_done && record.stamp_ns * 1e-9 > replay_at - 1e-6) {
-          *mid_reset_done = odometry.reset(synthetic_T_world_imu(replay_at + 0.1) * initial_error(), synthetic_v_world_imu(replay_at + 0.1), mid_min_stamp);
-        }
-        if (do_reset && !*reset_done && record.stamp_ns * 1e-9 > reset_at - 1e-6) {
-          *reset_done = odometry.reset(synthetic_T_world_imu(reset_at + 0.1) * initial_error(), synthetic_v_world_imu(reset_at + 0.1), min_stamp);
-        }
-      },
-      init_stamp_options(3.8));
+    const auto stream = run_random_stream(dataset, seed, perturbed_start_params());
+    const auto& run = stream.run;
     EXPECT_LE(run.odometry->max_hold, 0.05 + 1e-6) << "seed " << seed;
     EXPECT_LE(run.odometry->max_uncovered_hold, 0.05 + 1e-6) << "seed " << seed;  // An INCOMPLETE frame gets the hold check too
     EXPECT_EQ(run.odometry->hold_check_trips(), 0u) << "seed " << seed;
@@ -2576,7 +2683,7 @@ TEST_P(ReplayRunnerRandomStreamsTest, RandomGapsResetsAndReplayedFramesNeverMake
     max_uncovered = std::max(max_uncovered, run.odometry->max_uncovered_hold);
     boundary.insert(boundary.end(), run.odometry->boundary_holds.begin(), run.odometry->boundary_holds.end());
     uncovered_boundary.insert(uncovered_boundary.end(), run.odometry->uncovered_boundary_holds.begin(), run.odometry->uncovered_boundary_holds.end());
-    two_old_frames += replay_twice && *mid_reset_done && *second_replayed ? 1 : 0;
+    two_old_frames += stream.two_old_frames ? 1 : 0;
   }
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
   // Per case, so that the whole sweep still has at least 20 streams on the two-old-frames path and 3 covered integrations per stream
@@ -2593,6 +2700,54 @@ TEST_P(ReplayRunnerRandomStreamsTest, RandomGapsResetsAndReplayedFramesNeverMake
     std::cout << "boundary hold (uncovered) " << hold << std::endl;
   }
   std::cout << std::setprecision(6) << "two old frames: " << two_old_frames << ", random streams: " << streams << " in " << seconds << " s" << std::endl;
+}
+
+TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactlyOneClassAndNoneIsAnOracleBug) {
+  // Item 5 of the plan on #8. The module's gap policy is off, so upstream integrates across the holes of the same seeded streams;
+  // the stream model (ProbeOdometry::classes) lists the frames it expects a hold above max_imu_gap for and sorts them into C1 to C6.
+  const unsigned chunk = GetParam();
+  Variant variant;
+  variant.num_frames = 51;
+  variant.keep_frame = [](size_t i) { return dataset_->frames()[i].stamp_ns >= 3800000000; };
+  const auto dataset = make_variant("random_streams_classes", variant);
+  auto params = perturbed_start_params();
+  params.on_imu_gap = "off";
+  const auto begin = std::chrono::steady_clock::now();
+  int streams = 0;
+  ProbeOdometry::HoldClasses total;
+  for (unsigned seed = chunk == 0 ? kRandomStreamChunks : chunk; seed <= kRandomStreams; seed += kRandomStreamChunks) {
+    const auto stream = run_random_stream(dataset, seed, params);
+    const auto& classes = stream.run.odometry->classes;
+    int sum = 0;
+    for (int k = 1; k <= 6; k++) {
+      sum += classes.c[k];
+      total.c[k] += classes.c[k];
+    }
+    EXPECT_EQ(sum, classes.h) << "seed " << seed << ": every frame of H is in exactly one class";
+    // The pass line of the plan is C6 == 0. It is not met: every C6 frame is a pose with no last pose in the module (the first pose after
+    // a reset applied at an earlier frame), which the classes of the plan have no place for. Pinned to exactly that, so a C6 frame with a real
+    // hold (an oracle bug) still fails here.
+    EXPECT_EQ(classes.c[6], classes.c6_without_prior_pose) << "seed " << seed << ": an oracle bug, first at " << classes.first_c6;
+    total.c6_without_prior_pose += classes.c6_without_prior_pose;
+    EXPECT_EQ(stream.run.odometry->hold_check_trips(), 0u) << "seed " << seed;  // Nothing is checked with the policy off
+    // The classes agree with the probe oracle's own count: every integration above the limit that it recorded is in C5 (covered) or C4
+    // (uncovered), or the stream model did not flag the frame (outside_h)
+    EXPECT_EQ(classes.c[5] + classes.outside_h_covered, classes.oracle_flags_covered) << "seed " << seed;
+    EXPECT_EQ(classes.c[4] + classes.outside_h_uncovered, classes.oracle_flags_uncovered) << "seed " << seed;
+    total.outside_h_covered += classes.outside_h_covered;
+    total.outside_h_uncovered += classes.outside_h_uncovered;
+    if (total.first_c6.empty()) {
+      total.first_c6 = classes.first_c6;
+    }
+    total.frames += classes.frames;
+    total.h += classes.h;
+    streams++;
+  }
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+  EXPECT_EQ(streams, static_cast<int>(kRandomStreams / kRandomStreamChunks));
+  EXPECT_GT(total.h, 0) << "the stream model flagged nothing: the classes would be vacuous";
+  std::cout << "CLASSES chunk " << chunk << ": streams " << streams << " frames " << total.frames << " H " << total.h << " C1 " << total.c[1] << " C2 " << total.c[2] << " C3 "
+            << total.c[3] << " C4 " << total.c[4] << " C5 " << total.c[5] << " C6 " << total.c[6] << " outside H (covered/uncovered) " << total.outside_h_covered << "/" << total.outside_h_uncovered << " (C6 of which no prior pose " << total.c6_without_prior_pose << ", first: " << total.first_c6 << ") in " << std::setprecision(6) << seconds << " s" << std::endl;
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, ReplayRunnerRandomStreamsTest, testing::Range(0u, kRandomStreamChunks), [](const testing::TestParamInfo<unsigned>& info) {
@@ -2684,6 +2839,53 @@ TEST_F(ReplayRunnerTest, AForwardJumpThroughTheAsyncWrapperFailsClosed) {
       EXPECT_LE(result->stamp, 4.0 + 1e-6) << "a pose was published after the jump";
     }
   }
+  EXPECT_TRUE(queue_and_history_agree(*odometry));
+}
+
+TEST_F(ReplayRunnerTest, AForwardJumpThroughTheAsyncWrapperIntegratesNoHoldAndGoesLostWithinTheResetLimit) {
+  // Item 4 of the plan on #8: the wrapper releases every queued frame when the jumped stamp passes their scan ends. (a) No pose is integrated
+  // across a hold above max_imu_gap, covered or not (the probe oracle); (b) the state is LOST within imu_gap_reset_max + 2 frame periods of
+  // frame time after the jump; (c) the hold check never trips (the jump is caught by the stamp gate, not by an internal disagreement).
+  auto odometry = std::make_shared<ProbeOdometry>(perturbed_start_params(), *map_);
+  glim::AsyncOdometryEstimation async(odometry, true);
+  glim::CloudPreprocessor preprocessor;
+  const auto& imu = dataset_->imu();
+  size_t fed = 0;
+  std::optional<double> jump_stamp;
+  for (size_t index = 0; index < dataset_->frames().size(); index++) {
+    const auto frame = preprocessor.preprocess(dataset_->load_cloud(index));
+    size_t target = 0;
+    while (target < imu.size() && imu[target].stamp_ns * 1e-9 <= frame->scan_end_time) {
+      target++;
+    }
+    target = std::min(target + 1, imu.size());
+    for (; fed < target; fed++) {
+      double stamp = imu[fed].stamp_ns * 1e-9;
+      if (!jump_stamp && stamp >= 4.0) {
+        jump_stamp = stamp;
+        stamp += 1000.0;
+      }
+      async.insert_imu(stamp, imu[fed].acc, imu[fed].gyro);
+    }
+    async.insert_frame(frame);
+  }
+  async.join();
+  std::vector<glim::EstimationFrame::ConstPtr> results, marginalized;
+  async.get_results(results, marginalized);
+  ASSERT_TRUE(jump_stamp.has_value());
+
+  EXPECT_LE(odometry->max_hold, 0.05 + 1e-6);  // (a)
+  EXPECT_LE(odometry->max_uncovered_hold, 0.05 + 1e-6);
+  for (const auto& result : results) {
+    if (result) {
+      EXPECT_LE(result->stamp, *jump_stamp + 1e-6) << "a pose was published after the jump";
+    }
+  }
+  const double frame_period = (dataset_->frames()[1].stamp_ns - dataset_->frames()[0].stamp_ns) * 1e-9;
+  EXPECT_EQ(odometry->status().state, LocalizationState::LOST);  // (b)
+  ASSERT_TRUE(odometry->first_lost_frame_stamp.has_value());
+  EXPECT_LE(*odometry->first_lost_frame_stamp, *jump_stamp + perturbed_start_params().imu_gap_reset_max + 2.0 * frame_period + 1e-6) << "the first frame that found the odometry LOST";
+  EXPECT_EQ(odometry->hold_check_trips(), 0u);  // (c)
   EXPECT_TRUE(queue_and_history_agree(*odometry));
 }
 
