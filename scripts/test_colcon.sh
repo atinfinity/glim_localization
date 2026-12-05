@@ -43,7 +43,7 @@ pkg_build="${base}/build/glim_localization_ros2"
 # Every gtest that must run. Add the name of a new test here.
 expected=(test_message_constants test_localization_publisher test_imu_rate_odometry test_estimate_bridge test_map_publisher test_gyro_buffer test_imu_scale test_init_pose_delay test_init_pose_lead test_wheel_odom_input test_relocalize_report test_input_report test_points_qos_watch test_missing_cloud_watch)
 # Every launch test that must run (the file name without .py). Add the name of a new test here.
-expected_launch=(test_r1_extension test_r1_initialpose_lead test_r2_node test_r2_imu_gap test_r2_wheel_odom test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_input_report test_r2_single_instance test_r2_points_qos_warning test_r2_tf_consumer test_r2_ekf test_r2_odometry_imu test_r1_odometry_imu_live test_launch_r1 test_launch_r1_live test_launch_r2 test_launch_r2_component test_launch_r2_component_mt)
+expected_launch=(test_r1_extension test_r1_initialpose_lead test_r2_node test_r2_imu_gap test_r2_wheel_odom test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_input_report test_r2_single_instance test_r2_points_qos_warning test_r2_tf_consumer test_r2_ekf test_r2_costmap test_r2_odometry_imu test_r1_odometry_imu_live test_launch_r1 test_launch_r1_live test_launch_r2 test_launch_r2_component test_launch_r2_component_mt)
 # Every ament linter test that must run (ament_lint_auto, see CONTRIBUTING.md), per package. cpplint_derived
 # is the cpplint run on the file derived from glim_ros2 (glim_localization_ros2/CMakeLists.txt). The
 # messages package has no C++ or Python sources, so only the linters of its CMake and XML files are

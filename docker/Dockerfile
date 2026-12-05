@@ -144,6 +144,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && test -x /opt/ros/jazzy/lib/robot_localization/ekf_node
 
+# nav2_costmap_2d: the costmap smoke test of issue 235 runs the real costmap node next to the node. Only
+# this package (not navigation2), a separate layer after robot_localization, so the layers above stay cached.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ros-jazzy-nav2-costmap-2d \
+    && rm -rf /var/lib/apt/lists/* \
+    && test -x /opt/ros/jazzy/lib/nav2_costmap_2d/nav2_costmap_2d
+
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

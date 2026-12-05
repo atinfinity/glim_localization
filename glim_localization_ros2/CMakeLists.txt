@@ -193,7 +193,8 @@ if(BUILD_TESTING)
   # test_launch_*: the installed launch files (launch/), headless (rviz:=false)
   foreach(launch_test test_r1_extension test_r1_initialpose_lead test_r2_node test_r2_imu_gap test_r2_wheel_odom
       test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_input_report
-      test_r2_single_instance test_r2_points_qos_warning test_r2_tf_consumer test_r2_ekf test_r2_odometry_imu test_r1_odometry_imu_live
+      test_r2_single_instance test_r2_points_qos_warning test_r2_tf_consumer test_r2_ekf test_r2_costmap
+      test_r2_odometry_imu test_r1_odometry_imu_live
       test_launch_r1 test_launch_r1_live test_launch_r2
       test_launch_r2_component test_launch_r2_component_mt)
     add_launch_test(test/${launch_test}.py TIMEOUT 300 RUNNER "${ros_isolated_runner}"

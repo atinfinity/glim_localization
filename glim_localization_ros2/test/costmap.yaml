@@ -1,0 +1,25 @@
+# nav2_costmap_2d (standalone node) next to glim_localization, see test_r2_costmap.py: a rolling
+# global costmap in the map frame with one obstacle layer that marks the points of /points
+costmap:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: map
+    robot_base_frame: base_link
+    rolling_window: true
+    width: 20
+    height: 20
+    resolution: 0.1
+    update_frequency: 5.0
+    publish_frequency: 2.0
+    plugins: ["obstacle_layer"]
+    obstacle_layer:
+      plugin: "nav2_costmap_2d::ObstacleLayer"
+      observation_sources: points
+      points:
+        topic: /points
+        data_type: PointCloud2
+        marking: true
+        clearing: false
+        min_obstacle_height: -10.0
+        max_obstacle_height: 10.0
+        obstacle_max_range: 20.0
