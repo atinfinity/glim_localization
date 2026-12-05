@@ -35,14 +35,16 @@ done
 for v in out bag map cell bound rate run_index; do
   [[ -n "${!v}" ]] || { echo "${usage}" >&2; exit 2; }
 done
-# The numbers go into JSON and into commands: only plain numbers (.5 and 4. are fine), the rate above 0
+# The numbers go into JSON, commands and bash arithmetic: only plain numbers (.5 and 4. are fine), the rate above 0.
+# Integers are normalized in base 10 (01 and 08 are valid JSON and not octal)
 number='^([0-9]+\.?[0-9]*|\.[0-9]+)$'
-for v in bound run_index attempt; do
+for v in bound run_index attempt drain_timeout quiet; do
   [[ "${!v}" =~ ^[0-9]+$ ]] || { echo "FAIL: --${v//_/-} must be a non-negative integer, got '${!v}'" >&2; exit 2; }
+  printf -v "${v}" '%d' "$((10#${!v}))"
 done
-for v in rate start_offset drain_timeout quiet; do
+for v in rate start_offset; do
   [[ "${!v}" =~ ${number} ]] || { echo "FAIL: --${v//_/-} must be a number, got '${!v}'" >&2; exit 2; }
-  printf -v "${v}" '%g' "${!v}"
+  printf -v "${v}" '%.10g' "${!v}"
 done
 awk -v r="${rate}" 'BEGIN { exit !(r > 0) }' || { echo "FAIL: --rate must be above 0, got '${rate}'" >&2; exit 2; }
 [[ "${cell}" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "FAIL: --cell must be letters, digits, _ and -, got '${cell}'" >&2; exit 2; }
