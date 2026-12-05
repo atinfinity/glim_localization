@@ -116,7 +116,7 @@ def interpolate(gt, stamps, t):
     a, b = gt[k - 1], gt[k]
     r = (t - a[0]) / (b[0] - a[0])
     return ([u + r * (v - u) for u, v in zip(a[1:4], b[1:4])],
-            integration_helpers._slerp(a[4:8], b[4:8], r))
+            integration_helpers.slerp(a[4:8], b[4:8], r))
 
 
 def error(gt, stamps, message):

@@ -63,7 +63,7 @@ def parse_events(text):
     return rows
 
 
-def _slerp(qa, qb, r):
+def slerp(qa, qb, r):
     dot = sum(a * b for a, b in zip(qa, qb))
     if dot < 0.0:
         qb, dot = [-v for v in qb], -dot
@@ -107,7 +107,7 @@ class TransformTrack:
                 [v.translation.x, v.translation.y, v.translation.z],
                 [v.rotation.x, v.rotation.y, v.rotation.z, v.rotation.w])
         (ta, qa), (tb, qb) = parts(lo), parts(hi)
-        return [a + r * (b - a) for a, b in zip(ta, tb)], _slerp(qa, qb, r)
+        return [a + r * (b - a) for a, b in zip(ta, tb)], slerp(qa, qb, r)
 
 
 def compose(a, b):
