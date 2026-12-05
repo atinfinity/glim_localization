@@ -27,7 +27,8 @@
     # Bound on the frames waiting for the odometry (its input queue plus the frame in progress). A new frame is
     # dropped when the bound is reached; IMU samples are never dropped. Frames waiting for IMU data count. When
     # saturated the latency is about the bound times the processing time of a frame. 0: no bound (a warning appears
-    # at 10 queued frames). Set 5 for live use. Not negative.
+    # at 10 queued frames). Not negative.
+    # localization_live.param.yaml is this file with this bound at 5 (docs/ros2.md, "Bounded latency").
     max_queued_frames: 0
 
     # Configure and activate the node once it spins. false: drive the lifecycle by hand (ros2 lifecycle set).

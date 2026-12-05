@@ -44,6 +44,8 @@ pkg_build="${base}/build/glim_localization_ros2"
 expected=(test_message_constants test_localization_publisher test_imu_rate_odometry test_estimate_bridge test_map_publisher test_gyro_buffer test_imu_scale test_init_pose_delay test_init_pose_lead test_wheel_odom_input test_relocalize_report test_input_report test_points_qos_watch test_missing_cloud_watch)
 # Every launch test that must run (the file name without .py). Add the name of a new test here.
 expected_launch=(test_r1_extension test_r1_initialpose_lead test_r2_node test_r2_imu_gap test_r2_wheel_odom test_r2_time_offset test_r2_input_queue test_r2_relocalize_ignored test_r2_input_report test_r2_single_instance test_r2_points_qos_warning test_r2_tf_consumer test_r2_ekf test_r2_costmap test_r2_odometry_imu test_r1_odometry_imu_live test_launch_r1 test_launch_r1_live test_launch_r2 test_launch_r2_component test_launch_r2_component_mt)
+# Every pytest test that must run (ament_add_pytest_test). Add the name of a new test here.
+expected_pytest=(test_param_files)
 # Every ament linter test that must run (ament_lint_auto, see CONTRIBUTING.md), per package. cpplint_derived
 # is the cpplint run on the file derived from glim_ros2 (glim_localization_ros2/CMakeLists.txt). The
 # messages package has no C++ or Python sources, so only the linters of its CMake and XML files are
@@ -112,6 +114,15 @@ for name in "${expected_launch[@]}"; do
   [[ -f "${xml}" ]] || { echo "FAIL: no result file for the launch test ${name} (${xml})" >&2; exit 1; }
   count="$(sed -n 's/.*<testsuite [^>]*tests="\([0-9]*\)".*/\1/p' "${xml}" | head -n 1)"
   [[ -n "${count}" && "${count}" -ge 1 ]] || { echo "FAIL: the launch test ${name} ran no test cases" >&2; exit 1; }
+  echo "ok: ${name} ran ${count} test cases"
+done
+
+# Each pytest test writes an xunit file; it must have run in this run, with at least one test case.
+for name in "${expected_pytest[@]}"; do
+  xml="${pkg_build}/test_results/glim_localization_ros2/${name}.xunit.xml"
+  [[ -f "${xml}" ]] || { echo "FAIL: no result file for the pytest test ${name} (${xml})" >&2; exit 1; }
+  count="$(sed -n 's/.*<testsuite [^>]*tests="\([0-9]*\)".*/\1/p' "${xml}" | head -n 1)"
+  [[ -n "${count}" && "${count}" -ge 1 ]] || { echo "FAIL: the pytest test ${name} ran no test cases" >&2; exit 1; }
   echo "ok: ${name} ran ${count} test cases"
 done
 

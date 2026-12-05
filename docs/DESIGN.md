@@ -296,6 +296,7 @@ glim_localization/                  # repository
     src/map_publisher.cpp           # ~/map, shared by R1 and R2
     config/r1/, config/r2/          # GLIM JSON configs for R1 and R2
     config/localization.param.yaml  # R2 ROS parameters (every one, with comments)
+    config/localization_live.param.yaml  # the same with max_queued_frames: 5, for live sensors (R2)
     config/localization_r1.param.yaml  # ROS parameters of GLIM's node in R1
     launch/localization.launch.py   # R2: standalone or as a component, autostart
     launch/localization_r1.launch.py   # R1: glim_rosnode, or glim_rosbag with bag:=
