@@ -22,16 +22,16 @@
   | G3 | 0.3 s turn | 0 | 1 / 1 | 0 | 0 | no | 6 (line 6) | 0.00028 m and 0.0018 deg at most over 1827 frames from reset + 3 s (line 0.10 m, 1.0 deg) | pass |
   | G4 | 0.6 s straight | 3 | no `summary.json` / 0 | - | - | no | 0 (341 frames, then exit) | - | pass |
 
-  - G2: the frames without a pose are at 34.1 to 34.4 s (`skipped_no_imu`) and 34.5 s (`dropped`); the reset frame is at 34.60 s; the log says "IMU gap of 0.308 s ... resetting the pose".
+  - G2: the frames without a pose are at 34.1 to 34.4 s (`skipped_no_imu`) and 34.5 s (`dropped`); the reset frame is at 34.60 s; the log says "resetting the pose after an IMU gap of 0.308 s".
   - G3: the frames without a pose are at 4.8 to 5.2 s (`skipped_no_imu`) and 5.3 s (`dropped`); the reset frame is at 5.40 s.
   - G4: the exit was by the dataset check at the first frame whose IMU span covers the hole (34.100 s), with "IMU gap of 0.604 s ... (limit 0.050 s) after the last estimated frame or recovery". No `estimated` frame is at or after the hole end (34.716549632 s); the last estimated frame is at 34.0 s. Exit code 3, not LOST; the states seen are INITIALIZING and TRACKING only.
 - **Predictions** (from the rule):
   - All pass: held.
-  - G3 comes closest to its line: held on the frames without a pose (G3 6 of 6, G2 5 of 6). On the distance lines both are far inside (about 500 times), and G3 is the larger of the two.
+  - G3 comes closest to its line: held on the frames without a pose (G3 6 of 6, G2 5 of 6). On the distance lines both are far inside (at least 350 times), and G3 is the larger of the two.
   - G4 exits with 3 before the odometry sees the hole: held.
-- **Runs**: each case ran once. There was no void run and no rerun, and no line or hole moved. A first launch of G4 at 00:02:30 failed before any container started because a helper script of the run wrapper was missing; no replay ran and no output exists, so it is not a run of G4 (neither void nor failed). After the script was restored, G4 ran once. G0 to G3 were not rerun. Timing is not judged (shared host).
+- **Runs**: each case ran once. There was no void run and no rerun, and no line or hole moved. A first launch of G4 at 00:02:30 JST failed before any container started because a helper script of the run wrapper was missing; no replay ran and no output exists, so it is not a run of G4 (neither void nor failed). Read as a void run under the rule instead, the outcome is the same: one rerun, both reported here. After the script was restored, G4 ran once. G0 to G3 were not rerun. Timing is not judged (shared host).
 
 > [!NOTE]
-> This is one dataset (Marketplace, with the map rebuilt for #99), and holes injected into a recording are not real driver faults. The result says that the gap policy passes its lines on this recording with these five holes. It does not show that every real IMU fault is handled.
+> This is one dataset (Marketplace, with the map rebuilt for [#99](https://github.com/atinfinity/glim_localization/issues/99)), and holes injected into a recording are not real driver faults. The result says that the gap policy passes its lines on this recording with these five holes. It does not show that every real IMU fault is handled.
 
 - **Open**: nothing from the rule. The status of the rest of [#8](https://github.com/atinfinity/glim_localization/issues/8) is on the issue.
