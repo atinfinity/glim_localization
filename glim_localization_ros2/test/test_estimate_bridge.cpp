@@ -9,10 +9,14 @@
 // calls the slots itself, as the odometry thread would.
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
+#include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 
 #include "glim/odometry/callbacks.hpp"
@@ -152,5 +156,71 @@ TEST_F(EstimateBridgeTest, FrameCarriesItsIdSoThatAStatusOfAnotherFrameDoesNotPa
   EXPECT_EQ(bridge->drop_counts().unpaired_frames, 1u);
   EXPECT_EQ(bridge->frames_without_gyro(), 0u);
 
+  bridge->disconnect();
+}
+
+// The bias of a frame reaches the IMU-rate output (acc first, then gyro): raw samples that carry
+// exactly that bias at rest leave the pose where it is. A zero bias, or the two halves swapped,
+// would drift.
+TEST_F(EstimateBridgeTest, FrameBiasReachesTheImuRateOutput) {
+  LocalizationPublisherParams params;
+  params.publish_odometry_imu = true;
+  auto publisher = std::make_unique<LocalizationPublisher>(*node_, params);
+  const auto imu_rate = publisher->imu_rate();
+  ASSERT_TRUE(imu_rate);
+  auto bridge = std::make_shared<EstimateBridge>();
+  bridge->attach(std::move(publisher), params);
+  EstimateBridge::connect(bridge, "bridge");
+
+  auto observer = std::make_shared<rclcpp::Node>("estimate_bridge_observer");
+  std::vector<nav_msgs::msg::Odometry> odometries;
+  auto sub = observer->create_subscription<nav_msgs::msg::Odometry>(
+    "/estimate_bridge_test/odometry_imu", rclcpp::QoS(100),
+    [&](nav_msgs::msg::Odometry::ConstSharedPtr msg) {odometries.push_back(*msg);});
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_);
+  executor.add_node(observer);
+  const auto spin_until = [&](const std::function<bool()> & done) {
+      const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+      while (!done() && std::chrono::steady_clock::now() < end) {
+        executor.spin_some(std::chrono::milliseconds(10));
+      }
+      return done();
+    };
+  const std::string topic = "/estimate_bridge_test/odometry_imu";
+  ASSERT_TRUE(spin_until([&] {return node_->count_subscribers(topic) >= 1;}));
+
+  Eigen::Matrix<double, 6, 1> bias;
+  bias << 0.1, -0.2, 0.3, 0.01, 0.02, -0.03;
+  const Eigen::Vector3d acc = Eigen::Vector3d(0.0, 0.0, 9.81) + bias.head<3>();
+  const Eigen::Vector3d gyro = bias.tail<3>();
+
+  bridge->add_imu(1.0, gyro);
+  auto frame = std::make_shared<glim::EstimationFrame>();
+  frame->stamp = 1.0;
+  frame->id = 0;
+  frame->T_world_imu.setIdentity();
+  frame->v_world_imu.setZero();
+  frame->imu_bias = bias;
+  frame->frame_id = glim::FrameID::IMU;
+  glim::OdometryEstimationCallbacks::on_update_new_frame(glim::EstimationFrame::ConstPtr(frame));
+  glim_localization::LocalizationStatus status;
+  status.stamp = 1.0;
+  status.frame_id = 0;
+  bridge->add_status(status);
+  ASSERT_EQ(bridge->frames_without_gyro(), 0u);
+
+  for (int k = 1; k <= 40; ++k) {
+    ASSERT_TRUE(imu_rate->on_imu(1.0 + 0.01 * k, acc, gyro)) << k;
+  }
+  ASSERT_TRUE(spin_until([&] {return odometries.size() >= 40;}));
+  for (const auto & odom : odometries) {
+    const auto & p = odom.pose.pose;
+    EXPECT_NEAR(Eigen::Vector3d(p.position.x, p.position.y, p.position.z).norm(), 0.0, 1e-9);
+    EXPECT_NEAR(Eigen::Quaterniond(p.orientation.w, p.orientation.x, p.orientation.y,
+      p.orientation.z).angularDistance(Eigen::Quaterniond::Identity()), 0.0, 1e-9);
+  }
+  executor.remove_node(node_);
+  executor.remove_node(observer);
   bridge->disconnect();
 }

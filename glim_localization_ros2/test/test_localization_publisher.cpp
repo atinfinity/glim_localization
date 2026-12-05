@@ -148,6 +148,9 @@ public:
     odometry_sub_ = observer_->create_subscription<nav_msgs::msg::Odometry>(
       "/" + name + "/odometry", rclcpp::QoS(100),
       [this](nav_msgs::msg::Odometry::ConstSharedPtr msg) {odometries.push_back(*msg);});
+    imu_odometry_sub_ = observer_->create_subscription<nav_msgs::msg::Odometry>(
+      "/" + name + "/odometry_imu", rclcpp::QoS(1000),
+      [this](nav_msgs::msg::Odometry::ConstSharedPtr msg) {imu_odometries.push_back(*msg);});
     status_sub_ = observer_->create_subscription<StatusMsg>("/" + name + "/status",
         rclcpp::QoS(100), [this](StatusMsg::ConstSharedPtr msg) {statuses.push_back(*msg);});
     diag_sub_ = observer_->create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
@@ -248,6 +251,7 @@ public:
   std::vector<geometry_msgs::msg::TransformStamped> transforms;
   std::vector<geometry_msgs::msg::PoseWithCovarianceStamped> poses;
   std::vector<nav_msgs::msg::Odometry> odometries;
+  std::vector<nav_msgs::msg::Odometry> imu_odometries;
   std::vector<StatusMsg> statuses;
   std::vector<sensor_msgs::msg::PointCloud2> aligned_points;
   int reset_count = 0;
@@ -283,6 +287,7 @@ private:
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr imu_odometry_sub_;
   rclcpp::Subscription<StatusMsg>::SharedPtr status_sub_;
   rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr aligned_points_sub_;
@@ -316,6 +321,48 @@ glim_localization::LocalizationStatus frame_status(
   status.frame_id = k;
   status.reset_count = reset_count;
   return status;
+}
+
+LocalizationPublisherParams imu_params(TfMode mode = TfMode::INTERNAL_ODOM)
+{
+  LocalizationPublisherParams p;
+  p.tf_mode = mode;
+  p.publish_odometry_imu = true;
+  p.pose_covariance_diagonal = {0.1, 0.2, 0.3, 0.01, 0.02, 0.03};
+  p.twist_covariance_diagonal = {0.4, 0.5, 0.6, 0.04, 0.05, 0.06};
+  p.degraded_covariance_scale = 4.0;
+  return p;
+}
+
+/// The stamp of IMU sample k after the frame origin kStart
+double imu_stamp(int k) {return kStart + k * 0.01;}
+
+/// Discovery for a publisher with the IMU-rate output on
+void prepare_imu(Fixture & f, size_t tf_subscribers = 1)
+{
+  f.wait_for_discovery(tf_subscribers);
+  const std::string topic = std::string("/") + f.node_->get_name() + "/odometry_imu";
+  ASSERT_TRUE(f.spin_until([&] {return f.node_->count_subscribers(topic) >= 1;}))
+    << "discovery timed out";
+  f.spin_for(200ms);
+}
+
+/// A raw sample at rest (specific force against gravity, no rotation)
+bool feed_rest_sample(Fixture & f, int k)
+{
+  return f.publisher->imu_rate()->on_imu(imu_stamp(k), Eigen::Vector3d(0.0, 0.0, 9.81),
+           Eigen::Vector3d::Zero());
+}
+
+std::vector<geometry_msgs::msg::TransformStamped> odom_base_of(const Fixture & f)
+{
+  std::vector<geometry_msgs::msg::TransformStamped> out;
+  for (const auto & t : f.transforms) {
+    if (t.header.frame_id == "odom" && t.child_frame_id == "base_link") {
+      out.push_back(t);
+    }
+  }
+  return out;
 }
 
 class RclcppEnvironment : public ::testing::Environment {
@@ -1708,4 +1755,186 @@ TEST(LocalizationPublisher, MapOdomToleranceIsReadFromTheConfig) {
     glim_localization_ros2::read_publisher_params(
       config_for("tolerance_negative.json", "\"map_odom_transform_tolerance\": -0.5")),
     std::invalid_argument);
+}
+
+// ---- IMU-rate odom->base (publish_odometry_imu) ----
+
+TEST(LocalizationPublisherImuRate, ExternalResetKeepsCompositionAndStepsByOneSample) {
+  Fixture f(imu_params());
+  prepare_imu(f);
+  ASSERT_TRUE(f.publisher->imu_rate());
+  f.feed(make_frame_at(kStart, make_pose(0.0, 0.0, 0.0), Eigen::Vector3d(1.0, 0.0, 0.0)));
+  for (int k = 1; k <= 20; ++k) {
+    ASSERT_TRUE(feed_rest_sample(f, k));
+  }
+  // An external reset: no output until the next paired frame, and the samples in between are kept
+  f.reset(ResetReason::EXTERNAL);
+  EXPECT_FALSE(feed_rest_sample(f, 21));
+  EXPECT_FALSE(feed_rest_sample(f, 22));
+  // 5 m and 90 deg away, moving at 1 m/s along y, 0.065 s before the newest sample
+  const double late_stamp = kStart + 0.155;
+  f.feed(make_frame_at(late_stamp, make_pose(5.0, 5.0, M_PI / 2), Eigen::Vector3d(0.0, 1.0, 0.0)));
+  for (int k = 23; k <= 30; ++k) {
+    ASSERT_TRUE(feed_rest_sample(f, k));
+  }
+  const auto all_arrived = [&] {
+      return f.imu_odometries.size() >= 28 && odom_base_of(f).size() >= 28;
+    };
+  ASSERT_TRUE(f.spin_until(all_arrived));
+  f.spin_for(300ms);
+
+  // One odom->base per accepted sample, none at a frame stamp, strictly increasing stamps
+  const auto base = odom_base_of(f);
+  ASSERT_EQ(base.size(), 28u);
+  ASSERT_EQ(f.imu_odometries.size(), 28u);
+  EXPECT_FALSE(f.find("odom", "base_link", key(to_msg(kStart))));
+  EXPECT_FALSE(f.find("odom", "base_link", key(to_msg(late_stamp))));
+  for (size_t i = 1; i < base.size(); ++i) {
+    EXPECT_GT(key(base[i].header.stamp), key(base[i - 1].header.stamp));
+  }
+
+  // inverse(A) * odom->base = the pose of ~/odometry_imu, before and after the reset
+  const auto map_odom_before = f.find("map", "odom", key(to_msg(kStart)));
+  const auto map_odom_after = f.find("map", "odom", key(to_msg(late_stamp)));
+  ASSERT_TRUE(map_odom_before);
+  ASSERT_TRUE(map_odom_after);
+  for (const auto & odom : f.imu_odometries) {
+    const auto odom_base = f.find("odom", "base_link", key(odom.header.stamp));
+    ASSERT_TRUE(odom_base);
+    const bool after = key(odom.header.stamp) > key(to_msg(imu_stamp(20)));
+    const Eigen::Isometry3d composed = (after ? *map_odom_after : *map_odom_before) * *odom_base;
+    EXPECT_LT(pose_step(composed, to_eigen(odom.pose.pose)), 1e-9) << odom.header.stamp.nanosec;
+  }
+  // map->odom steps at the reset (the map pose is 5 m away), odom->base does not: the first sample
+  // after it is one interval of the new motion (0.01 m at 1 m/s) from the last one before. Against
+  // the frame pose, it would be 0.075 m
+  const auto last_before = to_eigen(base[19].transform);
+  const auto first_after = to_eigen(base[20].transform);
+  EXPECT_LE((last_before.inverse() * first_after).translation().norm(), 0.01 + 1e-9);
+  EXPECT_LT(Eigen::AngleAxisd((last_before.inverse() * first_after).rotation()).angle(), 1e-9);
+  EXPECT_GT(pose_step(*map_odom_before, *map_odom_after), 1.0);
+}
+
+// A frame with a non-finite bias is dropped while the output is on, so the re-anchor of an external
+// reset waits for the next good frame instead of being consumed by a rejected correction
+TEST(LocalizationPublisherImuRate, NonFiniteBiasFrameKeepsThePendingReanchor) {
+  Fixture f(imu_params(), "publisher_imu_nan_bias");
+  prepare_imu(f);
+  f.feed(make_frame_at(kStart, make_pose(0.0, 0.0, 0.0)));
+  for (int k = 1; k <= 5; ++k) {
+    ASSERT_TRUE(feed_rest_sample(f, k));
+  }
+  f.reset(ResetReason::EXTERNAL);
+  FrameEstimate bad = make_frame_at(kStart + 0.055, make_pose(5.0, 5.0, M_PI / 2));
+  bad.imu_bias(0) = std::numeric_limits<double>::quiet_NaN();
+  f.feed(bad);
+  EXPECT_FALSE(feed_rest_sample(f, 6));
+  f.feed(make_frame_at(kStart + 0.065, make_pose(5.0, 5.0, M_PI / 2)));
+  ASSERT_TRUE(feed_rest_sample(f, 7));
+  ASSERT_TRUE(f.spin_until([&] {return odom_base_of(f).size() >= 6;}));
+  f.spin_for(300ms);
+  EXPECT_FALSE(f.find("map", "odom", key(to_msg(kStart + 0.055))));
+  const auto base = odom_base_of(f);
+  ASSERT_EQ(base.size(), 6u);
+  // At rest, odom->base does not move across the reset
+  EXPECT_LT(pose_step(to_eigen(base[4].transform), to_eigen(base[5].transform)), 1e-9);
+}
+
+TEST(LocalizationPublisherImuRate, StateTableAndNoLidarRateOdomBase) {
+  Fixture f(imu_params());
+  prepare_imu(f);
+  f.feed(make_frame_at(kStart, make_pose(1.0, 2.0, 0.3)), LocalizationState::INITIALIZING);
+  for (int k = 1; k <= 3; ++k) {
+    ASSERT_TRUE(feed_rest_sample(f, k));
+  }
+  // LOST: odom->base only
+  const double lost_stamp = kStart + 0.055;
+  f.feed(make_frame_at(lost_stamp, make_pose(1.0, 2.0, 0.3)), LocalizationState::LOST);
+  for (int k = 6; k <= 8; ++k) {
+    ASSERT_TRUE(feed_rest_sample(f, k));
+  }
+  f.feed(make_frame_at(kStart + 0.105, make_pose(1.0, 2.0, 0.3)), LocalizationState::DEGRADED);
+  for (int k = 11; k <= 12; ++k) {
+    ASSERT_TRUE(feed_rest_sample(f, k));
+  }
+  const auto all_arrived = [&] {
+      return f.imu_odometries.size() >= 5 && odom_base_of(f).size() >= 8;
+    };
+  ASSERT_TRUE(f.spin_until(all_arrived));
+  f.spin_for(300ms);
+
+  // Messages: INITIALIZING and DEGRADED samples, not the LOST ones; covariance scaled
+  ASSERT_EQ(f.imu_odometries.size(), 5u);
+  EXPECT_EQ(key(f.imu_odometries[3].header.stamp), key(to_msg(imu_stamp(11))));
+  for (const auto & odom : f.imu_odometries) {
+    EXPECT_NEAR(odom.pose.covariance[0], 0.1 * 4.0, 1e-12);
+    EXPECT_NEAR(odom.twist.covariance[0], 0.4 * 4.0, 1e-12);
+  }
+  // TF: every sample, nothing at a frame stamp
+  EXPECT_EQ(odom_base_of(f).size(), 8u);
+  for (const double stamp : {kStart, lost_stamp, kStart + 0.105}) {
+    EXPECT_FALSE(f.find("odom", "base_link", key(to_msg(stamp))));
+  }
+  // map->odom is the LiDAR path's, per frame in the states that publish it
+  EXPECT_TRUE(f.find("map", "odom", key(to_msg(kStart))));
+  EXPECT_FALSE(f.find("map", "odom", key(to_msg(lost_stamp))));
+  EXPECT_TRUE(f.find("map", "odom", key(to_msg(kStart + 0.105))));
+}
+
+TEST(LocalizationPublisherImuRate, ImuGapResetAndDeactivateSuspendUntilTheNextFrame) {
+  Fixture f(imu_params());
+  prepare_imu(f);
+  f.feed(make_frame_at(kStart, make_pose(1.0, 2.0, 0.3)));
+  EXPECT_TRUE(feed_rest_sample(f, 1));
+  // Not an external reset: A stays, the output still pauses
+  f.reset(ResetReason::IMU_GAP);
+  EXPECT_FALSE(feed_rest_sample(f, 2));
+  f.feed(make_frame_at(kStart + 0.025, make_pose(1.0, 2.0, 0.3)));
+  EXPECT_TRUE(feed_rest_sample(f, 3));
+  f.publisher->suspend_imu_rate();
+  EXPECT_FALSE(feed_rest_sample(f, 4));
+  f.feed(make_frame_at(kStart + 0.045, make_pose(1.0, 2.0, 0.3)));
+  EXPECT_TRUE(feed_rest_sample(f, 5));
+  ASSERT_TRUE(f.spin_until([&] {return f.imu_odometries.size() >= 3;}));
+  f.spin_for(300ms);
+  EXPECT_EQ(f.imu_odometries.size(), 3u);
+  // map->odom is bit-identical (identity) at all three frames
+  for (const double stamp : {kStart, kStart + 0.025, kStart + 0.045}) {
+    const auto map_odom = f.find("map", "odom", key(to_msg(stamp)));
+    ASSERT_TRUE(map_odom);
+    EXPECT_TRUE(map_odom->matrix().isIdentity(0.0));
+  }
+}
+
+TEST(LocalizationPublisherImuRate, OtherTfModesPublishTheTopicButNoOdomBaseOfTheirOwn) {
+  for (const TfMode mode : {TfMode::NONE, TfMode::EXTERNAL_ODOM}) {
+    Fixture f(imu_params(mode), "publisher_imu_other");
+    prepare_imu(f);
+    f.feed(make_frame_at(kStart, make_pose(1.0, 2.0, 0.3)));
+    for (int k = 1; k <= 3; ++k) {
+      ASSERT_TRUE(feed_rest_sample(f, k));
+    }
+    ASSERT_TRUE(f.spin_until([&] {return f.imu_odometries.size() >= 3;}));
+    f.spin_for(300ms);
+    EXPECT_EQ(f.imu_odometries.size(), 3u) << to_string(mode);
+    EXPECT_EQ(odom_base_of(f).size(), 0u) << to_string(mode);
+  }
+}
+
+TEST(LocalizationPublisherImuRate, OffByDefaultAndInvalidMaxPropagationIsRejected) {
+  {
+    Fixture f(LocalizationPublisherParams{});
+    EXPECT_FALSE(f.publisher->imu_rate());
+    f.publisher->suspend_imu_rate();  // no-op
+    EXPECT_EQ(f.node_->count_publishers("/publisher_test/odometry_imu"), 0u);
+  }
+  auto node = std::make_shared<rclcpp::Node>("imu_rate_params");
+  for (const double bad : {0.0, -1.0, 2.5, std::numeric_limits<double>::quiet_NaN()}) {
+    auto p = imu_params();
+    p.odometry_imu_max_propagation = bad;
+    EXPECT_THROW(LocalizationPublisher(*node, p), std::invalid_argument) << bad;
+    // Not checked while the key is off
+    p.publish_odometry_imu = false;
+    EXPECT_NO_THROW(LocalizationPublisher(*node, p)) << bad;
+  }
 }
