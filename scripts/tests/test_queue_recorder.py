@@ -54,13 +54,13 @@ def test_a_failed_harness_still_has_its_identity():
 
 
 def frame_statuses(lines):
-    """The count rule of the verdict: rows, minus the waiting drops, minus each row whose reset_count changed."""
+    """The count rule: all rows minus each row whose reset_count changed (a wait row is a received frame, it stays)."""
     header, *rows = [line.rstrip("\n").split(",") for line in lines]
     index = {name: i for i, name in enumerate(header)}
     count, previous = 0, 0
     for row in rows:
-        reset, wait = int(row[index["reset_count"]]), int(row[index["first_pose_wait_drops"]])
-        if wait == 0 and reset == previous:
+        reset = int(row[index["reset_count"]])
+        if reset == previous:
             count += 1
         previous = reset
     return count
@@ -77,4 +77,4 @@ def test_status_rows_carry_the_reset_and_wait_counts():
     lines = [queue_recorder.STATUS_HEADER] + [queue_recorder.status_row(r) for r in rows]
     assert queue_recorder.STATUS_HEADER.split(",")[-2:] == ["reset_count", "first_pose_wait_drops\n"]
     assert lines[1] == "0.010000000,INITIALIZING,nan,0,0.0,1,0\n"
-    assert frame_statuses(lines) == 3
+    assert frame_statuses(lines) == 4  # the wait row stays

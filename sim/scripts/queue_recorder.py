@@ -12,10 +12,12 @@ of the first message of the bag plus the offset, as `ros2 bag play --start-offse
 record runs until SIGINT or SIGTERM and writes to <dir>:
 - status.csv, one row per message of ~/status, 7 columns: stamp [s], state (INITIALIZING, TRACKING, DEGRADED or LOST),
   pose_age [s] (nan for a status without a paired frame), input_backlog_drops, processing_time [s], reset_count and
-  first_pose_wait_drops (the last two as the message has them). To count the statuses of frames, drop the rows with
-  first_pose_wait_drops above 0 and each row whose reset_count differs from that of the previous row (0 before the
-  first row); a row that is both is dropped once. The rest equals clouds minus backlog drops of the stopping line
-  (stopping_summary_status_count);
+  first_pose_wait_drops (the last two as the message has them). To count the statuses of frames, drop each row whose
+  reset_count differs from that of the previous row (0 before the first row): it is the status of a reset. A row
+  with first_pose_wait_drops above 0 is the status of a received frame (dropped while waiting for the first pose),
+  which clouds counts, so it stays. The rest equals clouds minus backlog drops of the stopping line
+  (stopping_summary_status_count). Known causes of a mismatch: an extra LOST status from publish_lost(), and a cloud
+  rejected by the TimeKeeper (it gets no status);
 - pose.csv: stamp, x, y, z, qx, qy, qz, qw of every message of ~/pose;
 - run.json: the --meta fields as they are, plus the numbers below.
 --done-file is created once a status has a stamp at or after --last-stamp (the queue is drained: the last scan
