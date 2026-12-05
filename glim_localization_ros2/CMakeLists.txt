@@ -201,8 +201,8 @@ if(BUILD_TESTING)
       ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   endforeach()
   # Live (wall clock): each ~/odometry_imu sample is predicted from the newest correction, so its error grows when
-  # GLIM's frames are late. Under ctest -j next to the other tests the corrections lagged by up to 1.9 s and the error
-  # passed the bound (docs/progress/2026-12-05-odometry-imu-live-serial.md). Run alone; the bound is not changed.
+  # GLIM's frames are late. It passed the bound in CI under ctest -j, and under CPU load the corrections lagged by up
+  # to 1.9 s (docs/progress/2026-12-05-odometry-imu-live-serial.md). Run alone; the bound is not changed.
   set_tests_properties(test_test_r1_odometry_imu_live.py PROPERTIES RUN_SERIAL TRUE)
 endif()
 
