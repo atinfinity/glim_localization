@@ -774,7 +774,13 @@ std::vector<SyntheticImuSample> make_trajectory_imu(const Trajectory& T_world_im
   const SyntheticImuParams params;
   std::mt19937 rng(params.seed);
   std::normal_distribution<double> unit(0.0, 1.0);
-  const auto noise = [&](double sigma) { return Eigen::Vector3d(sigma * unit(rng), sigma * unit(rng), sigma * unit(rng)); };
+  const auto noise = [&](double sigma) {
+    // Named draws: the order of function arguments is unspecified, and GCC differs between amd64 and arm64
+    const double nx = sigma * unit(rng);
+    const double ny = sigma * unit(rng);
+    const double nz = sigma * unit(rng);
+    return Eigen::Vector3d(nx, ny, nz);
+  };
   std::vector<SyntheticImuSample> samples;
   for (int i = 0; t_begin + i / params.rate <= t_end + 1e-9; i++) {
     const double t = t_begin + i / params.rate;
@@ -1042,6 +1048,23 @@ protected:
     EXPECT_NEAR(on.max_error_after, off.max_error_after, 1e-9);
   }
 };
+
+// The noise of make_trajectory_imu draws x, y, z in a fixed order (recorded on arm64): a reorder moves these sums
+TEST(WheelTrajectoryImuTest, NoiseKeepsItsDrawOrder) {
+  const auto imu = make_trajectory_imu(turning_T_world_imu, 0.0, 12.0);
+  Eigen::Vector3d acc = Eigen::Vector3d::Zero(), gyro = Eigen::Vector3d::Zero();
+  for (const auto& s : imu) {
+    acc += s.linear_acc;
+    gyro += s.angular_vel;
+  }
+  const Eigen::Vector3d expected_acc(-0.038615, 1924.356746, 11781.930979);
+  const Eigen::Vector3d expected_gyro(0.083291, -0.036470, 960.742027);
+  ASSERT_EQ(imu.size(), 1201u);
+  for (int i = 0; i < 3; i++) {
+    EXPECT_NEAR(acc[i], expected_acc[i], 1e-5 + 1e-12 * std::abs(expected_acc[i])) << "acc[" << i << "]";
+    EXPECT_NEAR(gyro[i], expected_gyro[i], 1e-5 + 1e-12 * std::abs(expected_gyro[i])) << "gyro[" << i << "]";
+  }
+}
 
 // Braking through the gap: the constant velocity overshoots, and the velocity it restarts with is too high
 TEST_F(WheelGapResetTest, ExtrapolatesWithTheWheelsWhileBraking) {
