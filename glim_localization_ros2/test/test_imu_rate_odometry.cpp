@@ -524,6 +524,29 @@ TEST(ImuRateOdometry, MaxPropagationIsConfigurable)
   EXPECT_EQ(feed(*f.odom, kT0, 22, 30, kRestAcc), 0u);
 }
 
+// 7c. A clock that steps back (a bag replayed): the sample more than 2 s older than the newest is
+// accepted and clears the propagation; nothing is published until the next correction, then the
+// stamps increase from the new time base
+TEST(ImuRateOdometry, ClockStepBackClearsUntilNextCorrection)
+{
+  Fixture f(base_params());
+  correct_moving(*f.odom, kT0, 0.0, StatusMsg::TRACKING, false);
+  EXPECT_EQ(feed(*f.odom, kT0, 1, 10, kRestAcc), 10u);
+  const double t1 = kT0 - 50.0;
+  EXPECT_FALSE(f.odom->on_imu(t1, kRestAcc, Eigen::Vector3d::Zero()));
+  EXPECT_EQ(feed(*f.odom, t1, 1, 5, kRestAcc), 0u);
+  correct_moving(*f.odom, t1 + 0.05, 0.0, StatusMsg::TRACKING, false);
+  EXPECT_EQ(feed(*f.odom, t1, 6, 10, kRestAcc), 5u);
+  ASSERT_TRUE(f.wait_odometries(15));
+  f.spin_for(100ms);
+  ASSERT_EQ(f.odometries.size(), 15u);
+  EXPECT_EQ(key(f.odometries[9].header.stamp), stamp_key(kT0 + 0.10));
+  EXPECT_EQ(key(f.odometries[10].header.stamp), stamp_key(t1 + 0.06));
+  for (size_t i = 11; i < 15; ++i) {
+    EXPECT_GT(key(f.odometries[i].header.stamp), key(f.odometries[i - 1].header.stamp));
+  }
+}
+
 // 8. An IMU_GAP reset (suspend, no re-anchor) leaves A bit-identical. With publish_odom_base off
 // (none, external_odom) the topic is published and no odom->base is sent
 TEST(ImuRateOdometry, ImuGapResetKeepsAnchor)
