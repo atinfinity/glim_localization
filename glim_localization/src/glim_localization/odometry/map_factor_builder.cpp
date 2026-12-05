@@ -13,6 +13,7 @@
 
 #include <gtsam_points/factors/integrated_vgicp_factor.hpp>
 #include <gtsam_points/types/gaussian_voxelmap.hpp>
+#include <gtsam_points/types/gaussian_voxelmap_cpu.hpp>
 
 #include <glim_localization/odometry/weighted_factor.hpp>
 
@@ -35,6 +36,29 @@ gtsam_points::GaussianVoxelMap::ConstPtr inlier_ratio_level(const MapTile& tile)
   return tile.voxelmaps.back();
 }
 
+/// The voxel occupancy test of gtsam_points::overlap for one tile and level, with an integer box test before the hash
+/// lookup. Tiles are mostly disjoint, so most points of a frame fall outside the box of all but one tile. The result is
+/// the same as the lookup alone: a point outside the box of occupied voxel coordinates is in no occupied voxel.
+struct VoxelLookup {
+  const gtsam_points::GaussianVoxelMapCPU* voxelmap = nullptr;
+  const VoxelBounds* bounds = nullptr;  ///< Null: no prefilter
+
+  bool contains(const Eigen::Vector4d& p) const {
+    const Eigen::Vector3i coord = voxelmap->voxel_coord(p);
+    if (bounds && ((coord.array() < bounds->min.array()).any() || (coord.array() > bounds->max.array()).any())) {
+      return false;
+    }
+    return voxelmap->lookup_voxel_index(coord) >= 0;
+  }
+};
+
+/// The lookup of a level, or false if the voxelmap is not a CPU one (the caller then uses gtsam_points::overlap)
+bool make_lookup(const MapTile& tile, size_t level, VoxelLookup& lookup) {
+  lookup.voxelmap = dynamic_cast<const gtsam_points::GaussianVoxelMapCPU*>(tile.voxelmaps[level].get());
+  lookup.bounds = level < tile.voxel_bounds.size() ? &tile.voxel_bounds[level] : nullptr;
+  return lookup.voxelmap != nullptr;
+}
+
 }  // namespace
 
 std::vector<MapTile::ConstPtr> select_map_tiles(
@@ -53,7 +77,18 @@ std::vector<MapTile::ConstPtr> select_map_tiles(
     }
     // The coarsest level keeps tiles alive under a large initial pose error.
     const Eigen::Isometry3d T_origin_imu = tile->T_world_origin.inverse() * T_world_imu;
-    if (gtsam_points::overlap(tile->voxelmaps.back(), frame, T_origin_imu) < params.min_overlap) {
+    double overlap;
+    VoxelLookup lookup;
+    if (make_lookup(*tile, tile->voxelmaps.size() - 1, lookup)) {
+      size_t count = 0;
+      for (size_t i = 0; i < frame->size(); i++) {
+        count += lookup.contains(T_origin_imu * frame->points[i]);
+      }
+      overlap = static_cast<double>(count) / frame->size();
+    } else {
+      overlap = gtsam_points::overlap(tile->voxelmaps.back(), frame, T_origin_imu);
+    }
+    if (overlap < params.min_overlap) {
       continue;
     }
     selected.push_back(tile);
@@ -94,17 +129,42 @@ double map_inlier_ratio(
   const gtsam_points::PointCloud::ConstPtr& frame,
   const Eigen::Isometry3d& T_world_imu) {
   std::vector<gtsam_points::GaussianVoxelMap::ConstPtr> voxelmaps;
+  std::vector<VoxelLookup> lookups;
   std::vector<Eigen::Isometry3d> transforms;
+  bool all_cpu = true;
   for (const auto& tile : tiles) {
     if (!tile->voxelmaps.empty()) {
-      voxelmaps.push_back(inlier_ratio_level(*tile));
+      const auto level = inlier_ratio_level(*tile);
+      voxelmaps.push_back(level);
       transforms.push_back(tile->T_world_origin.inverse() * T_world_imu);
+      VoxelLookup lookup;
+      for (size_t i = 0; i < tile->voxelmaps.size(); i++) {
+        if (tile->voxelmaps[i] == level) {
+          all_cpu = make_lookup(*tile, i, lookup) && all_cpu;
+          break;
+        }
+      }
+      lookups.push_back(lookup);
     }
   }
   if (voxelmaps.empty() || !frame || frame->size() == 0) {
     return 0.0;
   }
-  return gtsam_points::overlap(voxelmaps, frame, transforms);
+  if (!all_cpu) {
+    return gtsam_points::overlap(voxelmaps, frame, transforms);
+  }
+
+  // A point counts once, at the first tile that holds it.
+  size_t count = 0;
+  for (size_t i = 0; i < frame->size(); i++) {
+    for (size_t j = 0; j < lookups.size(); j++) {
+      if (lookups[j].contains(transforms[j] * frame->points[i])) {
+        count++;
+        break;
+      }
+    }
+  }
+  return static_cast<double>(count) / frame->size();
 }
 
 double map_conditioning_ratio(

@@ -17,6 +17,10 @@ struct MapManagerParams {
   std::vector<double> voxel_resolutions = {0.5, 1.0, 2.0};  ///< Fine to coarse [m]
 };
 
+/// Fill tile.voxel_bounds from tile.points and the CPU voxelmaps of tile.voxelmaps. Leaves it empty (no prefilter) if
+/// the tile has no points or a voxelmap that is not a GaussianVoxelMapCPU. MapManager::load calls it for every tile.
+void compute_voxel_bounds(MapTile& tile);
+
 /// Holds a prebuilt map as an immutable snapshot.
 /// All methods are thread-safe, and returned tiles stay valid after a reload.
 class MapManager {
