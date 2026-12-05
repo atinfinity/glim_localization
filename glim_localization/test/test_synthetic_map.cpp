@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <filesystem>
 #include <set>
 #include <string>
@@ -92,9 +91,13 @@ Digest digest(const std::vector<SceneBox>& boxes) {
   return d;
 }
 
-void print(const char* name, const Digest& d) {
-  std::printf(
-    "%s: %zu, sum %.6f %.6f %.6f, sum_sq %.6f %.6f %.6f\n", name, d.count, d.sum.x(), d.sum.y(), d.sum.z(), d.sum_sq.x(), d.sum_sq.y(), d.sum_sq.z());
+// Each component on its own, so that a small change in y or z cannot hide behind a large x. The recorded values have
+// six decimals; the relative term absorbs the summation's rounding in the 1e8 sums. A 0.1 mm shift of one point
+// changes a sum by at least 1e-4.
+void expect_components(const Eigen::Vector3d& actual, const Eigen::Vector3d& expected, double tolerance, const char* name) {
+  for (int i = 0; i < 3; i++) {
+    EXPECT_NEAR(actual[i], expected[i], tolerance + 1e-12 * std::abs(expected[i])) << name << "[" << i << "]";
+  }
 }
 
 SyntheticMapParams asymmetric_params() {
@@ -111,19 +114,16 @@ TEST(SyntheticSceneTest, SymmetricSceneIsUnchanged) {
   const Digest points = digest(make_synthetic_world_points(replay_map_params()));
   const Digest boxes = digest(make_scene_boxes(replay_map_params()));
   const Digest default_points = digest(make_synthetic_world_points());
-  print("points", points);
-  print("boxes", boxes);
-  print("default points", default_points);
   // Recorded on the code before the flag (origin/main at 0a09bd7)
   EXPECT_EQ(points.count, 44264u);
-  EXPECT_TRUE(points.sum.isApprox(Eigen::Vector3d(893977.212478, 1876.815445, 35203.526263), 1e-9));
-  EXPECT_TRUE(points.sum_sq.isApprox(Eigen::Vector3d(41510286.293996, 629133.619723, 71572.959463), 1e-9));
+  expect_components(points.sum, Eigen::Vector3d(893977.212478, 1876.815445, 35203.526263), 1e-5, "points.sum");
+  expect_components(points.sum_sq, Eigen::Vector3d(41510286.293996, 629133.619723, 71572.959463), 1e-5, "points.sum_sq");
   EXPECT_EQ(boxes.count, 34u);
-  EXPECT_TRUE(boxes.sum.isApprox(Eigen::Vector3d(1463.75, 18.0, 88.5), 1e-12));
-  EXPECT_TRUE(boxes.sum_sq.isApprox(Eigen::Vector3d(73648.0675, 987.677, 256.05), 1e-12));
+  expect_components(boxes.sum, Eigen::Vector3d(1463.75, 18.0, 88.5), 1e-9, "boxes.sum");
+  expect_components(boxes.sum_sq, Eigen::Vector3d(73648.0675, 987.677, 256.05), 1e-9, "boxes.sum_sq");
   EXPECT_EQ(default_points.count, 48832u);
-  EXPECT_TRUE(default_points.sum.isApprox(Eigen::Vector3d(1702744.978930, -1115.495792, 30557.360711), 1e-9));
-  EXPECT_TRUE(default_points.sum_sq.isApprox(Eigen::Vector3d(107956113.263620, 689421.842397, 59995.444687), 1e-9));
+  expect_components(default_points.sum, Eigen::Vector3d(1702744.978930, -1115.495792, 30557.360711), 1e-5, "default_points.sum");
+  expect_components(default_points.sum_sq, Eigen::Vector3d(107956113.263620, 689421.842397, 59995.444687), 1e-5, "default_points.sum_sq");
 }
 
 // Side walls at y = +5 and -8, none at y = -5 (the symmetric corridor's wall)
