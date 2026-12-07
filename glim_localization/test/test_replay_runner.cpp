@@ -186,6 +186,7 @@ public:
     int h = 0;           ///< Frames of H
     int c[7] = {};       ///< c[1] to c[6]
     int c6a = 0;         ///< Frames of C6a
+    int c6a_of_form = 0;  ///< Of those, the frames of the rule's form, counted apart from the class condition: a pose, no real hold, reset_count unchanged
     std::vector<double> c6a_stamps;  ///< Their frame stamps
     int oracle_flags_covered = 0;    ///< Integrations above the limit the probe oracle recorded, counted where it records them
     int oracle_flags_uncovered = 0;
@@ -243,6 +244,7 @@ public:
     }
     if (c6a) {
       classes.c6a++;
+      classes.c6a_of_form += (pose && !real_hold.has_value() && !reset_changed) ? 1 : 0;
       classes.c6a_stamps.push_back(stamp);
     } else {
       classes.c[k]++;
@@ -2759,6 +2761,7 @@ TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactl
     EXPECT_EQ(classes.c[6], 0) << "seed " << seed << ": a C6 frame, first at " << classes.first_c6;
     EXPECT_EQ(classes.c[6], classes.c6_without_prior_pose) << "seed " << seed << ": a C6 frame not of the no-prior-pose form, first at " << classes.first_c6;
     total.c6_without_prior_pose += classes.c6_without_prior_pose;
+    EXPECT_EQ(classes.c6a_of_form, classes.c6a) << "seed " << seed << ": a C6a frame not of the rule's form (a pose, no last pose, reset_count unchanged)";
     total.c6a += classes.c6a;
     for (const double s : classes.c6a_stamps) {
       std::cout << "C6a frame: seed " << seed << " stamp " << std::setprecision(9) << s << std::endl;

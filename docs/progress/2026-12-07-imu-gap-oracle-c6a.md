@@ -14,13 +14,17 @@ The rule was posted before this run: [frozen rule "oracle class C6a"](https://gi
 - **Pass line**: met on arm64. Every frame of H is in exactly one class (31 + 136 + 53 + 4 = 224) and C6 = 0.
 - **Predictions against results**:
   - C6a holds exactly 4 frames, one each in seeds 60, 67, 86, 95, the first at 4.500 s of seed 60: right.
-  - On amd64, H and C1 to C5 are 224, 0, 31, 0, 136, 53: not run here. amd64 runs only in CI (the per-chunk counts are in the CI log of `build-and-test`). The arm64 counts equal these numbers, so there is no difference to report from this side.
-  - A difference between architectures does not fail the run: not applicable, none seen on arm64.
-- **Local mutants** (on the test, reverted, none committed):
-  - C6a dropped (`else if (false)`): killed, 4 of 10 chunks fail (0, 5, 6, 7).
-  - C6a without the `reset_count` condition: survived. C2 comes first, so the condition is implied by the order; it documents the rule.
-  - C6a placed before C2: survived. No C2 frame has an empty `frames`, so the two classes do not overlap in these streams.
-  - C6 assert removed: survived on its own, because C6 is 0 and the C6a class takes the four frames. With C6a also dropped it survives too, because the sum check and the C6-form check both accept those frames as C6; the C6 = 0 assert is then the only check that would catch it, and here it is the one removed.
-  - C6a without the "no last pose" condition: survived. After C5 only C6 frames remain, so the condition does not change any count; the C6 = 0 assert and the form check do not see C6a membership. C6a = 4 is not asserted (the rule's pass line does not ask for it); the prediction is checked in this entry by the printed counts.
+  - On amd64, H and C1 to C5 are 224, 0, 31, 0, 136, 53: pending. amd64 was not run here; it runs only in CI, and the prediction stays pending until the per-chunk counts in the CI log of `build-and-test` are read. The arm64 counts equal these numbers.
+  - A difference between architectures does not fail the run (the pass line is C6 = 0). None is seen on arm64; amd64 is pending.
+- **Form check**: after the review, the test counts the C6a frames of the rule's form (a pose, no last pose so no real hold, `reset_count` unchanged) apart from the class condition, and asserts that this count equals the C6a count, as the old C6-form check did for C6. It asserts only the rule's definition of C6a and adds no pass line. Rerun on arm64, all 10 chunks: same counts, 20 tests passed.
+- **Local mutants** (on the test, reverted, none committed): 7 in all, 2 killed, 5 survived.
+  - Killed: C6a dropped (`else if (false)`), 4 of 10 chunks fail (0, 5, 6, 7).
+  - Killed: C6a without the "no last pose" condition and C5 narrowed (`&& false`) so that C5 frames fall through to C6a: the form check fails in several seeds (10, 40, 50, 60, 90, ...).
+  - Survived: C6a without the "no last pose" condition alone. This is equivalent on these streams: after C5 no frame is left over (C6 = 0 without C6a, except the four C6a frames, which have no real hold), so the wider condition takes the same frames, and the form check holds. The form check guards the case where a frame with a real hold would reach C6a (the killed mutant above).
+  - Survived: C6a without the `reset_count` condition. C2 comes first, so the order implies it.
+  - Survived: C6a placed before C2. No C2 frame has an empty `frames` in these streams.
+  - Survived: C6 assert removed. C6 is 0 anyway.
+  - Survived: C6a dropped and the C6 assert removed. The sum check and the C6-form check accept those frames as C6, so the C6 = 0 assert is the only check that would catch it, and it is the one removed.
+  - C6a = 4 is not asserted (the pass line does not ask for it); it is checked here by the printed counts.
 - **Not verified**: amd64 (CI only), `scripts/ci.sh`.
 - **Open** in [#8](https://github.com/atinfinity/glim_localization/issues/8): the 8 integrations the probe oracle flags outside H (7 covered, 1 uncovered), not traced, and the other items of the plan.
