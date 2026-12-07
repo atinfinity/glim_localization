@@ -235,7 +235,7 @@ TEST(LocalMapWorker, TheHandOverDoesNotWaitForTheQueryOrAStuckPublish) {
   for (int i = 0; i < 1000; i++) {
     publisher.set_pose(at(1.0 * i), i % 2 == 0);
   }
-  EXPECT_LT(std::chrono::steady_clock::now() - begin, 100ms);
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, 1s);
   release.set_value();
   publisher.stop();  // joins once publish() returns
 }

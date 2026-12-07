@@ -21,4 +21,5 @@
 | `publish()` called under the hand-over lock | killed (the blocked-publish test fails) |
 | `start()` keeps the old pose | survived, then killed by the restart test (no cloud before the first pose of an activation) |
 | tile ids not sorted | survived, then killed by the same-set-in-another-order test |
+- **Known limit**: the worker polls the subscriber count every 50 ms, so a subscriber that leaves and one that joins within one poll get no republish. An exception in the worker (including the subscriber count) is caught and reported once until the next successful publish.
 - **Open**: wiring, config, RViz, docs and the launch test (PR 3); the measurement on map M (PR 4).

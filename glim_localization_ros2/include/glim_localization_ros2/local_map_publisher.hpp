@@ -86,6 +86,9 @@ private:
 /// subscriber. set_pose() only locks, copies and notifies; the query, the voxel build and publish()
 /// run on a worker thread, so a slow subscriber blocks the worker only. ROS only; the core does not
 /// depend on it.
+///
+/// Known limit: the worker reads the subscriber count every 50 ms, so a subscriber that leaves and
+/// another that joins within one poll leave the count unchanged and get no republish.
 class LocalMapPublisher {
 public:
   using QueryFn = std::function<std::vector<glim_localization::MapTile::ConstPtr>(
@@ -114,6 +117,7 @@ public:
   LocalMapPublisher(const LocalMapPublisher &) = delete;
   LocalMapPublisher & operator=(const LocalMapPublisher &) = delete;
 
+  /// start() and stop() expect one caller thread at a time (the serialized lifecycle callbacks).
   /// Start the worker. The first pose after it forces a query. No effect when running.
   void start();
   /// Stop and join the worker. No effect when stopped.
@@ -131,6 +135,7 @@ private:
 
   void run();
   void step(LocalMapTrigger & trigger);
+  void warn_once(const char * what);
 
   QueryFn query_;
   Sink sink_;
@@ -142,6 +147,7 @@ private:
   std::optional<Eigen::Isometry3d> pose_;
   bool force_ = false;
   bool running_ = false;
+  bool warned_ = false;  ///< Worker only: a failure was reported since the last publish
   std::thread worker_;
 };
 

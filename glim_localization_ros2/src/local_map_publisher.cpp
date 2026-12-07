@@ -200,13 +200,14 @@ void LocalMapPublisher::step(LocalMapTrigger & trigger)
   if (!pose) {
     return;
   }
-  const double now = steady_seconds();
-  const size_t subscribers = sink_.subscriber_count();
-  if (!trigger.should_query(pose->translation(), now, subscribers)) {
-    return;
-  }
-  trigger.on_query(pose->translation(), now);
+  // Nothing may leave the worker thread (it would terminate the process)
   try {
+    const double now = steady_seconds();
+    const size_t subscribers = sink_.subscriber_count();
+    if (!trigger.should_query(pose->translation(), now, subscribers)) {
+      return;
+    }
+    trigger.on_query(pose->translation(), now);
     std::vector<int> ids;
     auto tiles = query_(*pose, params_.radius, params_.max_tiles);
     tiles.erase(std::remove(tiles.begin(), tiles.end(), nullptr), tiles.end());
@@ -222,9 +223,21 @@ void LocalMapPublisher::step(LocalMapTrigger & trigger)
     auto msg = make_map_cloud(tiles, params_.voxel_size, frame_id_);
     sink_.publish(std::move(msg));
     trigger.on_publish(ids, subscribers);
+    warned_ = false;
   } catch (const std::exception & e) {
-    spdlog::warn("[glim_localization] ~/local_map is not published: {} (local_map_voxel)",
-        e.what());
+    warn_once(e.what());
+  } catch (...) {
+    warn_once("unknown exception");
+  }
+}
+
+void LocalMapPublisher::warn_once(const char * what)
+{
+  // A failure that repeats (every 50 ms for a failing subscriber count) is reported once, until a
+  // publish succeeds again
+  if (!warned_) {
+    warned_ = true;
+    spdlog::warn("[glim_localization] ~/local_map is not published: {} (local_map_voxel)", what);
   }
 }
 
