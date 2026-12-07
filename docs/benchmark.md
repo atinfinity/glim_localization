@@ -440,6 +440,20 @@ docker compose -f docker/sim/compose.yaml build loc-cuda   # glim_localization:d
 
 The output is in `bench/<method>/run<k>`: `launch.txt` (the exact command), `node.log`, the config or parameters, and the recorder files.
 
+### Stage trace
+
+The R2 node can write the time it takes at each step of one scan (`GLIM_LOCALIZATION_STAGE_TRACE=<csv>`, off by default, [progress entry](progress/2026-12-07-stage-trace.md)). `scripts/stage_breakdown.py` joins it to the recorder files and splits the latency above into stages. The rule (what is counted, the shares, when a run is void, what "accounted for" means) is [posted on the issue](https://github.com/atinfinity/glim_localization/issues/272#issuecomment-7474070114); the script mirrors its wording.
+
+```bash
+# in the dev container, once per run, after sim_eval.sh and the build steps of sim_benchmark.sh;
+# docker compose run does not pass the host environment: give it with -e
+SIM_BENCH_STAGE_TRACE=1 sim/scripts/bench_run.sh out/sim_eval glim 1   # also writes bench/glim/run1/stages.csv
+sim/scripts/bench_run.sh out/sim_eval glim 2                           # a run without the trace, for the check below
+python3 -I scripts/stage_breakdown.py --trace out/sim_eval/bench/glim/run1 --no-trace out/sim_eval/bench/glim/run2 --out stages
+```
+
+Stages (one monotonic clock; the sum is the latency of the scan): S1 delivery in (signed), S2 convert, S3 preprocess, S4 queue wait (S4a wait for IMU data, S4b pickup by the odometry thread), S5 odometry (`processing_time`), S6 publish up to the pose, S7 delivery out. Publishing after the pose is shown beside them. S1, S4b and S7 are only bounded by the trace; the script checks that they are at most 25 % of the mean latency, and otherwise says "not accounted for" and names the next probe. It does not check what needs other files: the `compare_methods.py` outcome, the load, foreign containers, commits and images, GPU evidence.
+
 ### Metrics
 
 - **Accuracy:** ATE and RPE (over 1 m) against `traj_gt.txt` with the functions of [`scripts/evaluate.py`](replay.md), without alignment. The window starts 2 s after the first cloud. They cover only the scans with a pose, so a scan without a pose does not lower them; the outcome and the tracked share below do count it, and ATE and RPE are shown for a cell only when every run of it kept tracking (`pass` or `inaccurate`), else the cell shows the outcome counts. All methods publish the pose of the IMU frame in the map frame, which is what the ground truth gives.
