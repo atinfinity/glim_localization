@@ -26,8 +26,8 @@
     - On Linux it is `/proc/loadavg`, with a default limit of 1.0.
     - On the Mac, which has no `/proc/loadavg`, it is the Mac's own 1-minute load from `sysctl -n vm.loadavg`, with a default limit of 4.0. That is the limit of the earlier Mac sessions (the #270 rule).
     - `LOCAL_MAP_HOST_LOAD_LIMIT` overrides the limit, and the source and limit are logged at the start.
-    - `bench_session.sh` gained this fallback in a backward-compatible way: `bench_loadavg` still reads `BENCH_LOADAVG` or `/proc/loadavg` first, and the new `bench_load_source` says which source it reads.
-    - The host driver refuses `BENCH_LOADAVG` (exit 2), so a static file can never stand in for the load.
+    - The sysctl fallback in `bench_session.sh` is opt-in (`BENCH_LOAD_SYSCTL=1`), and only the host side of this script turns it on. Without the opt-in, nothing changes on any host: `bench_loadavg` reads `BENCH_LOADAVG` or `/proc/loadavg`, and a host without `/proc/loadavg` still has no reading. So `sim_benchmark.sh` and `sim_node_memory.sh` still stop with exit 8 on the Mac, and `docs/benchmark.md` needs no change. The new `bench_load_source` says which source is read.
+    - The host driver refuses `BENCH_LOADAVG` and `BENCH_PROC_LOADAVG`, the test hooks (exit 2), so a static file can never stand in for the load.
     - The wait is 300 s by default. A load that cannot be read is never a quiet host.
   - Inside the container, the load check reads the Docker VM's `/proc/loadavg`, with `LOCAL_MAP_LOAD_LIMIT` defaulting to 1.0.
   - The load and the containers are logged before and after each run. Each run directory gets `host_check.json`, with the before and after readings, `ok` and the run's exit code.
@@ -46,9 +46,11 @@
     - a directory with files but no ok check, where the driver stops before any run;
     - a foreign container before and after a run;
     - a load above the limit;
-    - a refused `BENCH_LOADAVG`;
+    - a refused `BENCH_LOADAVG` or `BENCH_PROC_LOADAVG`;
     - `one` without the host driver;
-    - the sysctl fallback of `bench_loadavg` with a stub `sysctl`, including the Mac limit of 4.0 at 3.99 and 4.0.
+    - the sysctl fallback of `bench_loadavg` with a stub `sysctl`;
+    - without the opt-in, a host without `/proc/loadavg` is still unreadable (`bench_wait_load` returns 2);
+    - the Mac limit of 4.0 at 3.99 and 4.0 (only on a host without `/proc/loadavg`; skipped on Linux).
   - Earlier, by hand, with the same stubs, these cases were checked:
     - one container call per run, with the logged lines and `host_check.json`;
     - a foreign container before a run (exit 6, not started) and after a run (exit 6, `ok` false);
