@@ -176,12 +176,12 @@ done
 ready || { tail -n 30 "${dir}/node.log" >&2; echo "FAIL: the node did not become active" >&2; exit 1; }
 node_pid="$(pgrep -f "/${exe}( |$)" | head -n 1)"
 [[ -n "${node_pid}" ]] || { echo "FAIL: no ${exe} process" >&2; exit 1; }
-if [[ "${method}" == glim_gpu ]]; then
-  is_node() {  # the process is the executable of the node (not the launch or a shell) and no zombie
-    local cmd
-    read -r cmd _ <<< "$(ps -ww -o args= -p "${node_pid}" 2> /dev/null || true)"
-    [[ "${cmd}" == */"${exe}" ]]
-  }
+is_node() {  # the process is the executable of the node (not the launch or a shell) and no zombie
+  local cmd
+  read -r cmd _ <<< "$(ps -ww -o args= -p "${node_pid}" 2> /dev/null || true)"
+  [[ "${cmd}" == */"${exe}" ]]
+}
+if [[ "${method}" == glim* ]]; then
   is_node || { echo "FAIL: pid ${node_pid} is not ${exe}" >&2; exit 1; }
 fi
 echo "bench_run: ${method} run ${run}: node pid ${node_pid} active"
@@ -211,8 +211,9 @@ expected="$(python3 "${repo_root}/sim/scripts/bench_maps.py" count "${bag}" "${c
   || { echo "FAIL: counting the clouds of the bag" >&2; exit 1; }
 python3 "${repo_root}/sim/scripts/bench_maps.py" finish "${dir}" "${expected}" "${node_exited}" \
   || { echo "FAIL: the run is not complete (clouds of the bag: ${expected})" >&2; exit 1; }
-if [[ "${method}" == glim_gpu ]]; then
-  # TERM to `ros2 launch` would orphan the node, which keeps its GPU memory: stop the node itself first.
+if [[ "${method}" == glim* ]]; then
+  # TERM to `ros2 launch` ends the launch at once and orphans the node, which is then killed with the container:
+  # it would keep its GPU memory, and it would not run stop(), which writes the stage trace. Stop the node itself first.
   kill -TERM "${node_pid}" 2> /dev/null || true
   for _ in $(seq 40); do  # 20 s
     is_node || break
@@ -224,6 +225,13 @@ if [[ "${method}" == glim_gpu ]]; then
     exit 1
   fi
   stop_run
+  # A node that died during the run wrote nothing; its run is kept as such (node_exited).
+  if [[ -n "${GLIM_LOCALIZATION_STAGE_TRACE:-}" && "${node_exited}" -eq 0 && ! -s "${GLIM_LOCALIZATION_STAGE_TRACE}" ]]; then
+    echo "FAIL: the node did not write the stage trace ${GLIM_LOCALIZATION_STAGE_TRACE}" >&2
+    exit 1
+  fi
+fi
+if [[ "${method}" == glim_gpu ]]; then
   sleep 2  # the driver frees the memory
   kill -TERM "${sampler}" 2> /dev/null || true  # it takes the `after` sample, with the node gone
   wait "${sampler}" || { cat "${dir}/gpu_samples.log" >&2; echo "FAIL: the GPU sampler" >&2; exit 1; }
