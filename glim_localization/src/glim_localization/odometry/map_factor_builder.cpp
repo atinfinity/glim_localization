@@ -124,6 +124,29 @@ MapFactors create_map_factors(
   return result;
 }
 
+MapResidualSums map_residual_sums(
+  const std::vector<MapTile::ConstPtr>& tiles,
+  const gtsam_points::PointCloud::ConstPtr& frame,
+  const Eigen::Isometry3d& T_world_imu,
+  gtsam::Key key,
+  int num_threads) {
+  MapResidualSums sums;
+  gtsam::Values values;
+  values.insert(key, gtsam::Pose3(T_world_imu.matrix()));
+  for (const auto& tile : tiles) {
+    gtsam_points::IntegratedVGICPFactor factor(gtsam::Pose3(tile->T_world_origin.matrix()), key, tile->voxelmaps.front(), frame);
+    factor.set_num_threads(num_threads);
+    // The same steps as linearize() up to the evaluation, which then skips the Jacobians and the HessianFactor. The
+    // base-class calls are public; the VGICP overrides are not.
+    const gtsam_points::IntegratedMatchingCostFactor& base = factor;
+    const Eigen::Isometry3d delta = base.calc_delta(values);
+    base.update_correspondences(delta);
+    sums.error += base.evaluate(delta);
+    sums.num_inliers += factor.num_inliers();
+  }
+  return sums;
+}
+
 double map_inlier_ratio(
   const std::vector<MapTile::ConstPtr>& tiles,
   const gtsam_points::PointCloud::ConstPtr& frame,
