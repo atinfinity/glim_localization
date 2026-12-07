@@ -502,6 +502,12 @@ def test_clock_guard_is_undetermined_before_any_line(tmp_path, bad):
     assert v["lines"] == {} and v["guards"] == {}  # P2 and G-load read no age
 
 
+@pytest.mark.parametrize("cell", ["U1", "UL"])
+def test_clock_guard_reads_every_cell(tmp_path, cell):
+    v = guarded(tmp_path, lambda i: -1.66e9 if i == 7 else 1.0, cell=cell)
+    assert v["undetermined_reasons"] == ["clock_mismatch"] and v["lines"] == {}
+
+
 @pytest.mark.parametrize("edge", [0.0, 1e6])
 def test_clock_guard_limits_are_inclusive(tmp_path, edge):
     v = guarded(tmp_path, lambda i: edge if i == 7 else 1.0)

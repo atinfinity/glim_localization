@@ -27,6 +27,7 @@ Exit codes: 0 ok, 1 conversion failed, 2 bad arguments.
 import argparse
 import csv
 import json
+import math
 import os
 import sys
 
@@ -216,6 +217,9 @@ def main(argv=None):
                         help="add this to the log time of every message; the header stamps stay")
     args = parser.parse_args(argv)
 
+    if not math.isfinite(args.log_time_offset):
+        print("error: --log-time-offset must be finite", file=sys.stderr)
+        return 2
     if os.path.exists(args.out):
         print(f"error: {args.out} already exists", file=sys.stderr)
         return 2
@@ -243,6 +247,10 @@ def main(argv=None):
         imus = [(ns + shift, m) for ns, m in imus]
         extra = [(t, ty, ns + shift, m) for t, ty, ns, m in extra]
         wheel = [(t, ty, ns + shift, m) for t, ty, ns, m in wheel]
+        first = min([ns for ns, _ in clouds + imus] + [ns for _, _, ns, _ in extra + wheel])
+        if first < 0:
+            print(f"error: --log-time-offset {args.log_time_offset} gives a log time below 0", file=sys.stderr)
+            return 1
     bag_tools.write_bag(args.out, clouds, imus, plugin, extra + wheel)
     print(
         f"wrote {len(clouds)} frames, {len(imus)} IMU samples ({num_imus - len(imus)} dropped), {len(extra)} initial poses"

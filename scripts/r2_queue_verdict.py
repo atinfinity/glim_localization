@@ -69,8 +69,8 @@ P3_TRANS_M = 0.10
 P3_ROT_DEG = 1.0
 CELLS = {"U1": (0, 1.0), "B1": (5, 1.0), "UL": (0, 4.0), "BL": (5, 4.0),
          "UL8": (0, FALLBACK_RATE), "BL8": (5, FALLBACK_RATE)}
-# reported only (the predictions), never judged
 AGE_CLOCK_MAX_S = 1e6           # a finite pose_age of a valid run outside [0, this] means two time bases: undetermined
+# reported only (the predictions), never judged
 PRED_B1_AGE_MAX_S = 0.2
 PRED_UL_FINAL_AGE_S = (5.0, 25.0)
 PRED_BL_AGE_MAX_S = (0.8, 1.3)
