@@ -230,6 +230,7 @@ TEST(StageTrace, TwoThreadsJoinEveryRow) {
   StageTrace trace("unused");
   std::atomic<int> queued{0};  // frames handed over to the odometry thread
   std::atomic<int> done{0};    // frames the odometry thread has finished
+  std::atomic<int> imu_sent{0};  // IMU samples handed over
 
   std::thread odometry([&] {
       for (int k = 0; k < kFrames; ++k) {
@@ -246,11 +247,17 @@ TEST(StageTrace, TwoThreadsJoinEveryRow) {
   std::thread imu([&] {
       for (int k = 0; k < kFrames * 5; ++k) {
         trace.on_imu(1.0 + 0.02 * k + 0.1);
+        imu_sent.store(k + 1, std::memory_order_release);
       }
     });
   for (int k = 0; k < kFrames; ++k) {
     // The odometry thread is at most a few frames behind (a mark searches the newest rows only)
     while (k - done.load(std::memory_order_acquire) > 100) {
+      std::this_thread::yield();
+    }
+    // The IMU thread is at most a few frames behind too (on_imu closes the newest rows only).
+    // Frame k needs the sample 5 k + 5; 5 samples per frame.
+    while (k - imu_sent.load(std::memory_order_acquire) / 5 > 100) {
       std::this_thread::yield();
     }
     const double stamp = 1.0 + 0.1 * k;
