@@ -1482,3 +1482,9 @@ def test_a_traced_run_whose_node_died_is_kept_as_such(rec, harness):
     done, base = harness("glim", SIM_BENCH_STAGE_TRACE="1", STUB_KILL_NODE="1", STUB_NO_TRACE="1")
     assert done.returncode == 0, done.stderr
     assert json.loads((base / "resources.json").read_text())["node_exited"] is True
+
+
+def test_a_glim_run_whose_pid_is_not_the_node_does_not_exist(rec, harness):
+    done, base = harness("glim", STUB_NODE_NAME="/usr/bin/python3")
+    assert done.returncode == 1 and "/glim_localization_node" in done.stderr and "is not" in done.stderr
+    assert not (base / "resources.json").exists()

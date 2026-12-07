@@ -10,8 +10,8 @@
   - A run whose node died during the run is kept as before, with `node_exited`.
   - `lidarloc` runs are unchanged.
 - **Verification**:
-  - In a debug container (not a measurement), with the node stopped first, the node ended in about 1 s and logged `stage trace: wrote ...`.
-  - `scripts/tests/test_bench_maps.py`: 5 new or changed cases (the node is stopped; `lidarloc` stops the launch only; a node that ignores TERM fails the run; a traced run has its trace; a missing trace fails the run; a node that died keeps its run). All 193 pass in the dev image.
+  - In a debug container (not a measurement, no data played), the node got SIGTERM first. It logged `stage trace: wrote 0 frames ...` about 5 ms later and left a `stages.csv` with the header. This shows the write path in `stop()` only; rows of real frames are shown by the repeat session.
+  - `scripts/tests/test_bench_maps.py`: 7 new or changed cases (the node is stopped; `lidarloc` stops the launch only; a node that ignores TERM fails the run; a traced run has its trace; a missing trace fails the run; a node that died keeps its run; a pid that is not the node fails a `glim` run). All 193 pass in the dev image.
   - 5 mutants on the new lines are all killed: stopping only `glim_gpu`, no trace check, no `node_exited` guard, no TERM to the node, and no exit after a missing trace.
 - **The void session, reported as the rule requires.** arm64, Docker, shared Mac, image built 2026-12-05.
   - Load: the 1-minute load was 1.29 to 1.65 before and after every run, against the limit of 4.0. No other container was running.
