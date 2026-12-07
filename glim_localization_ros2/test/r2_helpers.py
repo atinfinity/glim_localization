@@ -76,13 +76,14 @@ def strip_comments(path):
     return load_launch_utils().load_json_with_comments(path)
 
 
-def make_config_dir(glim_ros_overrides=None):
+def make_config_dir(glim_ros_overrides=None, localization_ros_overrides=None):
     """
     Copy config/r2 (and the r1 files it refers to) with reliable, deep input queues.
 
     The installed config subscribes with the sensor_data profile (best effort), as GLIM does. A
     test must not lose a message in DDS: a lost IMU sample is an IMU gap and changes reset_count.
-    `glim_ros_overrides`, if given, is merged into the glim_ros section of config_ros.json.
+    `glim_ros_overrides`, if given, is merged into the glim_ros section of config_ros.json, and
+    `localization_ros_overrides` into its localization_ros section.
     map_path is left to the ROS parameter. The copy is removed when the test process exits.
     """
     share = os.path.join(get_package_share_directory('glim_localization_ros2'), 'config')
@@ -97,6 +98,7 @@ def make_config_dir(glim_ros_overrides=None):
     config['glim_ros']['points_qos'] = {
         'profile': 'default', 'reliability': 'reliable', 'depth': 1000}
     config['glim_ros'].update(glim_ros_overrides or {})
+    config['localization_ros'].update(localization_ros_overrides or {})
     with open(path, 'w') as f:
         json.dump(config, f)
     return os.path.join(root, 'r2')

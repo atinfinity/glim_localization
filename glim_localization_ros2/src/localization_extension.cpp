@@ -41,6 +41,7 @@
 #include "glim_localization_ros2/imu_scale.hpp"
 #include "glim_localization_ros2/init_pose_lead.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
+#include "glim_localization_ros2/local_map_publisher.hpp"
 #include "glim_localization_ros2/map_publisher.hpp"
 #include "glim_localization_ros2/wheel_odom_input.hpp"
 
@@ -99,6 +100,9 @@ public:
   ~LocalizationExtension() override
   {
     bridge_->detach();
+    if (local_map_publisher_) {
+      local_map_publisher_->stop();
+    }
     if (wheel_) {
       spdlog::info(
         "[glim_localization] wheel odometry received {}, rejected {}, dropped by the odometry {}",
@@ -160,6 +164,28 @@ public:
       } else {
         spdlog::warn(
             "[glim_localization] no localization odometry is loaded, so ~/map is not published");
+      }
+    }
+
+    // ~/local_map: opt-in. The query lambda holds the map, so it outlives the worker whatever the
+    // destruction order. Poses come from the bridge (add_frame), with force after a reset
+    const LocalMapSettings local_map_settings = read_local_map_settings(config);
+    if (local_map_settings.enabled) {
+      if (const auto map = glim_localization::LocalizationCallbacks::loaded_map()) {
+        local_map_publisher_ = std::make_shared<LocalMapPublisher>(
+          node.get_node_topics_interface(), node.get_clock(),
+          [map](const Eigen::Isometry3d & pose, double radius, int max_tiles) {
+            return map->query(pose, radius, max_tiles);
+          },
+          params.map_frame, local_map_settings.params);
+        local_map_publisher_->start();
+        bridge_->set_local_map(local_map_publisher_);
+        spdlog::info("[glim_localization] ~/local_map is on (radius {} m, voxel {} m)",
+            local_map_settings.params.radius, local_map_settings.params.voxel_size);
+      } else {
+        spdlog::warn(
+          "[glim_localization] no localization odometry is loaded, so ~/local_map is not "
+          "published");
       }
     }
 
@@ -360,6 +386,7 @@ private:
 
   std::shared_ptr<EstimateBridge> bridge_;
   std::unique_ptr<MapPublisher> map_publisher_;
+  std::shared_ptr<LocalMapPublisher> local_map_publisher_;
   std::shared_ptr<WheelInput> wheel_;
 };
 

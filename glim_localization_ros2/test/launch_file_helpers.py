@@ -77,17 +77,55 @@ def check_map(test, cloud):
     test.assertEqual(len(cloud.data), cloud.row_step * cloud.height)
 
 
-def r2_launch(use_composition, container_executable=None):
+def local_map_publishers(node, topic):
+    """Return the publishers on `topic` (as the graph reports them)."""
+    return node.get_publishers_info_by_topic(topic)
+
+
+def subscribe_local_map(node, topic):
+    """
+    Subscribe to `topic` with the QoS of ~/local_map (reliable, volatile, depth 1).
+
+    Returns the list that collects the clouds. ~/local_map is built only while it has a subscriber.
+    """
+    received = []
+    qos = QoSProfile(
+        depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.VOLATILE)
+    node.create_subscription(PointCloud2, topic, received.append, qos)
+    return received
+
+
+def wait_for_local_map(node, received, timeout=MAP_TIMEOUT_S):
+    """Spin until `received` (see subscribe_local_map) has a cloud and return it."""
+    end = time.monotonic() + timeout
+    while not received:
+        if time.monotonic() > end:
+            raise AssertionError(f'no ~/local_map cloud within {timeout} s')
+        rclpy.spin_once(node, timeout_sec=0.1)
+    return received[-1]
+
+
+def check_local_map(test, cloud):
+    """Check a ~/local_map cloud of the fixture map: not empty, in the map frame, x y z."""
+    test.assertEqual(cloud.header.frame_id, 'map')
+    test.assertGreater(cloud.width * cloud.height, 0)
+    test.assertEqual([f.name for f in cloud.fields], ['x', 'y', 'z'])
+    test.assertEqual(len(cloud.data), cloud.row_step * cloud.height)
+
+
+def r2_launch(use_composition, container_executable=None, local_map=False):
     """
     Include the installed R2 launch file.
 
     With the test config (reliable inputs), the fixture map, /clock and autostart.
     `container_executable`, if given, is passed on (the launch file's default otherwise).
+    `local_map`: set localization_ros.publish_local_map (off in the shipped config).
     """
     r2_helpers.require_env('GLIM_R1_BAG')
     r2_helpers.require_env('GLIM_R1_DATA')
     arguments = {
-        'config_path': r2_helpers.make_config_dir(),
+        'config_path': r2_helpers.make_config_dir(
+            localization_ros_overrides={'publish_local_map': True} if local_map else None),
         'map_path': r2_helpers.require_env('GLIM_R1_MAP'),
         'use_sim_time': 'true',
         'autostart': 'true',

@@ -363,7 +363,7 @@ size_t LocalizationPublisher::aligned_clouds() const
   return aligned_clouds_;
 }
 
-void LocalizationPublisher::on_frame(const FrameEstimate & frame)
+bool LocalizationPublisher::on_frame(const FrameEstimate & frame)
 {
   if (!std::isfinite(frame.stamp) || frame.stamp < 0.0 || !is_finite(frame.T_map_imu) ||
     !frame.v_map_imu.allFinite() || !frame.w_imu.allFinite() ||
@@ -373,7 +373,7 @@ void LocalizationPublisher::on_frame(const FrameEstimate & frame)
     // pending re-anchor
     RCLCPP_WARN_THROTTLE(node_.get_node_logging_interface()->get_logger(), *clock_, 5000,
         "dropped a frame with a non-finite stamp, pose, velocity or IMU bias");
-    return;
+    return false;
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
@@ -381,7 +381,7 @@ void LocalizationPublisher::on_frame(const FrameEstimate & frame)
     ++stale_frames_;
     RCLCPP_WARN_THROTTLE(node_.get_node_logging_interface()->get_logger(), *clock_, 5000,
         "dropped a frame whose stamp is not newer than the last one");
-    return;
+    return false;
   }
   last_stamp_ = frame.stamp;
   allow_older_stamp_ = false;
@@ -389,6 +389,7 @@ void LocalizationPublisher::on_frame(const FrameEstimate & frame)
     ++unpaired_frames_;
   }
   pending_ = frame;
+  return true;
 }
 
 void LocalizationPublisher::publish_frame(const FrameEstimate & frame, uint8_t state)

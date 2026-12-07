@@ -22,6 +22,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
+#include "glim/util/config.hpp"
 #include "glim_localization/map/map_tile.hpp"
 
 namespace glim_localization_ros2
@@ -39,6 +40,17 @@ struct LocalMapParams
 
 /// @throw std::invalid_argument naming the config key of a value that is out of range or not finite
 void check_local_map_params(const LocalMapParams & params);
+
+/// publish_local_map and the local_map_* keys of the "localization_ros" section of config_ros.json
+struct LocalMapSettings
+{
+  bool enabled = false;  ///< publish_local_map: construct the LocalMapPublisher only when true
+  LocalMapParams params;
+};
+
+/// Read the keys (defaults as in LocalMapParams) and check them, also when disabled
+/// @throw std::invalid_argument see check_local_map_params
+LocalMapSettings read_local_map_settings(const glim::Config & config_ros);
 
 /// QoS of ~/local_map: reliable, volatile, depth 1 (no copy is held for a late subscriber; the
 /// publisher republishes when one joins)

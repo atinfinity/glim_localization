@@ -51,6 +51,21 @@ void check_local_map_params(const LocalMapParams & p)
   }
 }
 
+LocalMapSettings read_local_map_settings(const glim::Config & config)
+{
+  LocalMapSettings settings;
+  auto & p = settings.params;
+  const char * section = "localization_ros";
+  settings.enabled = config.param<bool>(section, "publish_local_map", settings.enabled);
+  p.radius = config.param<double>(section, "local_map_radius", p.radius);
+  p.voxel_size = config.param<double>(section, "local_map_voxel", p.voxel_size);
+  p.max_tiles = config.param<int>(section, "local_map_max_tiles", p.max_tiles);
+  p.update_distance = config.param<double>(section, "local_map_update_distance", p.update_distance);
+  p.min_period = config.param<double>(section, "local_map_min_period", p.min_period);
+  check_local_map_params(p);
+  return settings;
+}
+
 LocalMapTrigger::LocalMapTrigger(double update_distance, double min_period)
 : update_distance_(update_distance), min_period_(min_period)
 {

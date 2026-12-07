@@ -9,11 +9,14 @@
 // calls the slots itself, as the odometry thread would.
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
@@ -25,6 +28,7 @@
 #include "glim/odometry/estimation_frame.hpp"
 #include "glim_localization/util/process_claim.hpp"
 #include "glim_localization_ros2/estimate_bridge.hpp"
+#include "glim_localization_ros2/local_map_publisher.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
 
 namespace
@@ -339,5 +343,157 @@ TEST_F(EstimateBridgeTest, FramesWithoutGyroReachTheStatusAndAFreshAttachStartsA
   EXPECT_EQ(statuses[2].frames_without_gyro, 0);
   executor.remove_node(node_);
   executor.remove_node(observer);
+  bridge->disconnect();
+}
+
+// The poses of the published frames reach the local map publisher. A pose that stands still queries
+// once; the first pose after a change of reset_count queries again (force), and a status with the
+// same count does not. Detach drops the publisher.
+TEST_F(EstimateBridgeTest, LocalMapGetsEachPoseAndAForcedQueryAfterAReset) {
+  using glim_localization_ros2::LocalMapParams;
+  using glim_localization_ros2::LocalMapPublisher;
+  auto bridge = make_attached_bridge();
+  EstimateBridge::connect(bridge, "bridge");
+  std::atomic<int> queries{0};
+  LocalMapParams params;
+  params.update_distance = 1e6;  // only the first pose and a force query
+  params.min_period = 0.0;
+  auto local_map = std::make_shared<LocalMapPublisher>(
+    [&queries](const Eigen::Isometry3d &, double, int) {
+      ++queries;
+      return std::vector<glim_localization::MapTile::ConstPtr>();
+    },
+    LocalMapPublisher::Sink{[] {return size_t(1);}, [](sensor_msgs::msg::PointCloud2 &&) {}},
+    "map", params);
+  local_map->start();
+  bridge->set_local_map(local_map);
+  const auto wait_for = [&queries](int n) {
+      for (int i = 0; i < 400 && queries < n; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      return queries.load();
+    };
+  const auto settle = [] {std::this_thread::sleep_for(std::chrono::milliseconds(300));};
+  for (int i = 0; i <= 600; ++i) {
+    bridge->add_imu(i / 100.0, Eigen::Vector3d::Zero());
+  }
+
+  dispatch_frame(1.0, 0);
+  EXPECT_EQ(wait_for(1), 1);  // the first pose
+  glim_localization::LocalizationStatus status;
+  status.stamp = 1.0;
+  status.frame_id = 0;
+  bridge->add_status(status);
+  dispatch_frame(2.0, 1);
+  settle();
+  EXPECT_EQ(queries.load(), 1);  // same place, no reset
+
+  status.stamp = 2.0;
+  status.frame_id = 1;
+  bridge->add_status(status);
+  dispatch_frame(2.5, 2);
+  settle();
+  EXPECT_EQ(queries.load(), 1);  // a status with the same count is no reset
+  glim_localization::LocalizationStatus reset;
+  reset.stamp = -1.0;
+  reset.frame_id = -1;
+  reset.reset_count = 1;
+  bridge->add_status(reset);
+  dispatch_frame(3.0, 3);
+  EXPECT_EQ(wait_for(2), 2);  // forced by the reset
+
+  dispatch_frame(4.0, 4);
+  settle();
+  EXPECT_EQ(queries.load(), 2);  // the force was spent on one pose
+
+  // Detach releases the publisher: the test holds the only reference left
+  glim_localization::LocalizationStatus reset2;
+  reset2.stamp = -1.0;
+  reset2.frame_id = -1;
+  reset2.reset_count = 2;
+  bridge->add_status(reset2);  // a force is pending
+  EXPECT_GT(local_map.use_count(), 1);
+  bridge->detach();
+  EXPECT_EQ(local_map.use_count(), 1);
+  dispatch_frame(5.0, 5);
+  settle();
+  EXPECT_EQ(queries.load(), 2);
+  local_map->stop();
+  bridge->disconnect();
+}
+
+// A frame the publisher drops (a stale stamp, a non-finite pose) is not handed over: a NaN pose
+// would freeze the trigger. A force that was pending waits for the next frame that is kept.
+TEST_F(EstimateBridgeTest, LocalMapIgnoresDroppedFramesAndKeepsAPendingForce) {
+  using glim_localization_ros2::LocalMapParams;
+  using glim_localization_ros2::LocalMapPublisher;
+  auto bridge = make_attached_bridge();
+  EstimateBridge::connect(bridge, "bridge");
+  std::atomic<int> queries{0};
+  std::atomic<bool> finite{true};
+  LocalMapParams params;
+  params.update_distance = 1e6;
+  params.min_period = 0.0;
+  auto local_map = std::make_shared<LocalMapPublisher>(
+    [&](const Eigen::Isometry3d & pose, double, int) {
+      ++queries;
+      if (!pose.matrix().allFinite()) {
+        finite = false;
+      }
+      return std::vector<glim_localization::MapTile::ConstPtr>();
+    },
+    LocalMapPublisher::Sink{[] {return size_t(1);}, [](sensor_msgs::msg::PointCloud2 &&) {}},
+    "map", params);
+  local_map->start();
+  bridge->set_local_map(local_map);
+  const auto wait_for = [&queries](int n) {
+      for (int i = 0; i < 400 && queries < n; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      return queries.load();
+    };
+  const auto settle = [] {std::this_thread::sleep_for(std::chrono::milliseconds(300));};
+  for (int i = 0; i <= 600; ++i) {
+    bridge->add_imu(i / 100.0, Eigen::Vector3d::Zero());
+  }
+  const auto dispatch_nan = [](double stamp, int64_t id) {
+      auto frame = std::make_shared<glim::EstimationFrame>();
+      frame->stamp = stamp;
+      frame->id = id;
+      frame->T_world_imu.setIdentity();
+      frame->T_world_imu.translation().x() = std::nan("");
+      frame->v_world_imu.setZero();
+      frame->imu_bias.setZero();
+      frame->frame_id = glim::FrameID::IMU;
+      glim::OdometryEstimationCallbacks::on_update_new_frame(
+        glim::EstimationFrame::ConstPtr(frame));
+    };
+
+  dispatch_frame(2.0, 0);
+  EXPECT_EQ(wait_for(1), 1);
+  glim_localization::LocalizationStatus reset;
+  reset.stamp = -1.0;
+  reset.frame_id = -1;
+  reset.reset_count = 1;
+  glim_localization::LocalizationStatus first;
+  first.stamp = 2.0;
+  first.frame_id = 0;
+  bridge->add_status(first);  // the count is 0 here; the reset comes next
+  bridge->add_status(reset);  // force is pending
+
+  dispatch_nan(3.0, 1);   // dropped: non-finite pose
+  dispatch_frame(1.0, 2);  // dropped: older than the last accepted stamp
+  settle();
+  EXPECT_EQ(queries.load(), 1);
+  EXPECT_TRUE(finite.load());
+
+  dispatch_frame(4.0, 3);  // kept: carries the pending force
+  EXPECT_EQ(wait_for(2), 2);
+  EXPECT_TRUE(finite.load());
+  dispatch_frame(5.0, 4);
+  settle();
+  EXPECT_EQ(queries.load(), 2);  // spent
+
+  local_map->stop();
   bridge->disconnect();
 }
