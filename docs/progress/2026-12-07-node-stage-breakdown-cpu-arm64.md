@@ -6,7 +6,7 @@
 - **What**: the benchmark latency of one scan (the recorder receives the pose, minus the recorder receives the cloud) split into stages. The stages come from the opt-in stage trace ([entry](2026-12-07-stage-trace.md)) and `scripts/stage_breakdown.py` ([entry](2026-12-07-stage-breakdown.md)). The rule was [posted before any run](https://github.com/atinfinity/glim_localization/issues/272#issuecomment-7474070114), with [one clarification](https://github.com/atinfinity/glim_localization/issues/272#issuecomment-7475560426), also before any run: the 2 s window governs which scans are counted.
 - **Session**: the Gazebo room bag, at 1x, with the shipped config and threads, method `glim`. 6 runs, trace off and on in turn (off first), at `af63e8f`, all with one dev image.
   - The 1-minute load was 1.39 to 2.12 before and after every run, against the Mac limit of 4.0. No other container was running.
-  - All 6 runs are `pass` in `compare_methods.py`. The recorder got all 601 clouds in every run.
+  - All 6 runs are `pass` in `compare_methods.py`. The recorder got all 601 clouds in every run. The node did not receive 9 to 32 of them per run ("Not received" in the benchmark table, median 17; lost before its callback, [#129](https://github.com/atinfinity/glim_localization/issues/129)). The coverage below is over the scans with a pose.
   - This is the repeat the rule allows. The first session (`ff6191c`) was void: the harness killed the node before it could write the trace. The cause, the fix and that session's numbers are in [this entry](2026-12-07-bench-stop-node.md).
 - **Verdict of `stage_breakdown.py`: accounted for.**
   - Coverage: 565, 569 and 573 counted scans, 100.0 % of the scans with a pose in the window.
@@ -42,9 +42,9 @@
 
 - **Observations** (not a ranking):
   - Odometry and preprocessing make up about 94 % of the latency on this host.
-  - S4a is 0 in every scan, and no scan lacks t5: the IMU sample past the scan end always arrived before preprocessing ended. The whole queue wait (about 2 ms) is the pickup by the odometry thread. For reference, GLIM's `AsyncOdometryEstimation` at the pinned commit sleeps 1 ms when both of its queues are empty. This entry does not test whether that sleep explains S4b.
+  - S4a is 0 in every scan, and no scan lacks t5: the IMU sample past the scan end always arrived before preprocessing ended. The whole queue wait (about 2 ms) is the pickup by the odometry thread. For reference, GLIM's `AsyncOdometryEstimation` at the pinned commit sleeps 1 ms when it has no IMU data and no frame waiting. This entry does not test whether that sleep explains S4b.
   - S1 is negative (about -1.4 ms): the node's callback runs before the recorder's. Both are on the same monotonic clock in one container.
-  - The issue's "18 ms" compared data sets from different hosts. On this bag and host the whole latency is about 18.4 ms, and the trace accounts for all of it.
+  - The issue's gap compared the node on the Gazebo bag with odometry on the synthetic replay. This session measures the node on the bag only, and the trace accounts for all of its latency on this host. It does not test the issue's gap, which is for the benchmark host.
 - **Deviations**:
   - `docker compose` could not create a network on the shared host, so the services ran as plain `docker run` with the same environment (`ROS_DOMAIN_ID=42`, discovery on localhost).
   - `sim_benchmark.sh` would build images, so `bench_run.sh` was called directly. There is therefore no `host.json`.
