@@ -135,7 +135,7 @@ private:
 
   void run();
   void step(LocalMapTrigger & trigger);
-  void warn_once(const char * what);
+  void warn_once(const std::string & what);
 
   QueryFn query_;
   Sink sink_;

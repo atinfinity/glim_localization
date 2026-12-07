@@ -258,6 +258,28 @@ TEST(LocalMapWorker, TheSameTilesInAnotherOrderAreTheSameSet) {
   EXPECT_EQ(published, 1);
 }
 
+TEST(LocalMapWorker, SurvivesAFailingSubscriberCountAndPublishesLater) {
+  std::atomic<int> polls{0};
+  std::atomic<int> published{0};
+  LocalMapPublisher publisher(fake_query(1),
+    {[&]() -> size_t {
+        const int n = polls++;
+        if (n == 0) {
+          throw std::runtime_error("count failed");
+        }
+        if (n == 1) {
+          throw 42;  // not a std::exception
+        }
+        return 1;
+      }, [&](PointCloud2 &&) {published++;}}, "map", fast_params());
+  publisher.start();
+  publisher.set_pose(at(0.0));
+  ASSERT_TRUE(wait_for([&] {return published.load() == 1;}));
+  EXPECT_GE(polls, 3);
+  std::this_thread::sleep_for(200ms);
+  EXPECT_EQ(published, 1);
+}
+
 TEST(LocalMapWorker, RestartForcesTheFirstPoseAgain) {
   std::atomic<int> published{0};
   LocalMapPublisher publisher(fake_query(1),

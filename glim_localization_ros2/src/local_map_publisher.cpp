@@ -218,12 +218,14 @@ void LocalMapPublisher::step(LocalMapTrigger & trigger)
     if (!trigger.should_publish(ids)) {
       return;
     }
-    // The error text of a too large cloud names map_cloud_voxel (the shared builder); the key to
-    // raise here is local_map_voxel
+    // The error text of a too large cloud names map_cloud_voxel (the shared builder); the catch
+    // below names local_map_voxel instead
     auto msg = make_map_cloud(tiles, params_.voxel_size, frame_id_);
     sink_.publish(std::move(msg));
     trigger.on_publish(ids, subscribers);
     warned_ = false;
+  } catch (const std::length_error & e) {
+    warn_once(std::string(e.what()) + " (raise local_map_voxel)");
   } catch (const std::exception & e) {
     warn_once(e.what());
   } catch (...) {
@@ -231,13 +233,13 @@ void LocalMapPublisher::step(LocalMapTrigger & trigger)
   }
 }
 
-void LocalMapPublisher::warn_once(const char * what)
+void LocalMapPublisher::warn_once(const std::string & what)
 {
   // A failure that repeats (every 50 ms for a failing subscriber count) is reported once, until a
   // publish succeeds again
   if (!warned_) {
     warned_ = true;
-    spdlog::warn("[glim_localization] ~/local_map is not published: {} (local_map_voxel)", what);
+    spdlog::warn("[glim_localization] ~/local_map is not published: {}", what);
   }
 }
 

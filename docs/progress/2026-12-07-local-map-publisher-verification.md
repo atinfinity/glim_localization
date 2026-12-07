@@ -6,7 +6,7 @@
   - Trigger without ROS: first pose, distance gate (4.9 m no, 5.0 m yes, measured from the last query), tile-set change, period cap (also for a far pose), force, new subscriber (same set republished once; a subscriber that left and came back is new), no subscriber (nothing queried).
   - Worker with a fake query and sink: no query and no cloud without a subscriber; a late subscriber gets one cloud with the pose unchanged; standing still publishes nothing; the same tile set in another order publishes nothing; a restart forgets the old pose and forces a publish. 1000 `set_pose()` calls take under 100 ms while the worker is stuck in `publish()`.
   - rclcpp: publisher reliable and volatile (depth 1 from `local_map_qos()`; the graph info does not report the depth), a subscriber that joins after the first pose gets one cloud.
-  - Mutants of `local_map_publisher.cpp` (change, rebuild, run the test, revert): killed 11 of 11 after two tests were added for the first two survivors.
+  - Mutants of `local_map_publisher.cpp` (change, rebuild, run the test, revert): killed 12 of 12 after two tests were added for the first two survivors.
 
 | Mutant | Result |
 |---|---|
@@ -21,5 +21,6 @@
 | `publish()` called under the hand-over lock | killed (the blocked-publish test fails) |
 | `start()` keeps the old pose | survived, then killed by the restart test (no cloud before the first pose of an activation) |
 | tile ids not sorted | survived, then killed by the same-set-in-another-order test |
+| `catch (...)` removed | killed (a non-std exception from the subscriber count ends the test process) |
 - **Known limit**: the worker polls the subscriber count every 50 ms, so a subscriber that leaves and one that joins within one poll get no republish. An exception in the worker (including the subscriber count) is caught and reported once until the next successful publish.
 - **Open**: wiring, config, RViz, docs and the launch test (PR 3); the measurement on map M (PR 4).
