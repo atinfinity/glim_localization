@@ -4,17 +4,17 @@
 - **Rule**: the [frozen rule](https://github.com/atinfinity/glim_localization/issues/210#issuecomment-7482445156) was posted before any run. Nothing in it moved after a result. It fixes:
   - the 8 grid stamps g1 to g8, over the moving frames of window W;
   - the runs per stamp;
-  - a gate that repeats the #5 run at the window start;
+  - a gate that repeats the [#5](https://github.com/atinfinity/glim_localization/issues/5) run at the window start;
   - the outcome rows O1, U, O2 and O3, and three predictions.
 
   The rule also chose 8 held-out stamps; they were not run.
 
 ## Setup
 
-- Commit `bb9a852` with a clean tree. This is the commit of the #5 sweep, and every `sweep_meta.json` (w and g1 to g8) records it with `dirty: false`.
-- The same build volume and the same `ghcr.io/atinfinity/glim_localization:4dd22d7a…-arm64` image as the #5 sweep.
+- Commit `bb9a852` with a clean tree. This is the commit of the [#5](https://github.com/atinfinity/glim_localization/issues/5) sweep, and every `sweep_meta.json` (w and g1 to g8) records it with `dirty: false`.
+- The same build volume and the same `ghcr.io/atinfinity/glim_localization:4dd22d7a…-arm64` image as the [#5](https://github.com/atinfinity/glim_localization/issues/5) sweep.
 - Mac arm64 Docker, CPU, one container at a time.
-- Map: the cached InnerCity1 map of #5, reused in every run. No sweep log has a `FAIL:` line.
+- Map: the cached InnerCity1 map of [#5](https://github.com/atinfinity/glim_localization/issues/5), reused in every run. No sweep log has a `FAIL:` line.
 - Query: InnerCity3. Every run ends at the end of W (`--end 1748867385.45`).
 - Config: shipped config and threads, search keys as shipped (0.700 score threshold).
 - "Right" means position error < 1.0 m and rotation error < 5 deg against the reference.
@@ -30,7 +30,7 @@
 [Result comment](https://github.com/atinfinity/glim_localization/issues/210#issuecomment-7499427889).
 
 **Gate (step A)**: passes.
-- `exact_nosearch@w`: Gate E passes, 1411 of 1411 rows right, ATE rmse 0.2425 m.
+- `exact_nosearch@w`: Gate E passes, 1411 of 1411 rows right, ATE rmse 0.2426 m.
 - `exact_search@w`: ACCEPTED, 24 of 24 candidates, not truncated, score 0.976 (required band 0.966 to 0.986).
 
 **Grid (steps B and C)**: 24 runs, all `completed` with exit 0, so no run is void. Every report exits 0, and Gate E passes at every stamp.
@@ -49,7 +49,8 @@
 How to read the table:
 - **Search results**: every search evaluated 24 of 24 candidates, was not truncated, and gave reason `NONE`. The yaw is the offset the search applied to the start pose; `yaw90_search` starts 90° off. Its runner-up scores were within 0.003 of those of `exact_search`.
 - **Classes**: from the `all:` line of each report, identical for the three runs at a stamp. DEGRADED, `between` and `wrong` are 0 everywhere.
-- **`r_first`** is the first estimated frame of the no-search start. **`r_tracked`** is the same frame in the #5 run that tracked from the start of W.
+- **Not in the table**: the reference speed per stamp is in the rule's stamp table, and the score gap to the runner-up is in the [result comment](https://github.com/atinfinity/glim_localization/issues/210#issuecomment-7499427889).
+- **`r_first`** is the first estimated frame of the no-search start. **`r_tracked`** is the same frame in the [#5](https://github.com/atinfinity/glim_localization/issues/5) run that tracked from the start of W.
 
 **Outcome: O2.**
 - All 8 stamps are valid.
@@ -70,7 +71,9 @@ How to read the table:
 - No threshold can be read from these numbers. The lowest accepted score is 0.904, at g2.
 - Times are not reported (shared host).
 
-On this drive, the first-scan deficit (`r_tracked - r_first`, up to 0.18 at g3) did not push the search score below 0.700. On the OS1-128 tail it did. The rule does not explain the difference, and this entry does not either.
+Side by side, as observations only (no cause is claimed):
+- Here, the first-scan deficit (`r_tracked - r_first`) was up to 0.182 (g3), and every search score was at least 0.904.
+- On the OS1-128 tail ([earlier entry](2026-12-05-yaw-search-start-stamps.md)), the only rejection (598.552 s, 0.485) came at a stamp where `r_tracked` itself was 0.783. The largest deficit there (0.288 at 618.550 s) was accepted at 0.727.
 
 ## Open
 
