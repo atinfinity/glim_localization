@@ -125,6 +125,10 @@ if(BUILD_TESTING)
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(test_map_publisher localization_publisher)
 
+  ament_add_ros_isolated_gtest(test_local_map_publisher test/test_local_map_publisher.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  target_link_libraries(test_local_map_publisher localization_publisher)
+
   # One localization per process: the process claim and the static slots of EstimateBridge
   ament_add_ros_isolated_gtest(test_estimate_bridge test/test_estimate_bridge.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
