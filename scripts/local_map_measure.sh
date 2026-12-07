@@ -1,38 +1,49 @@
 #!/bin/bash
-# Measurement driver of the local map rule (issue 229, docs/progress/2026-12-07-local-map-plan.md). Inside the dev container
-# after build_colcon.sh (the harness local_map_measure is built under BUILD_TESTING; yard record runs on the host):
+# Measurement driver of the local map rule (issue 229, docs/progress/2026-12-07-local-map-plan.md). Run on the HOST after
+# build_colcon.sh in the dev container (the harness local_map_measure is built under BUILD_TESTING):
 #   scripts/local_map_measure.sh --print [subcommand]   the planned commands, nothing is run
 #   scripts/local_map_measure.sh map [--fallback]        map M (10 M points, 1000 m) or the fallback (5 M, 700 m)
 #   scripts/local_map_measure.sh pilot                   node and harness on map M, today's config -> pilot.json (the 5 GB switch)
 #   scripts/local_map_measure.sh route                   harness, 4 arms x 3: false, today, option 1, option 2
 #   scripts/local_map_measure.sh node-static             the real R2 node, 3 arms x 3: false, today, option 1
-#   scripts/local_map_measure.sh yard record <name>      HOST: record the Gazebo yard once (sim_eval.sh)
+#   scripts/local_map_measure.sh yard record <name>      record the Gazebo yard once (sim_eval.sh)
 #   scripts/local_map_measure.sh yard <name>             the R2 node on that bag, arms A (publish_map false), B (option 1, stress,
 #                                                        viewer), C (today), order A B C x 3
-# Then: scripts/local_map_verdict.py <root>. Output root: LOCAL_MAP_ROOT (default out/local_map_measure), one directory per run
-# (route/<arm>_<i>, node_static/<arm>_<i>, yard/<arm>_<i>); a directory that has any file is never reused (exit 2): move a bad run
-# away (name it <arm>_<i>.invalid-<k>, the verdict lists it) and repeat it. Measured runs need <root>/pilot.json.
-# Session checks before every measured run (scripts/bench_session.sh): the load of this machine below LOCAL_MAP_LOAD_LIMIT
-# (default 1.0, waits LOCAL_MAP_LOAD_WAIT s, default 300; no reading is not a quiet host) and, where docker answers, only the
-# containers of LOCAL_MAP_EXPECTED_CONTAINERS (comma list, default none). Inside the dev container, where every measured run is,
-# docker is absent: the script then says that the host driver must do the container check (docker ps and the load before and
-# after every run); it does not skip it silently.
+# Then: scripts/local_map_verdict.py <root>. Output root: LOCAL_MAP_ROOT, a path inside the repository and relative to it (the
+# container sees the repository only; default out/local_map_measure), one directory per run (route/<arm>_<i>,
+# node_static/<arm>_<i>, yard/<arm>_<i>); a directory that has any file is never reused (exit 2): move a bad run away (name it
+# <arm>_<i>.invalid-<k>, the verdict lists it) and repeat it. Measured runs need <root>/pilot.json.
+# Host driver: every run (each map, each pilot run, each arm and repetition, the restamped yard bag) is one container of its
+# own, started with LOCAL_MAP_DOCKER_RUN (a command prefix, default scripts/docker_run.sh; split on spaces). Around each
+# container the session checks of the benchmark (scripts/bench_session.sh) run on the host. Before: bench_foreign (only the
+# containers of LOCAL_MAP_EXPECTED_CONTAINERS, comma list, default none), bench_wait_load (the 1 minute load below
+# LOCAL_MAP_LOAD_LIMIT, default 1.0, waiting up to LOCAL_MAP_LOAD_WAIT s, default 300; no reading is not a quiet host: on a
+# host without /proc/loadavg, BENCH_LOADAVG names the file) and bench_foreign again. After: bench_foreign and bench_wait_load.
+# The load and the containers are logged before and after each run, and a run directory gets host_check.json (before, after,
+# ok). Foreign or missing containers, or a load that stays high, before a run: the run is not started and the session stops
+# (6, 8). Foreign or missing containers after a run: host_check.json says ok false (the verdict reads the run as invalid) and
+# the session stops (6). A load that stays high after a run keeps the run and stops the session (8).
+# Inside the container the subcommand `one` does a single run, and only when the host driver started it
+# (LOCAL_MAP_HOST_CHECKED=1, else exit 2); it reads the load there once more right before the run.
 # LOCAL_MAP_MEASURE_BIN: the harness binary. The route is the harness' (800 m diagonal, 2 m/s, 60 s standing).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-root="${LOCAL_MAP_ROOT:-${repo_root}/out/local_map_measure}"
+root_rel="${LOCAL_MAP_ROOT:-out/local_map_measure}"
+root="${repo_root}/${root_rel}"
 bin="${LOCAL_MAP_MEASURE_BIN:-/ws/build/colcon/build/glim_localization_ros2/local_map_measure}"
 compiler="${LOCAL_MAP_MAP_COMPILER:-/ws/build/core/tools/map_compiler}"
 load_limit="${LOCAL_MAP_LOAD_LIMIT:-1.0}"
 load_wait="${LOCAL_MAP_LOAD_WAIT:-300}"
 expected="${LOCAL_MAP_EXPECTED_CONTAINERS:-}"
 py=(env -u PYTHONPATH "${GLIM_LOC_PYTHON:-python3}")
+read -r -a docker_run <<< "${LOCAL_MAP_DOCKER_RUN:-${repo_root}/scripts/docker_run.sh}"
 print_only=0
 # shellcheck source=scripts/bench_session.sh
 source "${repo_root}/scripts/bench_session.sh"
 
 die() { echo "local_map_measure: $1" >&2; exit "${2:-1}"; }
+[[ "${root_rel}" != /* && "/${root_rel}/" != */../* ]] || die "LOCAL_MAP_ROOT must be a path inside the repository, relative to it" 2
 run() { if ((print_only)); then printf '+ '; printf '%q ' "$@"; echo; else "$@"; fi; }
 
 # The settings of an arm: key=value of the localization_ros object, every key spelled out
@@ -84,15 +95,9 @@ need_pilot() {  # prints the label of the map every measured run uses
   [[ -d "${root}/maps/${label}" ]] || die "${root}/maps/${label} is missing: run map" 2
   echo "${label}"
 }
-session() {  # the checks before one measured run; any failure stops the session
-  ((print_only)) && { echo "+ session checks (load < ${load_limit}, containers: ${expected:-none})"; return; }
+session() {  # inside the container, right before the measured part: the load once more (the containers: the host driver's)
+  ((print_only)) && { echo "+ load < ${load_limit} in the container"; return; }
   local rc=0
-  if command -v docker > /dev/null 2>&1; then
-    bench_foreign "${expected}" || die "foreign or missing containers" 6
-  else
-    echo "local_map_measure: no docker in this container: the container check is not done here; the host driver must check" \
-      "docker ps (one container) and the load before and after this run"
-  fi
   bench_wait_load "${load_limit}" "${load_wait}" || rc=$?
   case "${rc}" in
     0) echo "local_map_measure: load ${BENCH_LOAD_READ}" ;;
@@ -127,26 +132,36 @@ viewer_stop() {  # TERM: the viewer writes messages.csv when it ends
   ((print_only)) && { echo "+ stop the viewer (TERM)"; return; }
   kill -TERM "${viewer_pid}" 2> /dev/null || true
   wait "${viewer_pid}" 2> /dev/null || true
+  viewer_pid=""
 }
-# The node and its launch, by pid only (no pattern kill): TERM, then wait up to 30 s for both to end
+# The node and its launch, by pid only (no pattern kill). Before the node pid is known, the node is found as a child of the
+# launch (pgrep -P: ros2 launch starts it directly). TERM, up to 30 s, then KILL: never waits for ever. 1 when KILL was needed.
 stop_node() {
   [[ -n "${node_pid}${launch_pid}" ]] || return 0
-  local p
-  for p in ${node_pid} ${launch_pid}; do kill -TERM "${p}" 2> /dev/null || true; done
+  local p pids="${node_pid}" alive="" killed=0
+  [[ -n "${node_pid}" || -z "${launch_pid}" ]] || pids="$(pgrep -P "${launch_pid}" | tr '\n' ' ')" || true
+  pids="${pids} ${launch_pid}"
+  for p in ${pids}; do kill -TERM "${p}" 2> /dev/null || true; done
   for _ in $(seq 60); do
-    { [[ -n "${node_pid}" ]] && kill -0 "${node_pid}" 2> /dev/null; } || { [[ -n "${launch_pid}" ]] && kill -0 "${launch_pid}" 2> /dev/null; } || break
+    alive=""
+    for p in ${pids}; do kill -0 "${p}" 2> /dev/null && alive="${alive} ${p}"; done
+    [[ -n "${alive}" ]] || break
     sleep 0.5
   done
-  [[ -z "${launch_pid}" ]] || wait "${launch_pid}" 2> /dev/null || true
-  if [[ -n "${node_pid}" ]] && kill -0 "${node_pid}" 2> /dev/null; then return 1; fi
+  if [[ -n "${alive}" ]]; then
+    for p in ${alive}; do kill -KILL "${p}" 2> /dev/null || true; done
+    killed=1
+  fi
+  [[ -z "${launch_pid}" ]] || wait "${launch_pid}" 2> /dev/null || true  # ended or killed: this returns
   node_pid="" launch_pid=""
+  return "${killed}"
 }
 reps() { if ((print_only)); then echo 1; else echo 1 2 3; fi; }  # --print shows the first round of 3
 
-cmd_map() {
-  local label=M points=10000000 size=1000
-  [[ "${1:-}" != --fallback ]] || { label=fallback points=5000000 size=700; }
-  [[ ! -e "${root}/maps/${label}" ]] || die "${root}/maps/${label} exists" 2
+map_build() {  # <label>: M or fallback
+  local label="$1" points=10000000 size=1000
+  [[ "${label}" == M ]] || { label=fallback points=5000000 size=700; }
+  [[ ! -e "${root}/maps/${label}" ]] || ((print_only)) || die "${root}/maps/${label} exists" 2
   run mkdir -p "${root}/maps"
   run "${py[@]}" "${repo_root}/scripts/make_synthetic_cloud.py" "${root}/maps/${label}.pcd" --points "${points}" --size "${size}"
   run "${compiler}" "${root}/maps/${label}.pcd" "${root}/maps/${label}"
@@ -193,17 +208,133 @@ node_run() {
     kb="$(awk '/^VmHWM:/ {print $2}' "/proc/${node_pid}/status")"
     [[ "${kb}" =~ ^[0-9]+$ ]] || die "no VmHWM" 1
     printf '{"arm": "%s", "map": "%s", "vm_hwm_kb": %s}\n' "${arm}" "${label}" "${kb}" > "${dir}/result.json"
-    stop_node || die "the node did not end within 30 s after TERM" 1
+    stop_node || die "the node did not end within 30 s after TERM and was killed: no result" 1
   fi
   viewer_stop
 }
 
+# --- Inside the container: one run, started by the host driver ------------------------------------------------------------
+yard_bag() {  # <name>: r2_queue_run.sh needs log time = header stamp (use_sim_time): the restamped copy, one per recording name
+  local out="${repo_root}/out/$1" bag="${root}/yard_bags/$1"
+  [[ ! -e "${bag}" ]] || ((print_only)) || die "${bag} exists" 2
+  run mkdir -p "${root}/yard_bags"
+  run python3 "${repo_root}/sim/scripts/restamp_bag.py" "${out}/bag" "${bag}"
+}
+yard_run() {  # <name> <arm> <rep>
+  local name="$1" arm="$2" rep="$3"
+  local out="${repo_root}/out/${name}" bag="${root}/yard_bags/${name}" dir="${root}/yard/${arm}_${rep}"
+  fresh "${dir}"
+  run "${py[@]}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${dir}/config"
+  # shellcheck disable=SC2046
+  set_keys "${dir}/config/config_ros.json" $(arm_keys "${arm}")
+  session
+  [[ "${arm}" != B ]] || viewer_start "${dir}/view" glim_localization
+  # --bound 0 is the shipped max_queued_frames; the topics, the QoS file and the initial pose (in the config) are the sim bag's
+  run "${repo_root}/scripts/r2_queue_run.sh" --out "${dir}" --bag "${bag}" --map "${out}/map" --cell "${arm}" --bound 0 \
+    --rate 1 --run "${rep}" --config "${dir}/config" --points-topic /sim_eval/lidar/points \
+    --play-topics "/sim_eval/imu /sim_eval/lidar/points" --player-qos "${repo_root}/sim/config/bench_play_qos.yaml"
+  [[ "${arm}" != B ]] || viewer_stop
+}
+# one map <label> | harness <arm> <label> <dir> | node <arm> <label> <dir> | yard-bag <name> | yard <name> <arm> <rep>
+# (<dir> relative to the root)
+cmd_one() {
+  if ! ((print_only)) && [[ "${LOCAL_MAP_HOST_CHECKED:-}" != 1 ]]; then
+    die "LOCAL_MAP_HOST_CHECKED=1 is not set: a measured run starts only from the host driver, which checks the containers \
+and the load before and after it. Run scripts/local_map_measure.sh <subcommand> on the host" 2
+  fi
+  local what="${1:-}"
+  shift || true
+  case "${what}" in
+    map) map_build "$1" ;;
+    harness) ros_env; harness_run "$1" "$2" "${root}/$3" ;;
+    node) ros_env; node_run "$1" "$2" "${root}/$3" ;;
+    yard-bag) yard_bag "$1" ;;
+    yard) ros_env; yard_run "$1" "$2" "$3" ;;
+    *) die "unknown run: one ${what} $*" 2 ;;
+  esac
+}
+
+# --- On the host: one container per run, the session checks of the benchmark around each --------------------------------
+host_only() {
+  ((print_only)) && return 0
+  [[ "${LOCAL_MAP_HOST_CHECKED:-}" != 1 ]] || die "$1 runs on the host; inside the container only 'one' runs" 2
+  command -v docker > /dev/null 2>&1 || die "$1 runs on the host: it starts one container per run and checks the \
+containers and the load before and after each (docker is missing here)" 2
+}
+host_seen=""
+host_look() {  # <when> <run>: log the load and the containers
+  local load names
+  load="$(bench_loadavg)" || load=unreadable
+  names="$(docker ps --format '{{.Names}}' | paste -sd, -)" || names=unreadable
+  host_seen="load ${load}; containers [${names}]"
+  echo "local_map_measure: $1 $2: ${host_seen}"
+}
+host_foreign() {  # <when> <run>: dies (6) on a foreign or missing container
+  local diff
+  diff="$(bench_foreign "${expected}")" || die "$1 $2: foreign or missing containers, or docker does not answer: ${diff//$'\n'/ }; \
+not started" 6
+}
+host_load() {  # <when> <run> <what happens>: dies (8) when the load stays high or cannot be read
+  local rc=0
+  bench_wait_load "${load_limit}" "${load_wait}" || rc=$?
+  case "${rc}" in
+    0) ;;
+    1) die "$1 $2: the load stayed above ${load_limit} for ${load_wait} s (last ${BENCH_LOAD_READ}): $3" 8 ;;
+    *) die "$1 $2: the load cannot be read (BENCH_LOADAVG names the file on a host without /proc/loadavg): $3" 8 ;;
+  esac
+}
+host_run() {  # <run directory relative to the root, or ""> <arguments of one...>
+  local rel="$1"
+  shift
+  local what="one $*"
+  if ((print_only)); then
+    echo "+ host before: bench_foreign '${expected}', bench_wait_load ${load_limit} ${load_wait}, bench_foreign; log load, containers"
+    echo "+ ${docker_run[*]} env LOCAL_MAP_HOST_CHECKED=1 LOCAL_MAP_ROOT=${root_rel} ... scripts/local_map_measure.sh ${what}"
+    cmd_one "$@"
+    echo "+ host after: bench_foreign, bench_wait_load; log load, containers${rel:+; write ${rel}/host_check.json}"
+    return
+  fi
+  host_foreign before "${what}"
+  host_load before "${what}" "not started"
+  host_foreign before "${what}"
+  host_look before "${what}"
+  local before="${host_seen}" rc=0 frc=0 diff v
+  local pass=(LOCAL_MAP_HOST_CHECKED=1 "LOCAL_MAP_ROOT=${root_rel}" "LOCAL_MAP_LOAD_LIMIT=${load_limit}"
+    "LOCAL_MAP_LOAD_WAIT=${load_wait}")
+  for v in LOCAL_MAP_MEASURE_BIN LOCAL_MAP_MAP_COMPILER LOCAL_MAP_COLCON_SETUP; do
+    [[ -z "${!v:-}" ]] || pass+=("${v}=${!v}")
+  done
+  "${docker_run[@]}" env "${pass[@]}" scripts/local_map_measure.sh one "$@" || rc=$?
+  diff="$(bench_foreign "${expected}")" || frc=$?
+  host_look after "${what}"
+  if [[ -n "${rel}" && -d "${root}/${rel}" ]]; then
+    python3 - "${root}/${rel}/host_check.json" "${before}" "${host_seen}" "${expected}" "${frc}" "${rc}" << 'PY'
+import json, sys
+path, before, after, expected, frc, rc = sys.argv[1:]
+json.dump({"before": before, "after": after, "expected_containers": expected, "ok": frc == "0", "run_exit": int(rc)},
+          open(path, "w"), indent=2)
+PY
+  fi
+  [[ "${frc}" -eq 0 ]] || die "after ${what}: foreign or missing containers, or docker does not answer: ${diff//$'\n'/ }; \
+the run is invalid (host_check.json ok false): move it away and repeat it" 6
+  [[ "${rc}" -eq 0 ]] || die "${what} failed (exit ${rc})" "${rc}"
+  host_load after "${what}" "the run is kept; the session stops"
+  echo "local_map_measure: after ${what}: load ${BENCH_LOAD_READ}"
+}
+
+cmd_map() {
+  host_only map
+  local label=M
+  [[ "${1:-}" != --fallback ]] || label=fallback
+  ((print_only)) || [[ ! -e "${root}/maps/${label}" ]] || die "${root}/maps/${label} exists" 2
+  host_run "" map "${label}"
+}
 cmd_pilot() {
-  ros_env
+  host_only pilot
   [[ ! -e "${root}/pilot.json" ]] || die "${root}/pilot.json exists" 2
   [[ -d "${root}/maps/M" ]] || ((print_only)) || die "${root}/maps/M is missing: run map" 2
-  node_run today M "${root}/pilot/node"
-  harness_run today M "${root}/pilot/harness"
+  host_run pilot/node node today M pilot/node
+  host_run pilot/harness harness today M pilot/harness
   ((print_only)) && { echo "+ write pilot.json: map_used = fallback if either VmHWM * 1024 > 5000000000 bytes, else M"; return; }
   python3 - "${root}" << 'PY'
 import json, sys
@@ -216,20 +347,22 @@ json.dump({"map_used": used, "threshold_bytes": 5_000_000_000, "node_vm_hwm_kb":
 print("pilot: node %d kB, harness %d kB -> map %s" % (node, harness, used))
 PY
 }
-
 cmd_route() {
-  ros_env
+  host_only route
   local label rep arm
   label="$(need_pilot)"
-  for rep in $(reps); do for arm in false today opt1 opt2; do harness_run "${arm}" "${label}" "${root}/route/${arm}_${rep}"; done; done
+  for rep in $(reps); do for arm in false today opt1 opt2; do
+    host_run "route/${arm}_${rep}" harness "${arm}" "${label}" "route/${arm}_${rep}"
+  done; done
 }
 cmd_node_static() {
-  ros_env
+  host_only node-static
   local label rep arm
   label="$(need_pilot)"
-  for rep in $(reps); do for arm in false today opt1; do node_run "${arm}" "${label}" "${root}/node_static/${arm}_${rep}"; done; done
+  for rep in $(reps); do for arm in false today opt1; do
+    host_run "node_static/${arm}_${rep}" node "${arm}" "${label}" "node_static/${arm}_${rep}"
+  done; done
 }
-
 cmd_yard() {
   local mode="$1" name="${2:-}"  # record | run
   [[ "${name}" =~ ^[A-Za-z0-9_.-]+$ ]] || die "usage: yard record <name> | yard <name>" 2
@@ -237,36 +370,21 @@ cmd_yard() {
     SIM_WORLD=sim_eval_yard run "${repo_root}/scripts/sim_eval.sh" "${name}"
     return
   fi
-  ros_env
+  host_only yard
   need_pilot > /dev/null
-  local out="${repo_root}/out/${name}" bag="${root}/yard_bags/${name}" rep arm dir
-  # r2_queue_run.sh needs log time = header stamp (use_sim_time): the benchmark's restamped copy of the recording, one per name
-  if [[ ! -d "${bag}" ]]; then
-    run mkdir -p "${root}/yard_bags"
-    run python3 "${repo_root}/sim/scripts/restamp_bag.py" "${out}/bag" "${bag}"
-  fi
+  local rep arm
+  if ((print_only)) || [[ ! -d "${root}/yard_bags/${name}" ]]; then host_run "" yard-bag "${name}"; fi
   for rep in $(reps); do for arm in A B C; do
-    dir="${root}/yard/${arm}_${rep}"
-    fresh "${dir}"
-    run "${py[@]}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${dir}/config"
-    # shellcheck disable=SC2046
-    set_keys "${dir}/config/config_ros.json" $(arm_keys "${arm}")
-    session
-    [[ "${arm}" != B ]] || viewer_start "${dir}/view" glim_localization
-    # --bound 0 is the shipped max_queued_frames; the topics, the QoS file and the initial pose (in the config) are the sim bag's
-    run "${repo_root}/scripts/r2_queue_run.sh" --out "${dir}" --bag "${bag}" --map "${out}/map" --cell "${arm}" --bound 0 \
-      --rate 1 --run "${rep}" --config "${dir}/config" --points-topic /sim_eval/lidar/points \
-      --play-topics "/sim_eval/imu /sim_eval/lidar/points" --player-qos "${repo_root}/sim/config/bench_play_qos.yaml"
-    [[ "${arm}" != B ]] || viewer_stop
+    host_run "yard/${arm}_${rep}" yard "${name}" "${arm}" "${rep}"
   done; done
 }
 
 # The line on_activate of the node logs (localization_node.cpp) once configure and activate succeeded
 active_line="]: active: waiting for "
 viewer_pid="" bg_pid="" node_pid="" launch_pid=""
-on_exit() {  # a failed run leaves no process of its own behind: the viewer, the node and its launch, each by pid
+on_exit() {  # a failed run stops what it started, each by pid: the viewer, the node (or the children of the launch), the launch
   [[ -z "${viewer_pid}" ]] || kill -TERM "${viewer_pid}" 2> /dev/null || true
-  stop_node || echo "local_map_measure: the node ${node_pid} did not end after TERM" >&2
+  stop_node || echo "local_map_measure: the node did not end within 30 s after TERM and was killed" >&2
 }
 trap on_exit EXIT
 case "${1:-}" in
@@ -291,5 +409,7 @@ case "${1:-}" in
   route) cmd_route ;;
   node-static) cmd_node_static ;;
   yard) if [[ "${2:-}" == record ]]; then cmd_yard record "${3:-}"; else cmd_yard run "${2:-}"; fi ;;
-  *) die "usage: local_map_measure.sh --print [subcommand] | map [--fallback] | pilot | route | node-static | yard record <name> | yard <name>" 2 ;;
+  one) shift; cmd_one "$@" ;;
+  *) die "usage: local_map_measure.sh --print [subcommand] | map [--fallback] | pilot | route | node-static | yard record <name> \
+| yard <name> (on the host) | one ... (in the container, from the host driver)" 2 ;;
 esac
