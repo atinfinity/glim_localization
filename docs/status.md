@@ -16,7 +16,7 @@ Measurements and the history behind these items are in [PROGRESS.md](PROGRESS.md
 | 6 | `map_compiler` PCD and PLY input, 2D occupancy grid export, covariance recomputation for GLIM dumps | Done |
 | 6 | README and user docs | Done |
 | 6 | Optional wheel odometry fusion: wheel factor, IMU gap reset extrapolation ([#14](https://github.com/atinfinity/glim_localization/issues/14)) | Done; no covariance weighting, no change to the state rules ([decision](progress/2026-11-28-wheel-state-decisions.md)) |
-| 6 | GPU (CUDA) odometry module, selected by the odometry config (CUDA image) | Done; tiles streamed within a byte budget with prefetch; real-data GPU timing open ([#23](https://github.com/atinfinity/glim_localization/issues/23)) |
+| 6 | GPU (CUDA) odometry module, selected by the odometry config (CUDA image) | Done; tiles streamed within a byte budget with prefetch; real-data GPU timing not done |
 
 ## Open work
 

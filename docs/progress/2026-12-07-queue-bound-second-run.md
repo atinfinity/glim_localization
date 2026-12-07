@@ -119,7 +119,7 @@ Notes on the tables:
 
 The first session's UL lost about two thirds of its poses and this one lost none. The code differs in several ways between the sessions (the first session ran at `b5c9b2c`, this one at `87efbdd`), among them the 30 s gyro buffer horizon of [#286](https://github.com/atinfinity/glim_localization/issues/286). The data show that the frames without a gyro went from about 200 to 0 under the same bag, rate and bound. They show nothing about which of the changes did it; attributing it to the 30 s horizon is consistent with the first entry's reading of the 1 s window (the poses came in blocks of about 1 s of scans), and with the UL ages here (7 to 8.2 s, far below 30 s), and no more than that.
 
-The latency can now be read. The age of the first session was on the stamps' time base and could not be judged. Here the BL judged maximum is 0.78 to 0.82 s at 4x against the P2 limit of 2.0 s, and UL without a bound reaches 7.1 to 8.2 s, so the bound shortens the worst latency by about a factor of ten in this setup. B1 and U1 at 1x stay below 0.1 s.
+The latency can now be read. The age of the first session was on the stamps' time base and could not be judged. Here the BL judged maximum is 0.78 to 0.82 s at 4x against the P2 limit of 2.0 s, and UL without a bound reaches 7.1 to 8.2 s. B1 and U1 at 1x stay at or below about 0.1 s (largest 0.101 s).
 
 ## What this cannot show
 
@@ -128,7 +128,7 @@ The latency can now be read. The age of the first session was on the stamps' tim
 - The age no longer includes the transport and driver latency before the receipt.
 - The ages of the frames that the node works off after the player ends are not judged in any cell. In BL these are at most the queue at that moment. In UL they are the largest ages of the run, so the UL maxima are lower bounds.
 - The reference is consistent with GLIM, but it is not ground truth.
-- A sustained overload past 30 s of backlog is not covered: the longest UL backlog here is about 8 s.
+- A sustained overload past 30 s of backlog is not covered: the longest UL backlog here is at least about 8 s (a lower bound).
 
 ## Deviations
 
