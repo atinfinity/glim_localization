@@ -737,3 +737,13 @@ def test_p4_is_still_reported_when_the_clock_makes_the_verdict_undetermined(tmp_
     assert v["overall"] == "undetermined" and v["undetermined_reasons"][0].startswith("clock_")
     assert v["p4"]["runs"]["UL"][1] is False and v["p4"]["pass"] is False
     assert v["statements"] == {"starting_value_5_is_sound": "undetermined", "gyro_horizon_keeps_the_poses": "fail"}
+
+
+@pytest.mark.parametrize("gyro,expect", [(0, "pass"), (1, "fail")])
+def test_p4_is_decided_when_only_a_guard_makes_the_verdict_undetermined(tmp_path, gyro, expect):
+    # G-noise fails but every cell is complete: P4 reads the runs and is not undetermined with the verdict
+    summary = dict(imu=3000, clouds=N, without_gyro=gyro, unpaired=0, stale=0, backlog=0, tf_failures=0)
+    build(tmp_path, {("U1", 2, 1): dict(off=(0.2, 0, 0)), ("BL", 1, 1): dict(extra=dict(stopping_summary=summary))})
+    v = verdict(tmp_path)
+    assert v["overall"] == "undetermined" and v["undetermined_reasons"] == ["g_noise_failed"]
+    assert v["statements"]["gyro_horizon_keeps_the_poses"] == expect
