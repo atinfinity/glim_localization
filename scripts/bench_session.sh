@@ -1,9 +1,10 @@
 #!/bin/bash
 # Session checks of scripts/sim_benchmark.sh (docs/benchmark.md, "Session checks"). Sourced, not run.
 # Both only READ: they list containers and read the load, they never stop, remove or touch anything.
-#   bench_loadavg                      the 1, 5 and 15 minute load, live: /proc/loadavg; on a host without it (macOS),
-#                                      the host's own load from `sysctl -n vm.loadavg`. BENCH_LOADAVG replaces both with
-#                                      a file (tests only; BENCH_PROC_LOADAVG replaces the /proc path in tests)
+#   bench_loadavg                      the 1, 5 and 15 minute load, live: /proc/loadavg. Opt-in, BENCH_LOAD_SYSCTL=1: on
+#                                      a host without it (macOS) the host's own load from `sysctl -n vm.loadavg`; without
+#                                      the opt-in such a host has no reading. BENCH_LOADAVG replaces both with a file
+#                                      (tests only; BENCH_PROC_LOADAVG replaces the /proc path in tests)
 #   bench_load_source                  where bench_loadavg reads: the file, or "sysctl vm.loadavg"
 #   bench_wait_load <limit> <max s>    0 as soon as the 1 minute load is below <limit>; 1 after <max s> of waiting;
 #                                      2 when the load cannot be read (bench_loadavg fails: file missing, empty or
@@ -16,7 +17,7 @@ bench_load_source() {
   local proc="${BENCH_PROC_LOADAVG:-/proc/loadavg}"
   if [[ -n "${BENCH_LOADAVG:-}" ]]; then
     echo "${BENCH_LOADAVG}"
-  elif [[ -e "${proc}" ]]; then
+  elif [[ -e "${proc}" || "${BENCH_LOAD_SYSCTL:-}" != 1 ]]; then
     echo "${proc}"
   else
     echo "sysctl vm.loadavg"

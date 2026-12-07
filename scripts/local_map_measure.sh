@@ -23,7 +23,7 @@
 # waiting up to LOCAL_MAP_LOAD_WAIT s, default 300; no reading is not a quiet host) and bench_foreign again. After:
 # bench_foreign and bench_wait_load. The host load is /proc/loadavg (limit default 1.0) or, on a host without it (the Mac),
 # the Mac's own load from `sysctl -n vm.loadavg` (limit default 4.0, as in the earlier Mac sessions); BENCH_LOADAVG, a file,
-# is refused here.
+# and BENCH_PROC_LOADAVG are refused here. The sysctl fallback of bench_session.sh is opt-in; only this host side turns it on.
 # The load and the containers are logged before and after each run, and a run directory gets host_check.json (before, after,
 # ok). Foreign or missing containers, or a load that stays high, before a run: the run is not started and the session stops
 # (6, 8). Foreign or missing containers after a run: host_check.json says ok false (the verdict reads the run as invalid) and
@@ -268,6 +268,8 @@ host_only() {
   command -v docker > /dev/null 2>&1 || die "$1 runs on the host: it starts one container per run and checks the \
 containers and the load before and after each (docker is missing here)" 2
   [[ -z "${BENCH_LOADAVG:-}" ]] || die "BENCH_LOADAVG is set: the host driver reads the live load only, never a file" 2
+  [[ -z "${BENCH_PROC_LOADAVG:-}" ]] || die "BENCH_PROC_LOADAVG is set: the host driver reads the live load only, never a file" 2
+  BENCH_LOAD_SYSCTL=1  # the host side only (not exported): on the Mac, its own load from sysctl
   if [[ -z "${host_limit}" ]]; then
     host_limit=1.0
     [[ "$(bench_load_source)" != "sysctl vm.loadavg" ]] || host_limit=4.0

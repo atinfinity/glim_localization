@@ -116,8 +116,9 @@ def test_a_load_above_the_limit_starts_nothing(host):
 def test_a_load_file_is_refused_on_the_host(host, tmp_path):
     go, _, _ = host
     (tmp_path / "load").write_text("0.1 0.1 0.1\n")
-    p, calls = go("route", BENCH_LOADAVG=str(tmp_path / "load"))
-    assert p.returncode == 2 and "live load" in p.stderr and calls == []
+    for hook in ("BENCH_LOADAVG", "BENCH_PROC_LOADAVG"):
+        p, calls = go("route", **{hook: str(tmp_path / "load")})
+        assert p.returncode == 2 and f"{hook} is set" in p.stderr and "live load" in p.stderr and calls == []
 
 
 def test_a_run_in_the_container_needs_the_host_driver(host):
@@ -128,11 +129,13 @@ def test_a_run_in_the_container_needs_the_host_driver(host):
     assert p.returncode == 2 and "runs on the host" in p.stderr
 
 
-def bench(stubs, sysctl, **env):
+def bench(stubs, sysctl, opt_in=True, **env):
     script(stubs / "bin" / "sysctl", sysctl)
     cmd = f"source {os.path.join(REPO, 'scripts', 'bench_session.sh')}; bench_load_source; bench_loadavg"
     e = {k: v for k, v in os.environ.items() if not k.startswith("BENCH_")}
     e.update({"PATH": f"{stubs / 'bin'}:{e['PATH']}", "BENCH_PROC_LOADAVG": str(stubs / "no_proc_loadavg"), **env})
+    if opt_in:
+        e["BENCH_LOAD_SYSCTL"] = "1"
     return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env=e)
 
 
@@ -143,6 +146,17 @@ def test_without_proc_loadavg_the_load_is_the_sysctl_reading(tmp_path):
         assert bench(tmp_path, f"#!/bin/bash\n{bad}\n").returncode == 1  # no reading is never a quiet host
 
 
+def test_without_the_opt_in_a_host_without_proc_loadavg_has_no_reading(tmp_path):
+    # sim_benchmark.sh and sim_node_memory.sh do not opt in: on the Mac they still stop (unreadable), as before
+    p = bench(tmp_path, "#!/bin/bash\necho '{ 0.10 0.20 0.30 }'\n", opt_in=False)
+    assert p.returncode == 1 and p.stdout.splitlines() == [str(tmp_path / "no_proc_loadavg")]
+    p = subprocess.run(["bash", "-c", f"source {os.path.join(REPO, 'scripts', 'bench_session.sh')}; bench_wait_load 100 0"],
+                       env={k: v for k, v in dict(os.environ, PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+                                                  BENCH_PROC_LOADAVG=str(tmp_path / "no_proc_loadavg")).items()
+                            if k not in ("BENCH_LOADAVG", "BENCH_LOAD_SYSCTL")})
+    assert p.returncode == 2
+
+
 def test_a_load_file_still_wins_and_proc_comes_before_sysctl(tmp_path):
     (tmp_path / "f").write_text("0.5 0.6 0.7 1/1 1\n")
     p = bench(tmp_path, "#!/bin/bash\necho '{ 9 9 9 }'\n", BENCH_LOADAVG=str(tmp_path / "f"))
@@ -151,13 +165,13 @@ def test_a_load_file_still_wins_and_proc_comes_before_sysctl(tmp_path):
     assert p.stdout.splitlines() == [str(tmp_path / "f"), "0.5 0.6 0.7"]
 
 
-def test_the_mac_host_limit_is_4(host, tmp_path):
-    go, _, stubs = host
+@pytest.mark.skipif(os.path.exists("/proc/loadavg"), reason="the Mac path: a host without /proc/loadavg")
+def test_the_mac_host_limit_is_4(host):
+    go, root, stubs = host
     script(stubs / "bin" / "sysctl", "#!/bin/bash\necho '{ 3.99 1 1 }'\n")
-    env = {"BENCH_PROC_LOADAVG": str(tmp_path / "none"), "LOCAL_MAP_HOST_LOAD_LIMIT": ""}
-    p, calls = go("route", **env)
+    p, calls = go("route", LOCAL_MAP_HOST_LOAD_LIMIT="")
     assert p.returncode == 0 and "host load from sysctl vm.loadavg, limit 4.0" in p.stdout and len(calls) == 12
-    shutil.rmtree(stubs / ".." / "repo" / "out" / "lm" / "route")
+    shutil.rmtree(root / "route")
     script(stubs / "bin" / "sysctl", "#!/bin/bash\necho '{ 4.0 1 1 }'\n")
-    p, calls = go("route", **env)
+    p, calls = go("route", LOCAL_MAP_HOST_LOAD_LIMIT="")
     assert p.returncode == 8 and calls == []
