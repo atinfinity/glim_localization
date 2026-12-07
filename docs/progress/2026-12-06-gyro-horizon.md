@@ -14,8 +14,8 @@ Docker, arm64, `test_gyro_buffer` and `test_estimate_bridge` (gtest, synthetic d
 
 | Test | Values | On main (1 s) | With the fix |
 |---|---|---|---|
-| `EstimateBridgeTest.FramesHandledSecondsLateStillGetTheirGyro` | 100 Hz IMU 0.0 to 3.0 s, frames at 0.5, 1.5, 1.99, 2.5 s | 2 counted without gyro (fails) | 0 counted |
-| `EstimateBridgeTest.AFrameBeyondTheGyroHorizonIsCountedAndNotPublished` | IMU 0.0 to 35.0 s, frames at 1.0 s and 5.5 s | 2 counted (fails) | 1.0 s counted, 5.5 s published |
+| `EstimateBridgeTest.FramesHandledSecondsLateStillGetTheirGyro` | 100 Hz IMU 0.0 to 3.0 s, frames at 0.5, 1.5, 1.99, 2.5 s | 2 counted without gyro (fails) | 0 counted; all 4 reach the publisher (3 unpaired, as no status is given) |
+| `EstimateBridgeTest.AFrameBeyondTheGyroHorizonIsCountedAndNotPublished` | IMU 0.0 to 35.0 s, frames at 1.0 s and 5.5 s | 2 counted (fails) | 1.0 s counted and never reaches the publisher; 5.5 s reaches it (a repeat of its stamp is a stale frame) |
 | `GyroBuffer.KeepsThirtySecondsBehindTheNewestSample` | 35 s at 100 Hz | size 101 (fails) | size 3001 |
 | `GyroBuffer.ASampleAtExactlyTheWindowEdgeIsKept` | samples at 0.0, 30.0, 30.5 s | size 1 (fails) | 2, 2 |
 
@@ -31,7 +31,7 @@ Each was applied alone to the fixed code and the two test binaries were run. The
 | 2 | `WINDOW` 300 | `AFrameBeyondTheGyroHorizon...` (1.0 s frame is served), `KeepsThirtySeconds...`, `ASampleAtExactlyTheWindowEdgeIsKept` |
 | 3 | trim removed | the same three as mutant 2 |
 | 4 | `<` to `<=` in the trim | `KeepsThirtySeconds...` (3000 samples), `ASampleAtExactlyTheWindowEdgeIsKept` |
-| 5 | counter not incremented | `AFrameBeyondTheGyroHorizon...`, `SecondConnectThrowsAndNamesTheFirst`, `DisconnectRemovesTheCallbacksAndAllowsANewConnect` (each alone; in a full run the first failure leaves the process claim held and the later bridge tests fail after it, so the full-run list is longer) |
+| 5 | counter not incremented | `AFrameBeyondTheGyroHorizon...`, `SecondConnectThrowsAndNamesTheFirst`, `DisconnectRemovesTheCallbacksAndAllowsANewConnect` (each alone; in a full run the failed assertion in `DisconnectRemoves...` leaves the process claim held and the later bridge tests fail after it, so the full-run list is longer) |
 | 6 | `on_frame` called on a rejected frame | `AFrameBeyondTheGyroHorizon...` (the second frame finds one pending: unpaired 1) |
 | 7 | gyro found, but `on_frame` not called | `FramesHandledSecondsLate` (unpaired 0, not 3), `AFrameBeyondTheGyroHorizon` (no stale frame on the repeated 5.5 s stamp), and the older `FrameCarriesItsId` and `FrameBiasReachesTheImuRateOutput` |
 
