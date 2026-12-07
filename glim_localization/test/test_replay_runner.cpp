@@ -13,6 +13,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -112,6 +113,7 @@ public:
     // Written out on its own here; it does not call the production helper.
     std::optional<double> hold;
     bool covered = false;
+    double reference = 0.0, interval_a = 0.0, interval_b = 0.0;  // For the trace of the frames outside H (see OutsideHFrame)
     const int resets_before = status().reset_count;
     if (!frames.empty()) {
       std::vector<double> points{frames.back()->stamp};
@@ -122,7 +124,12 @@ public:
       }
       points.push_back(frame->stamp);
       double largest = 0.0;
+      reference = frames.back()->stamp;
       for (size_t k = 1; k < points.size(); k++) {
+        if (points[k] - points[k - 1] > largest) {  // The first of equal intervals
+          interval_a = points[k - 1];
+          interval_b = points[k];
+        }
         largest = std::max(largest, points[k] - points[k - 1]);
       }
       hold = largest;
@@ -157,12 +164,14 @@ public:
     }
     if (oracle_flagged && !(model_hold > kModelMaxImuGap + 1e-6)) {
       (covered ? classes.outside_h_covered : classes.outside_h_uncovered)++;  // The oracle flags it, the stream model does not
+      trace_outside_h(frame->stamp, *hold, model_hold, covered, reference, interval_a, interval_b);
     }
     if (model_hold > kModelMaxImuGap + 1e-6) {
       classify_frame(frame->stamp, hold, covered, reset_changed, result != nullptr, oracle_flagged);
     }
     if (result) {
       model_last_pose = frame->stamp;
+      published_stamps.push_back(frame->stamp);
     }
     classes.frames++;
     if (!first_lost_frame_stamp && status().state == LocalizationState::LOST) {
@@ -196,6 +205,52 @@ public:
     std::string first_c6;  ///< The first frame of C6
   };
   HoldClasses classes;
+
+  /// A frame the oracle flags and the stream model does not (rule "outside-H trace", posted on #8). First match:
+  ///   T1 the module's last pose stamp (`reference`) and the model's differ by more than 1e-9 s,
+  ///   T2 the same reference and a fed IMU stamp lies inside the oracle's largest interval (a, b), more than 1e-9 s from both ends,
+  ///   T3 anything else.
+  struct OutsideHFrame {
+    double stamp = 0.0;
+    int t = 3;
+    double reference = 0.0;
+    std::optional<double> model_reference;
+    double hold = 0.0;
+    double model_hold = 0.0;
+    bool covered = false;
+    double a = 0.0, b = 0.0;
+    std::optional<bool> stepped_back;  ///< The pose before the reference has a later stamp (empty if the reference is not in the published stamps)
+  };
+  std::vector<OutsideHFrame> outside_h_frames;
+  std::vector<double> published_stamps;  ///< The stamp of every frame that got a pose, in order (this run)
+
+  void trace_outside_h(double stamp, double hold, double model_hold, bool covered, double reference, double a, double b) {
+    OutsideHFrame f;
+    f.stamp = stamp;
+    f.reference = reference;
+    f.model_reference = model_last_pose;
+    f.hold = hold;
+    f.model_hold = model_hold;
+    f.covered = covered;
+    f.a = a;
+    f.b = b;
+    for (size_t k = published_stamps.size(); k-- > 0;) {
+      if (std::abs(published_stamps[k] - reference) <= 1e-9) {
+        f.stepped_back = k > 0 && published_stamps[k - 1] > reference;
+        break;
+      }
+    }
+    const bool fed_inside = std::any_of(fed_stamps.begin(), fed_stamps.end(), [&](double s) { return s > a + 1e-9 && s < b - 1e-9; });
+    if (!model_last_pose || std::abs(*model_last_pose - reference) > 1e-9) {
+      f.t = 1;
+    } else if (fed_inside) {
+      f.t = 2;
+    } else {
+      f.t = 3;
+    }
+    outside_h_frames.push_back(f);
+  }
+
   std::vector<double> fed_stamps;
   std::optional<double> model_last_pose;
   std::optional<double> first_lost_frame_stamp;  ///< Stamp of the first frame that found the odometry LOST
@@ -372,6 +427,9 @@ protected:
 
   /// Two backward steps of the frame clock with reset() between them (see the tests below)
   static void check_two_backward_steps(bool through_min_stamp, double t);
+
+  /// An IMU hole of `hole` seconds after 4.03 s with `held` frames inside it, through AsyncOdometryEstimation (see the tests below)
+  static void check_wrapper_stall(double hole, int held);
 
   static ProbeRun run_first_frame_before_restart(const ReplayDataset& dataset, double first, double restart, bool external_reset, double min_stamp);
 
@@ -2745,6 +2803,8 @@ TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactl
   params.on_imu_gap = "off";
   const auto begin = std::chrono::steady_clock::now();
   int streams = 0;
+  int total_t[4] = {};
+  int total_stepped_back = 0;
   ProbeOdometry::HoldClasses total;
   for (unsigned seed = chunk == 0 ? kRandomStreamChunks : chunk; seed <= kRandomStreams; seed += kRandomStreamChunks) {
     const auto stream = run_random_stream(dataset, seed, params);
@@ -2773,6 +2833,21 @@ TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactl
     EXPECT_EQ(classes.c[4] + classes.outside_h_uncovered, classes.oracle_flags_uncovered) << "seed " << seed;
     total.outside_h_covered += classes.outside_h_covered;
     total.outside_h_uncovered += classes.outside_h_uncovered;
+    // Pass line of the rule "outside-H trace" (posted on #8): every frame the oracle flags and the stream model does not is in exactly one of T1, T2, T3, and T3 = 0
+    int t_count[4] = {};
+    for (const auto& f : stream.run.odometry->outside_h_frames) {
+      t_count[f.t]++;
+      std::cout << "OUTSIDE-H seed " << seed << " stamp " << std::setprecision(9) << f.stamp << " class T" << f.t << " reference " << f.reference << " model reference "
+                << (f.model_reference ? std::to_string(*f.model_reference) : std::string("none")) << " hold " << f.hold << " model hold " << f.model_hold << " covered " << f.covered
+                << " interval (" << f.a << ", " << f.b << ") reference stepped back "
+                << (f.stepped_back ? (*f.stepped_back ? "yes" : "no") : "unknown") << std::endl;
+      total_stepped_back += f.stepped_back.value_or(false) ? 1 : 0;
+    }
+    EXPECT_EQ(t_count[1] + t_count[2] + t_count[3], classes.outside_h_covered + classes.outside_h_uncovered) << "seed " << seed << ": every frame outside H is in exactly one class";
+    EXPECT_EQ(t_count[3], 0) << "seed " << seed << ": a T3 frame";
+    total_t[1] += t_count[1];
+    total_t[2] += t_count[2];
+    total_t[3] += t_count[3];
     if (total.first_c6.empty()) {
       total.first_c6 = classes.first_c6;
     }
@@ -2785,6 +2860,7 @@ TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactl
   EXPECT_GT(total.h, 0) << "the stream model flagged nothing: the classes would be vacuous";
   std::cout << "CLASSES chunk " << chunk << ": streams " << streams << " frames " << total.frames << " H " << total.h << " C1 " << total.c[1] << " C2 " << total.c[2] << " C3 "
             << total.c[3] << " C4 " << total.c[4] << " C5 " << total.c[5] << " C6a " << total.c6a << " C6 " << total.c[6] << " outside H (covered/uncovered) " << total.outside_h_covered << "/" << total.outside_h_uncovered << " (C6 of which no prior pose " << total.c6_without_prior_pose << ", first: " << total.first_c6 << ") in " << std::setprecision(6) << seconds << " s" << std::endl;
+  std::cout << "OUTSIDE-H chunk " << chunk << ": T1 " << total_t[1] << " T2 " << total_t[2] << " T3 " << total_t[3] << " (reference stepped back in " << total_stepped_back << ")" << std::endl;
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, ReplayRunnerRandomStreamsTest, testing::Range(0u, kRandomStreamChunks), [](const testing::TestParamInfo<unsigned>& info) {
@@ -2924,6 +3000,129 @@ TEST_F(ReplayRunnerTest, AForwardJumpThroughTheAsyncWrapperIntegratesNoHoldAndGo
   EXPECT_LE(*odometry->first_lost_frame_stamp, *jump_stamp + perturbed_start_params().imu_gap_reset_max + 2.0 * frame_period + 1e-6) << "the first frame that found the odometry LOST";
   EXPECT_EQ(odometry->hold_check_trips(), 0u);  // (c)
   EXPECT_TRUE(queue_and_history_agree(*odometry));
+}
+
+// Rule "outside-H trace and wrapper stall", part 2 (posted on #8). No IMU sample with a stamp in (4.035, 4.025 + hole) is inserted, all frames are.
+// The wrapper holds a frame while its scan end is after the last IMU stamp, so the frames inside the hole wait in its queues and are released in one
+// batch when the stream resumes
+void ReplayRunnerTest::check_wrapper_stall(double hole, int held) {
+  constexpr double kLastIdleStamp = 4.03;  // The last sample before the hole
+  const bool resets = hole < 0.5;          // S1: the stream resumes within imu_gap_reset_max, the odometry resets itself. S2: it does not, the odometry goes LOST
+  const double period = (dataset_->frames()[1].stamp_ns - dataset_->frames()[0].stamp_ns) * 1e-9;
+  auto odometry = std::make_shared<ProbeOdometry>(perturbed_start_params(), *map_);
+  glim::AsyncOdometryEstimation async(odometry, true);
+  glim::CloudPreprocessor preprocessor;
+  const auto& imu = dataset_->imu();
+  std::vector<glim::EstimationFrame::ConstPtr> results;
+  const auto collect = [&] {
+    std::vector<glim::EstimationFrame::ConstPtr> r, marginalized;
+    async.get_results(r, marginalized);
+    results.insert(results.end(), r.begin(), r.end());
+  };
+  // Polls with a deadline: a deadline fails the test (no sleep as a check)
+  const auto wait_until = [&](const char* what, const std::function<bool()>& done) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (true) {
+      collect();
+      if (done()) {
+        return true;
+      }
+      if (std::chrono::steady_clock::now() > deadline) {
+        ADD_FAILURE() << "30 s deadline: " << what << " (workload " << async.workload() << ", results " << results.size() << ")";
+        return false;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  };
+  size_t fed = 0;
+  const auto feed_to = [&](size_t target) {
+    for (; fed < target; fed++) {
+      const double stamp = imu[fed].stamp_ns * 1e-9;
+      if (stamp > kLastIdleStamp + 0.005 && stamp < kLastIdleStamp - 0.005 + hole) {
+        continue;  // In the hole
+      }
+      async.insert_imu(stamp, imu[fed].acc, imu[fed].gyro);
+    }
+  };
+  std::vector<double> frame_stamps;
+  size_t before_hole = 0;  // Frames up to 4.0 s
+  int inserted_in_hole = 0;
+  bool idle_done = false, stall_done = false;
+  for (size_t index = 0; index < dataset_->frames().size(); index++) {
+    const auto frame = preprocessor.preprocess(dataset_->load_cloud(index));
+    const bool in_hole = frame->stamp > kLastIdleStamp + 0.005 && frame->stamp < kLastIdleStamp + hole;
+    if (!idle_done && frame->stamp > 4.0 + 1e-6) {
+      // Frames up to 4.0 s are in and the IMU is fed up to 4.03 s: everything is released and answered
+      before_hole = frame_stamps.size();
+      size_t upto = 0;
+      while (upto < imu.size() && imu[upto].stamp_ns * 1e-9 <= kLastIdleStamp + 1e-9) {
+        upto++;
+      }
+      feed_to(upto);
+      ASSERT_TRUE(wait_until("workload 0 before the hole", [&] { return async.workload() == 0 && results.size() == before_hole; }));
+      idle_done = true;
+    }
+    if (idle_done && !in_hole && inserted_in_hole > 0 && !stall_done) {
+      // The k frames are inserted and no sample after the hole: the wrapper holds all of them and has answered none of them
+      ASSERT_EQ(inserted_in_hole, held);
+      ASSERT_TRUE(wait_until("workload k during the stall", [&] { return async.workload() == held; }));
+      EXPECT_EQ(results.size(), before_hole) << "the wrapper returned a result for a frame inside the hole";
+      EXPECT_EQ(async.workload(), held);
+      stall_done = true;
+    }
+    size_t target = 0;
+    while (target < imu.size() && imu[target].stamp_ns * 1e-9 <= frame->scan_end_time) {
+      target++;
+    }
+    feed_to(std::min(target + 1, imu.size()));
+    async.insert_frame(frame);
+    frame_stamps.push_back(frame->stamp);
+    inserted_in_hole += in_hole ? 1 : 0;
+  }
+  ASSERT_TRUE(stall_done);
+  async.join();
+  collect();
+
+  ASSERT_EQ(results.size(), frame_stamps.size()) << "one result per inserted frame";
+  EXPECT_EQ(async.workload(), 0);
+  EXPECT_LE(odometry->max_hold, 0.05 + 1e-6);
+  EXPECT_LE(odometry->max_uncovered_hold, 0.05 + 1e-6);
+  EXPECT_EQ(odometry->hold_check_trips(), 0u);
+  int without_pose_after_4 = 0;
+  for (size_t i = 0; i < results.size(); i++) {
+    without_pose_after_4 += (frame_stamps[i] > 4.0 + 1e-6 && !results[i]) ? 1 : 0;
+  }
+  std::cout << "STALL hole " << hole << " s: held " << held << ", frames " << results.size() << ", frames after 4.0 s without a pose " << without_pose_after_4
+            << ", incomplete_drops " << odometry->incomplete_drops() << ", reset_count " << odometry->status().reset_count << ", state "
+            << static_cast<int>(odometry->status().state) << ", first LOST frame "
+            << (odometry->first_lost_frame_stamp ? std::to_string(*odometry->first_lost_frame_stamp) : std::string("none")) << ", last result "
+            << (results.back() ? "has a pose" : "has no pose") << std::endl;
+  if (resets) {
+    EXPECT_EQ(odometry->status().reset_count, 1);
+    EXPECT_EQ(odometry->status().last_reset_reason, ResetReason::IMU_GAP);
+    EXPECT_NE(odometry->status().state, LocalizationState::LOST);
+    EXPECT_FALSE(odometry->first_lost_frame_stamp.has_value()) << "the state was LOST at " << odometry->first_lost_frame_stamp.value_or(0.0);
+    EXPECT_NE(results.back(), nullptr) << "the last frame has no pose";
+    EXPECT_LE(without_pose_after_4, 6);
+  } else {
+    EXPECT_EQ(odometry->status().state, LocalizationState::LOST);
+    EXPECT_EQ(odometry->status().reset_count, 0);
+    for (const auto& result : results) {
+      if (result) {
+        EXPECT_LE(result->stamp, kLastIdleStamp + 1e-6) << "a pose was published after the hole began";
+      }
+    }
+    ASSERT_TRUE(odometry->first_lost_frame_stamp.has_value());
+    EXPECT_LE(*odometry->first_lost_frame_stamp, kLastIdleStamp + perturbed_start_params().imu_gap_reset_max + 2.0 * period + 1e-6) << "the first frame that found the odometry LOST";
+  }
+}
+
+TEST_F(ReplayRunnerTest, AnImuStallOf0p3sWithThreeFramesHeldInTheAsyncWrapperResetsOnce) {
+  check_wrapper_stall(0.3, 3);
+}
+
+TEST_F(ReplayRunnerTest, AnImuStallOf0p8sWithEightFramesHeldInTheAsyncWrapperGoesLost) {
+  check_wrapper_stall(0.8, 8);
 }
 
 namespace {
