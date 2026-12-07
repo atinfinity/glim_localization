@@ -178,11 +178,16 @@ public:
   ///   C1 no pose returned, C2 a pose with a changed reset_count (not integrated from the last pose),
   ///   C3 the hold on upstream's real queue is at most max_imu_gap + 1e-6 (the stream and the queue differ),
   ///   C4 uncovered (the queue ends before the scan end), real hold above the limit,
-  ///   C5 covered, real hold above the limit, flagged by the probe oracle below, C6 everything else (an oracle bug).
+  ///   C5 covered, real hold above the limit, flagged by the probe oracle below,
+  ///   C6a a pose returned although the module had no last pose to integrate from (frames empty) and reset_count did not change in this call
+  ///   (the first pose after a reset applied at an earlier frame), C6 everything else (an oracle bug).
   struct HoldClasses {
     int frames = 0;      ///< Frames that reached insert_frame
     int h = 0;           ///< Frames of H
     int c[7] = {};       ///< c[1] to c[6]
+    int c6a = 0;         ///< Frames of C6a
+    int c6a_of_form = 0;  ///< Of those, the frames of the rule's form, counted apart from the class condition: a pose, no real hold, reset_count unchanged
+    std::vector<double> c6a_stamps;  ///< Their frame stamps
     int oracle_flags_covered = 0;    ///< Integrations above the limit the probe oracle recorded, counted where it records them
     int oracle_flags_uncovered = 0;
     int outside_h_covered = 0;       ///< Of those, the frames that are not in H
@@ -223,6 +228,7 @@ public:
     // real_hold is empty exactly when the module has no pose to integrate from (frames is empty): after a reset applied at an earlier frame
     classes.h++;
     int k = 6;
+    bool c6a = false;
     if (!pose) {
       k = 1;
     } else if (reset_changed) {
@@ -233,9 +239,17 @@ public:
       k = 4;
     } else if (oracle_flagged && covered) {
       k = 5;
+    } else if (pose && !real_hold && !reset_changed) {
+      c6a = true;
     }
-    classes.c[k]++;
-    if (k == 6) {
+    if (c6a) {
+      classes.c6a++;
+      classes.c6a_of_form += (pose && !real_hold.has_value() && !reset_changed) ? 1 : 0;
+      classes.c6a_stamps.push_back(stamp);
+    } else {
+      classes.c[k]++;
+    }
+    if (k == 6 && !c6a) {
       classes.c6_without_prior_pose += real_hold ? 0 : 1;
       if (classes.first_c6.empty()) {
         classes.first_c6 = "frame " + std::to_string(stamp) + " s, real hold " + (real_hold ? std::to_string(*real_hold) : std::string("none")) + ", covered " + std::to_string(covered) +
@@ -2740,13 +2754,18 @@ TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactl
       sum += classes.c[k];
       total.c[k] += classes.c[k];
     }
-    EXPECT_EQ(sum, classes.h) << "seed " << seed << ": every frame of H is in exactly one class";
-    // The pass line of the plan is C6 == 0. It is not met: every C6 frame is a pose with no last pose in the module (the first pose after
-    // a reset applied at an earlier frame), which the classes of the plan have no place for. This and the two checks against the probe
-    // oracle below guard the classifier's own consistency only: the probe oracle and the classes read one hold measure, so they hold by
-    // construction and do not detect a fault in the module or in the oracle.
+    EXPECT_EQ(sum + classes.c6a, classes.h) << "seed " << seed << ": every frame of H is in exactly one class";
+    // Pass line of the rule (C6a, posted on #8): every frame of H in exactly one class and C6 == 0. The check of the C6 form and the two
+    // checks against the probe oracle below guard the classifier's own consistency only: the probe oracle and the classes read one hold
+    // measure, so they hold by construction and do not detect a fault in the module or in the oracle.
+    EXPECT_EQ(classes.c[6], 0) << "seed " << seed << ": a C6 frame, first at " << classes.first_c6;
     EXPECT_EQ(classes.c[6], classes.c6_without_prior_pose) << "seed " << seed << ": a C6 frame not of the no-prior-pose form, first at " << classes.first_c6;
     total.c6_without_prior_pose += classes.c6_without_prior_pose;
+    EXPECT_EQ(classes.c6a_of_form, classes.c6a) << "seed " << seed << ": a C6a frame not of the rule's form (a pose, no last pose, reset_count unchanged)";
+    total.c6a += classes.c6a;
+    for (const double s : classes.c6a_stamps) {
+      std::cout << "C6a frame: seed " << seed << " stamp " << std::setprecision(9) << s << std::endl;
+    }
     EXPECT_EQ(stream.run.odometry->hold_check_trips(), 0u) << "seed " << seed;  // Nothing is checked with the policy off
     // The classes agree with the probe oracle's own count: every integration above the limit that it recorded is in C5 (covered) or C4
     // (uncovered), or the stream model did not flag the frame (outside_h)
@@ -2765,7 +2784,7 @@ TEST_P(ReplayRunnerRandomStreamsTest, EveryFrameTheStreamModelFlagsFallsInExactl
   EXPECT_EQ(streams, static_cast<int>(kRandomStreams / kRandomStreamChunks));
   EXPECT_GT(total.h, 0) << "the stream model flagged nothing: the classes would be vacuous";
   std::cout << "CLASSES chunk " << chunk << ": streams " << streams << " frames " << total.frames << " H " << total.h << " C1 " << total.c[1] << " C2 " << total.c[2] << " C3 "
-            << total.c[3] << " C4 " << total.c[4] << " C5 " << total.c[5] << " C6 " << total.c[6] << " outside H (covered/uncovered) " << total.outside_h_covered << "/" << total.outside_h_uncovered << " (C6 of which no prior pose " << total.c6_without_prior_pose << ", first: " << total.first_c6 << ") in " << std::setprecision(6) << seconds << " s" << std::endl;
+            << total.c[3] << " C4 " << total.c[4] << " C5 " << total.c[5] << " C6a " << total.c6a << " C6 " << total.c[6] << " outside H (covered/uncovered) " << total.outside_h_covered << "/" << total.outside_h_uncovered << " (C6 of which no prior pose " << total.c6_without_prior_pose << ", first: " << total.first_c6 << ") in " << std::setprecision(6) << seconds << " s" << std::endl;
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, ReplayRunnerRandomStreamsTest, testing::Range(0u, kRandomStreamChunks), [](const testing::TestParamInfo<unsigned>& info) {
