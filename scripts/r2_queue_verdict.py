@@ -37,8 +37,8 @@ Choices the rule text must state:
     judged for its age iff its clock_seen is finite and at most clock_end - JUDGED_MARGIN_S (exactly the limit is
     judged; NaN is not). After the player ends /clock stops and a later status reads the stopped clock: its age is
     too small. The ages of the frames the node works off after the player ends are not judged in any cell.
-  - A P2 window without a finite judged age fails P2, and so does a run with fewer than P2_MIN_AGES judged finite
-    ages in the whole run (counted over all judged statuses, not only the window). G-load takes the maximum
+  - A P2 window without a finite judged age fails P2, and so does a BL run with fewer than P2_MIN_AGES judged
+    finite ages in the P2 window (from COMPARE_FROM_S after the first pose; the ages before it do not count). G-load takes the maximum
     finite age over the judged statuses of each UL run; with none it fails.
   - Clock guard: a finite pose_age below 0 or above AGE_CLOCK_MAX_S (exactly 0 and exactly the limit pass) in any
     valid run means the age mixes two time bases (header stamp against the node clock). The result is
@@ -49,6 +49,9 @@ Choices the rule text must state:
   - P4 (separate from "5 is a sound starting value", which is P1, P2 and P3): in every valid run of every cell
     the stopping summary has without_gyro 0. 1 fails; a missing summary or a missing without_gyro fails. Neither
     voids the run. P1, P3, P4 and the drop and status counts of P2 read the whole run, not the judged statuses.
+    P4 reads no age, so it is reported also when the result is undetermined for clock_mismatch or clock_unobserved.
+    Its statement is undetermined, before pass or fail, when a cell needed for the verdict lacks its
+    RUNS_PER_CELL valid runs (the verdict is undetermined then too).
   - A run with no status or no pose is a valid run; it fails the lines it cannot meet (no status:
     no drop count and no final state). It is not void.
   - P2 "from 3 s on" counts from the first pose stamp of the run, as the reference comparison does. No pose: P2 fails.
@@ -249,11 +252,18 @@ def frame_status_count(run):
     return n
 
 
+def p4_report(cells, missing):
+    """P4 over the valid runs of every cell; undetermined when a needed cell lacks its valid runs."""
+    runs = {n: {i: gyro_ok(r) for i, r in c["valid"].items()} for n, c in cells.items() if c["valid"]}
+    ok = bool(runs) and all(all(v.values()) for v in runs.values())
+    return {"runs": runs, "pass": ok}, ("undetermined" if missing or not runs else "pass" if ok else "fail")
+
+
 def check_p2(run, limit):
     ages = late_ages(run)
     c = {"drops_above_zero": bool(run["status"]) and final_drops(run) > 0,
          "age_bounded": bool(ages) and max(ages) <= limit,
-         "ages_enough": len(judged_ages(run)) >= P2_MIN_AGES,
+         "ages_enough": len(ages) >= P2_MIN_AGES,
          "status_count_matches": run["stopping_summary_status_count"] is not None
          and frame_status_count(run) == run["stopping_summary_status_count"]}
     return {"checks": c, "pass": all(c.values()), "age_max_from_3s": max(ages) if ages else None}
@@ -269,7 +279,7 @@ def reported(cell, run):
     ages = judged_ages(run)
     rec = {"scans_received": run["scans_received"], "scans_with_pose": run["scans_with_pose"],
            "drops": final_drops(run), "age_max": max(ages) if ages else None, "age_final": ages[-1] if ages else None,
-           "judged_ages": len(ages), "without_gyro": (run.get("stopping_summary") or {}).get("without_gyro"),
+           "judged_ages": len(ages), "window_ages": len(late_ages(run)), "without_gyro": (run.get("stopping_summary") or {}).get("without_gyro"),
            "pose_age_max_diag": run.get("pose_age_max"), "load1": run.get("load1")}
     n = run["scans_received"] or 1
     rec["processed_share"] = run["scans_with_pose"] / n
@@ -284,7 +294,7 @@ def reported(cell, run):
                                 and run["scans_with_pose"] >= (run["scans_received"] or 0) - PRED_UL_POSE_SLACK)
     elif cell.startswith("BL"):
         rec["prediction_ok"] = (PRED_BL_AGE_MAX_S[0] <= rec["age_max"] <= PRED_BL_AGE_MAX_S[1]
-                                and rec["judged_ages"] >= PRED_BL_MIN_AGES
+                                and rec["window_ages"] >= PRED_BL_MIN_AGES
                                 and PRED_BL_DROPPED[0] <= rec["dropped_share"] <= PRED_BL_DROPPED[1])
     return rec
 
@@ -308,10 +318,12 @@ def build_verdict(runs):
     elif any(not r["clock_column"] or r["clock_end"] is None for r in valid_runs):
         early = "clock_unobserved"
     if early:
+        p4, p4_state = p4_report(cells, any(not cells[n]["complete"] for n in ("U1", "B1", "UL", "BL")))
         for c in cells.values():
             c["valid"] = sorted(c["valid"])
         return {"overall": "undetermined", "undetermined_reasons": [early], "guards": {}, "lines": {},
-                "cells": cells, "bl_cell": "BL", "reported": {}, "p4": {}, "statements": {}}
+                "cells": cells, "bl_cell": "BL", "reported": {}, "p4": p4,
+                "statements": {"starting_value_5_is_sound": "undetermined", "gyro_horizon_keeps_the_poses": p4_state}}
 
     # guards; G-load and its fallback are decided from UL alone
     guards = {}
@@ -356,8 +368,7 @@ def build_verdict(runs):
         res = {i: check_p2(r, p2_limit(rate)) for i, r in cells[bl]["valid"].items()}
         lines["P2"] = {"runs": res, "pass": all(x["pass"] for x in res.values()), "age_limit_s": p2_limit(rate)}
 
-    p4_runs = {n: {i: gyro_ok(r) for i, r in c["valid"].items()} for n, c in cells.items() if c["valid"]}
-    p4 = {"runs": p4_runs, "pass": bool(p4_runs) and all(all(v.values()) for v in p4_runs.values())}
+    p4, p4_state = p4_report(cells, any(r.startswith("cell_") for r in reasons))
     rep = {n: {i: reported(n, r) for i, r in c["valid"].items()} for n, c in cells.items() if c["valid"]}
     if reasons or len(lines) < 3:
         overall = "undetermined"
@@ -367,7 +378,7 @@ def build_verdict(runs):
         c["valid"] = sorted(c["valid"])
     # two statements, never merged: P1 to P3 for "5 is a sound starting value", P4 for the 30 s gyro horizon
     statements = {"starting_value_5_is_sound": overall,
-                  "gyro_horizon_keeps_the_poses": ("pass" if p4["pass"] else "fail") if p4_runs else "undetermined"}
+                  "gyro_horizon_keeps_the_poses": p4_state}
     return {"overall": overall, "undetermined_reasons": reasons, "guards": guards, "lines": lines,
             "cells": cells, "bl_cell": bl, "reported": rep, "p4": p4, "statements": statements}
 

@@ -587,16 +587,22 @@ def test_p2_does_not_fail_on_an_unjudged_age_but_does_on_the_last_judged_row(tmp
     assert verdict(d)["lines"]["P2"]["pass"] is False
 
 
-@pytest.mark.parametrize("judged_rows,expect", [(50, True), (49, False)])
-def test_p2_needs_fifty_judged_finite_ages(tmp_path, judged_rows, expect):
+@pytest.mark.parametrize("judged_rows,expect", [(80, True), (79, False)])
+def test_p2_needs_fifty_judged_finite_ages_in_the_window(tmp_path, judged_rows, expect):
+    # the window starts at row 30: rows 30 to judged_rows - 1 are in it, so 50 ages need 80 judged rows
     build(tmp_path, {("BL", 1, 1): dict(clock_fn=unjudged_from(judged_rows))})
     r = verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]
     assert r["ages_enough"] is expect and verdict(tmp_path)["lines"]["P2"]["pass"] is expect
 
 
+def test_ages_before_the_window_do_not_count_towards_the_fifty(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(clock_fn=unjudged_from(60))})  # 60 judged, 30 of them in the window
+    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["ages_enough"] is False
+
+
 def test_nan_ages_do_not_count_towards_the_fifty(tmp_path):
-    build(tmp_path, {("BL", 1, 1): dict(age_fn=lambda i: nan if 40 <= i < 51 else 1.0, clock_fn=unjudged_from(60))})
-    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["ages_enough"] is False  # 60 judged, 11 NaN
+    build(tmp_path, {("BL", 1, 1): dict(age_fn=lambda i: nan if 40 <= i < 51 else 1.0, clock_fn=unjudged_from(90))})
+    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["ages_enough"] is False  # 60 in the window, 11 NaN
 
 
 def test_p1_p3_and_the_p2_counts_read_the_whole_run(tmp_path):
@@ -674,9 +680,9 @@ def test_p4_does_not_change_the_exit_code(tmp_path, monkeypatch):
 
 
 # ---- the predictions that use the judged ages ---------------------------------------------------------
-def test_bl_prediction_needs_a_hundred_judged_ages(tmp_path):
-    build(tmp_path, {("BL", 1, 1): dict(clock_fn=unjudged_from(100), drops=100, age=1.0),
-                     ("BL", 2, 1): dict(clock_fn=unjudged_from(99), drops=100, age=1.0)})
+def test_bl_prediction_needs_a_hundred_judged_ages_in_the_window(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(clock_fn=unjudged_from(130), drops=100, age=1.0),
+                     ("BL", 2, 1): dict(clock_fn=unjudged_from(129), drops=100, age=1.0)})
     rep = verdict(tmp_path)["reported"]["BL"]
     assert rep[1]["prediction_ok"] is True and rep[2]["prediction_ok"] is False
 
@@ -705,3 +711,29 @@ def test_the_40x_clock_check_judges_no_status_after_the_player_exit():
     # the unjudged tail is what the old reading took: ages of 17.4 s falling to 0
     unjudged_after = [s["age"] for s in after if math.isfinite(s["age"])]
     assert max(unjudged_after) == pytest.approx(17.4, abs=0.01) and min(unjudged_after) == 0.0
+
+
+# ---- P4 next to an undetermined verdict -------------------------------------------------------------
+@pytest.mark.parametrize("skip", [("U1",), ("BL",), ("UL",), ("B1",)])
+def test_p4_is_undetermined_when_a_cell_lacks_its_valid_runs(tmp_path, skip):
+    build(tmp_path, skip=skip)
+    v = verdict(tmp_path)
+    assert v["overall"] == "undetermined"
+    assert v["statements"]["gyro_horizon_keeps_the_poses"] == "undetermined"
+    assert v["statements"]["starting_value_5_is_sound"] == "undetermined"
+
+
+def test_p4_is_undetermined_with_a_cell_incomplete_even_if_a_run_failed(tmp_path):
+    bad = dict(imu=1, clouds=N, without_gyro=1, unpaired=0, stale=0, backlog=0, tf_failures=0)
+    build(tmp_path, {("UL", 1, 1): dict(extra=dict(stopping_summary=bad))}, skip=("BL",))
+    assert verdict(tmp_path)["statements"]["gyro_horizon_keeps_the_poses"] == "undetermined"
+
+
+@pytest.mark.parametrize("kw", [dict(no_clock_col=True), dict(age_fn=lambda i: -1.66e9 if i == 7 else 1.0)])
+def test_p4_is_still_reported_when_the_clock_makes_the_verdict_undetermined(tmp_path, kw):
+    bad = dict(imu=1, clouds=N, without_gyro=1, unpaired=0, stale=0, backlog=0, tf_failures=0)
+    build(tmp_path, {("BL", 2, 1): kw, ("UL", 1, 1): dict(extra=dict(stopping_summary=bad))})
+    v = verdict(tmp_path)
+    assert v["overall"] == "undetermined" and v["undetermined_reasons"][0].startswith("clock_")
+    assert v["p4"]["runs"]["UL"][1] is False and v["p4"]["pass"] is False
+    assert v["statements"] == {"starting_value_5_is_sound": "undetermined", "gyro_horizon_keeps_the_poses": "fail"}
