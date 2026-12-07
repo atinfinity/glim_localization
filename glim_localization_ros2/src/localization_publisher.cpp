@@ -644,14 +644,13 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
     }
   }
 
+  std::optional<double> paired_stamp;  // set when the frame was published, for t11
   if (for_frame && pending_ && pending_->stamp == status.stamp) {
     const FrameEstimate frame = *pending_;
     pending_.reset();
     if (frame.frame_id < 0 || frame.frame_id == status.frame_id) {
       publish_frame(frame, msg.state);
-      if (params_.stage_trace) {
-        params_.stage_trace->mark(frame.stamp, StageMark::LAST);
-      }
+      paired_stamp = frame.stamp;
       // The node clock now minus the node clock at the receipt of the frame's cloud: one clock, so
       // the age does not depend on the header stamps. A sim clock that reads 0 has no time yet, and
       // a negative age is a clock that stepped back: no age in either case. The receipt is taken
@@ -670,6 +669,10 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
   }
   status_pub_->publish(msg);
   publish_diagnostics(msg);
+  // t11: the last publish of the frame (pose, odometry, aligned points, TF, status, diagnostics)
+  if (params_.stage_trace && paired_stamp) {
+    params_.stage_trace->mark(*paired_stamp, StageMark::LAST);
+  }
 }
 
 void LocalizationPublisher::publish_diagnostics(const LocalizationStatus & msg)

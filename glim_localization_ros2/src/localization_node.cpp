@@ -676,9 +676,10 @@ private:
       std::string error;
       if (stage_trace_->write(&error)) {
         RCLCPP_INFO(get_logger(),
-            "stage trace: wrote %zu frames to %s (%zu not traced, %zu marks without a row)",
+            "stage trace: wrote %zu frames to %s (%zu frames past the capacity, %zu of their marks; "
+            "%zu marks without a row)",
             stage_trace_->rows().size(), stage_trace_->path().c_str(), stage_trace_->dropped(),
-            stage_trace_->missed());
+            stage_trace_->capped_marks(), stage_trace_->missed());
       } else {
         RCLCPP_ERROR(get_logger(), "stage trace: %s", error.c_str());
       }

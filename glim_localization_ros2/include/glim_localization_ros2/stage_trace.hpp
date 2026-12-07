@@ -22,7 +22,7 @@ enum class StageMark
   PREPROCESSED,  ///< t3: after the preprocessing, before the frame enters GLIM's queue
   STATUS,        ///< t8: the status of the frame reaches the publisher (the odometry has finished)
   POSE,          ///< t9: ~/pose has been published
-  LAST           ///< t11: the last publish of the frame has returned
+  LAST           ///< t11: the last publish of the frame (up to ~/status, /diagnostics) returned
 };
 
 /// One frame of the trace. A mark that was not taken is kUnset. Times are steady-clock ns.
@@ -91,8 +91,10 @@ public:
   std::vector<StageRow> rows() const;
   /// Frames not traced because the capacity was reached
   size_t dropped() const;
-  /// Marks whose frame was not found among the newest rows
+  /// Marks whose frame was not found among the newest rows (not those of the frames past the cap)
   size_t missed() const;
+  /// Marks of frames that were not traced because of the capacity (see dropped())
+  size_t capped_marks() const;
   const std::string & path() const {return path_;}
 
 private:
@@ -108,6 +110,7 @@ private:
   bool has_imu_ = false;
   size_t dropped_ = 0;
   size_t missed_ = 0;
+  size_t capped_marks_ = 0;
 };
 
 }  // namespace glim_localization_ros2

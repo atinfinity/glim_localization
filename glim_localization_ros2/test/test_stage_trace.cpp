@@ -51,13 +51,43 @@ std::vector<std::string> split(const std::string & line)
 }  // namespace
 
 TEST(StageTrace, OffWithoutTheVariable) {
+  // Off is a null pointer, so a call site has nothing to mark and no file can appear
+  const std::string path = temp_path("off.csv");
+  std::filesystem::remove(path);
   EXPECT_EQ(StageTrace::from_env_value(nullptr), nullptr);
   EXPECT_EQ(StageTrace::from_env_value(""), nullptr);
-  const auto on = StageTrace::from_env_value("/tmp/x.csv");
+  EXPECT_FALSE(std::filesystem::exists(path));
+  // On: the marks touch no file until write()
+  const auto on = StageTrace::from_env_value(path.c_str());
   ASSERT_NE(on, nullptr);
-  EXPECT_EQ(on->path(), "/tmp/x.csv");
-  // Nothing is written until write(): constructing and marking touch no file
-  EXPECT_FALSE(std::filesystem::exists("/tmp/x.csv"));
+  EXPECT_EQ(on->path(), path);
+  on->begin(1.0, 1, 2);
+  on->preprocessed(1.0, 1.1);
+  on->status(1.0, 0.01);
+  on->mark(1.0, StageMark::LAST);
+  EXPECT_FALSE(std::filesystem::exists(path));
+  ASSERT_TRUE(on->write());
+  EXPECT_TRUE(std::filesystem::exists(path));
+  std::filesystem::remove(path);
+}
+
+TEST(StageTrace, ARowThatNeverGetsItsImuSampleDoesNotPinTheScan) {
+  StageTrace trace("unused");
+  // The first frame's scan end is far ahead of any IMU sample (a clock that stepped back)
+  trace.begin(0.0, 1, 2);
+  trace.preprocessed(0.0, 1e9);
+  const size_t kFrames = StageTrace::kSearchDepth + 50;
+  for (size_t k = 1; k <= kFrames; ++k) {
+    trace.begin(static_cast<double>(k), 1, 2);
+    trace.preprocessed(static_cast<double>(k), static_cast<double>(k) + 0.1);
+  }
+  // A sample that closes every frame: the old rows beyond the newest kSearchDepth are not scanned
+  trace.on_imu(static_cast<double>(kFrames) + 1.0, 777);
+  const auto rows = trace.rows();
+  EXPECT_EQ(rows[0].t5_imu, StageRow::kUnset);
+  EXPECT_EQ(rows[1].t5_imu, StageRow::kUnset) << "outside the window";
+  EXPECT_EQ(rows.back().t5_imu, 777) << "the newest frames still close";
+  EXPECT_EQ(rows[rows.size() - StageTrace::kSearchDepth].t5_imu, 777);
 }
 
 TEST(StageTrace, OneFrameJoinsTheMarksOfBothThreads) {
@@ -143,6 +173,13 @@ TEST(StageTrace, PastTheCapacityFramesAreCountedAndNotTraced) {
   trace.begin(3.0, 1, 2);
   EXPECT_EQ(trace.rows().size(), 2u);
   EXPECT_EQ(trace.dropped(), 1u);
+  // The marks of the dropped frame are not real misses; a stamp that was never begun is
+  trace.status(3.0, 0.01, 10);
+  trace.mark(3.0, StageMark::POSE, 11);
+  EXPECT_EQ(trace.capped_marks(), 2u);
+  EXPECT_EQ(trace.missed(), 0u);
+  trace.status(0.5, 0.01, 10);
+  EXPECT_EQ(trace.missed(), 1u);
 }
 
 TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {

@@ -51,7 +51,12 @@ StageRow * StageTrace::find(double stamp)
       return &row;
     }
   }
-  ++missed_;
+  // A stamp newer than every stored row is a frame past the capacity, not a real miss
+  if (dropped_ > 0 && (n == 0 || stamp > rows_[n - 1].stamp)) {
+    ++capped_marks_;
+  } else {
+    ++missed_;
+  }
   return nullptr;
 }
 
@@ -94,7 +99,11 @@ void StageTrace::on_imu(double imu_stamp, int64_t ns)
   while (first_open_ < rows_.size() && rows_[first_open_].t5_imu != StageRow::kUnset) {
     ++first_open_;
   }
-  for (size_t k = first_open_; k < rows_.size(); ++k) {
+  // Only the newest kSearchDepth rows: a row whose scan end is never reached (a clock that stepped
+  // back) must not make every sample scan the rest of the rows under the mutex
+  const size_t n = rows_.size();
+  const size_t newest = n > kSearchDepth ? n - kSearchDepth : 0;
+  for (size_t k = std::max(first_open_, newest); k < n; ++k) {
     StageRow & row = rows_[k];
     if (row.t3_pre != StageRow::kUnset && row.t5_imu == StageRow::kUnset &&
       row.scan_end <= imu_stamp)
@@ -152,6 +161,12 @@ size_t StageTrace::missed() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
   return missed_;
+}
+
+size_t StageTrace::capped_marks() const
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return capped_marks_;
 }
 
 bool StageTrace::write(std::string * error) const
