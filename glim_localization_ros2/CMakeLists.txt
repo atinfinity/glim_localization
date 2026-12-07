@@ -29,7 +29,7 @@ endif()
 # LocalizationPublisher, EstimateBridge (glim::EstimationFrame to the publisher), MapPublisher (~/map) and
 # ImuRateOdometry (~/odometry_imu, odom->base at IMU rate), shared by R1 and R2
 add_library(localization_publisher SHARED src/localization_publisher.cpp src/estimate_bridge.cpp src/map_publisher.cpp
-  src/imu_rate_odometry.cpp src/stage_trace.cpp)
+  src/local_map_publisher.cpp src/imu_rate_odometry.cpp src/stage_trace.cpp)
 target_compile_options(localization_publisher PRIVATE -Wall -Wextra)
 target_include_directories(localization_publisher PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
