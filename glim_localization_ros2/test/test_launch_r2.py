@@ -63,6 +63,10 @@ class TestLaunchR2(unittest.TestCase):
         rclpy.shutdown()
 
     def test_autostart_pose_tf_and_map(self, proc_output):
+        # publish_local_map is off in the shipped config: the topic has no publisher
+        self.assertEqual(
+            launch_file_helpers.local_map_publishers(
+                self.client.node, f'{r2_helpers.NODE}/local_map'), [])
         launch_file_helpers.check_r2_launch(self, self.client, proc_output)
 
 
