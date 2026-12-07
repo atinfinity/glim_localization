@@ -127,3 +127,9 @@ float64 pose_age
 # R1). Counted since the node was activated. A dropped frame gets no status of its own, so the count shows in the next
 # status: the poses are thinned by this many frames, which is the price of the bound on the latency.
 int32 input_backlog_drops
+
+# Frames not published because the IMU data had no gyro sample near their stamp (a gap in the IMU data, or the frame
+# was handled more than 30 s behind the newest IMU sample), counted since the publisher was attached (R2: since the
+# node was activated). Such a frame gets no pose and no status of its own, so the count shows in the next status of
+# any kind.
+int32 frames_without_gyro
