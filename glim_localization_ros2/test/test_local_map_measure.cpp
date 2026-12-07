@@ -15,6 +15,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #define LOCAL_MAP_MEASURE_NO_MAIN
@@ -110,13 +111,10 @@ std::vector<std::vector<std::string>> read_csv(const std::string & path, const s
   return rows;
 }
 
-}  // namespace
-
-TEST(Smoke, ACloudArrivesAtTheViewerAndNothingIsBuiltWhileStanding) {
-  const fs::path dir = fs::temp_directory_path() /
-    ("local_map_measure_" + std::to_string(getpid()));
-  fs::remove_all(dir);
-  // A rolling 50 m x 50 m patch around the start of the route: nine tiles of 20 m
+/// A rolling 50 m x 50 m patch around the start of the route (nine tiles of 20 m), compiled to
+/// <path>; the number of tiles, 0 on a failure
+size_t make_map(const fs::path & path)
+{
   glim_localization::PcdPoints points;
   for (double x = -300.0; x < -250.0; x += 1.0) {
     for (double y = -300.0; y < -250.0; y += 1.0) {
@@ -124,10 +122,68 @@ TEST(Smoke, ACloudArrivesAtTheViewerAndNothingIsBuiltWhileStanding) {
     }
   }
   glim_localization::LoadedSubmaps submaps;
-  ASSERT_TRUE(glim_localization::build_pcd_submaps(points, glim_localization::PcdMapParams(),
-    submaps));
-  const size_t num_tiles = submaps.size();
-  ASSERT_TRUE(glim_localization::save_compiled_map((dir / "map").string(), submaps, "pcd"));
+  if (!glim_localization::build_pcd_submaps(points, glim_localization::PcdMapParams(), submaps) ||
+    !glim_localization::save_compiled_map(path.string(), submaps, "pcd"))
+  {
+    return 0;
+  }
+  return submaps.size();
+}
+
+/// Replaces the one value of "<key>": in a config_ros.json text
+bool set_key(std::string & text, const std::string & key, const std::string & value)
+{
+  const std::string tag = "\"" + key + "\": ";
+  const size_t pos = text.find(tag);
+  if (pos == std::string::npos || text.find(tag, pos + 1) != std::string::npos) {
+    return false;
+  }
+  const size_t begin = pos + tag.size();
+  text.replace(begin, text.find_first_of(",\n}", begin) - begin, value);
+  return true;
+}
+
+}  // namespace
+
+TEST(Config, TheLocalizationRosKeysOfTheConfigReachRunJsonAndAnOptionOverridesThem) {
+  // The mode local_map_measure.sh uses: a copy of the shipped config tree (r2 reads ../r1)
+  const fs::path dir = fs::temp_directory_path() /
+    ("local_map_measure_config_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  ASSERT_GT(make_map(dir / "map"), 0u);
+  fs::copy(LOCAL_MAP_MEASURE_CONFIG, dir / "config", fs::copy_options::recursive);
+  const std::string ros_path = (dir / "config/r2/config_ros.json").string();
+  std::string text = lmm::read_file(ros_path);
+  for (const auto & [key, value] : std::vector<std::pair<std::string, std::string>>{
+    {"publish_map", "false"}, {"map_cloud_voxel", "2.0"}, {"publish_local_map", "true"},
+    {"local_map_radius", "33.0"}, {"local_map_voxel", "0.3"}, {"local_map_max_tiles", "7"},
+    {"local_map_update_distance", "1.5"}, {"local_map_min_period", "0.25"}})
+  {
+    ASSERT_TRUE(set_key(text, key, value)) << key;
+  }
+  std::ofstream(ros_path) << text;
+
+  const pid_t driver = spawn({LOCAL_MAP_MEASURE_EXE, "drive", "--map", (dir / "map").string(),
+        "--out", (dir / "drive").string(), "--arm", "config", "--node-name", "lmm_config",
+        "--config", (dir / "config/r2").string(), "--local-radius", "12", "--duration", "1",
+        "--stand", "1"});
+  ASSERT_EQ(wait_for(driver), 0);
+  const std::string run = lmm::read_file((dir / "drive/run.json").string());
+  EXPECT_NE(run.find("\"values\": {\"publish_map\": 0, \"map_cloud_voxel\": 2, "
+    "\"publish_local_map\": 1, \"local_map_voxel\": 0.3, \"local_map_radius\": 12, "
+    "\"local_map_max_tiles\": 7, \"local_map_update_distance\": 1.5, "
+    "\"local_map_min_period\": 0.25}"), std::string::npos) << run;
+  EXPECT_NE(run.find("\"published_map_points\": 0,"), std::string::npos) << run;
+  EXPECT_NE(run.find("\"pose_count\": 11,"), std::string::npos) << run;
+  fs::remove_all(dir);
+}
+
+TEST(Smoke, ACloudArrivesAtTheViewerAndNothingIsBuiltWhileStanding) {
+  const fs::path dir = fs::temp_directory_path() /
+    ("local_map_measure_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  const size_t num_tiles = make_map(dir / "map");
+  ASSERT_GT(num_tiles, 0u);
 
   const std::string exe = LOCAL_MAP_MEASURE_EXE;
   const pid_t driver = spawn({exe, "drive", "--map", (dir / "map").string(), "--out",

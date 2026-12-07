@@ -138,7 +138,8 @@ if(BUILD_TESTING)
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(test_local_map_measure localization_publisher)
   target_include_directories(test_local_map_measure PRIVATE test)
-  target_compile_definitions(test_local_map_measure PRIVATE LOCAL_MAP_MEASURE_EXE="$<TARGET_FILE:local_map_measure>")
+  target_compile_definitions(test_local_map_measure PRIVATE LOCAL_MAP_MEASURE_EXE="$<TARGET_FILE:local_map_measure>"
+    LOCAL_MAP_MEASURE_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/config")
   add_dependencies(test_local_map_measure local_map_measure)
 
   # One localization per process: the process claim and the static slots of EstimateBridge
