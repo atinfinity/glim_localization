@@ -56,8 +56,9 @@ struct MapResidualSums {
   int num_inliers = 0;
 };
 
-/// Reads the error without the Jacobians. error() alone does not update the correspondences, so they are updated
-/// here, as linearize() does, and only the evaluation skips the Hessian.
+/// Reads the error without the Jacobians: the same steps as linearize() up to the evaluation, which skips the Hessian.
+/// The correspondences are updated explicitly. In gtsam_points 1.2.2 the VGICP evaluation also updates them when the
+/// factor has none, which is always the case for these fresh factors, but this does not rely on that check.
 MapResidualSums map_residual_sums(
   const std::vector<MapTile::ConstPtr>& tiles,
   const gtsam_points::PointCloud::ConstPtr& frame,

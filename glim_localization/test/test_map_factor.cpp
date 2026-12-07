@@ -325,7 +325,9 @@ TEST_F(MapFactorTest, InlierRatioEqualsTheOverlapOfGtsamPoints) {
 }
 
 // The residual of the map quality skips the Jacobians. It must read the same error and inliers as linearize() then
-// error(), which is what it replaced: error() alone does not update the correspondences.
+// error(), which is what it replaced. One thread only: the shipped thread count is covered by the replay runs of the
+// rule on the issue. On a fresh factor the VGICP evaluation updates the correspondences itself (gtsam_points 1.2.2), so
+// dropping the explicit update in map_residual_sums does not change these values.
 TEST_F(MapFactorTest, ResidualSumsEqualLinearizeThenError) {
   const auto& tiles = manager_->tiles();
   ASSERT_GE(tiles.size(), 2u);
