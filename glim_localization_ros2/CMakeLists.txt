@@ -29,7 +29,7 @@ endif()
 # LocalizationPublisher, EstimateBridge (glim::EstimationFrame to the publisher), MapPublisher (~/map) and
 # ImuRateOdometry (~/odometry_imu, odom->base at IMU rate), shared by R1 and R2
 add_library(localization_publisher SHARED src/localization_publisher.cpp src/estimate_bridge.cpp src/map_publisher.cpp
-  src/imu_rate_odometry.cpp src/stage_trace.cpp)
+  src/local_map_publisher.cpp src/imu_rate_odometry.cpp src/stage_trace.cpp)
 target_compile_options(localization_publisher PRIVATE -Wall -Wextra)
 target_include_directories(localization_publisher PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -124,6 +124,10 @@ if(BUILD_TESTING)
   ament_add_ros_isolated_gtest(test_map_publisher test/test_map_publisher.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(test_map_publisher localization_publisher)
+
+  ament_add_ros_isolated_gtest(test_local_map_publisher test/test_local_map_publisher.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  target_link_libraries(test_local_map_publisher localization_publisher)
 
   # One localization per process: the process claim and the static slots of EstimateBridge
   ament_add_ros_isolated_gtest(test_estimate_bridge test/test_estimate_bridge.cpp
