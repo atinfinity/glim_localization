@@ -21,7 +21,7 @@
   | InnerCity2 start `w` to end | 1761301139.85 to 1761301252.85 | N = 1130: 543 moving, 587 standing |
 
 - **Gate M**: passes. Mapper on InnerCity1 (shipped mapping config, mapper alone): 2948 frames, 171 submaps, `failed: false`, 2917 trajectory poses. Output, identical for both queries because the fit and its 831 poses do not depend on the query: `selected 831 of 2917, max 0.708 m at stamp 1748860115.300046, median 0.239 m, p95 0.549 m, coverage ok`.
-- **The 20 runs**: each ran once; nothing was rerun and none is void. Both sweeps reused the one map. Every localization run of InnerCity3 started at `w`, with the start moved by `s` along the reference direction of travel and turned by `yaw` about map z. "Wrong frames" are the report's class (error above 2 m or 30 deg); none of them was a blind frame (wrong and TRACKING), in any run.
+- **The 20 runs**: each ran once; nothing was rerun and none is void. Both sweeps reused the one map. Every localization run of InnerCity3 started at `w`, with the start moved by `s` along the reference direction of travel and turned by `yaw` about map z. "Wrong frames" are the report's class (error above 2 m or 30 deg); none of them was a blind frame (wrong and TRACKING), in any run. The wrong frames of `s4`, `s8` and `s16` without the search were all INITIALIZING, at the start of the window before the run converged; every later frame is TRACKING.
 
   | Run (InnerCity3) | no search: outcome, exit | no search: frames estimated, wrong | search: outcome, exit, score |
   |---|---|---|---|
@@ -34,7 +34,7 @@
   | `yaw90` | **lost**, 1 | 50 of 1411, 50 | completed, 0, 0.9763 |
   | `yaw180` | **lost**, 1 | 50 of 1411, 50 | completed, 0, 0.9759 |
 
-  InnerCity3: 12 runs completed (exit 0) and 4 ended with exit 1 (`rejected`: `s8_search`, `s16_search`; `lost`: `yaw45_nosearch`, `yaw90_nosearch`, `yaw180_nosearch`). The two rejections stop at the first frame ("initial pose search (yaw) at 1748867244.400 s rejected the given pose ... is below 0.700"; runner-up 0.171 at 44.2 deg and 0.168 at 43.6 deg, 24 of 24 candidates). The three lost runs have 50 estimated window frames, all wrong, and no moving frame right.
+  InnerCity3: 12 runs completed (exit 0) and 4 ended with exit 1 (`rejected`: `s8_search`, `s16_search`; `lost`: `yaw45_nosearch`, `yaw90_nosearch`, `yaw180_nosearch`). The two rejections stop at the first frame ("initial pose search (yaw) at 1748867244.400 s rejected the given pose ... is below 0.700"; runner-up 0.171 at 44.2 deg and 0.168 at 43.6 deg, 24 of 24 candidates). The three lost runs have 50 estimated window frames each, all wrong (49 INITIALIZING and 1 LOST), and no moving frame right.
 
   InnerCity2 (`exact` and `near`, each with and without the search): all 4 completed, exit 0, 1130 of 1130 frames estimated, right 1130, wrong 0. Search scores: `exact` 0.9123, `near` 0.9115.
 - **Gate E**: passes. `Gate E: passes: exact_nosearch@w rows 1411 and estimated 1411 of 1411, right 1411 of 1411 (100.0 %), ATE rmse 0.2425 m`.
@@ -47,7 +47,7 @@
   | median `inlier_ratio` of right TRACKING frames | 0.9693 | 0.9692 | 0.9333 | 0.036 lower | > 0.1 |
 
   The guard (`near` against `exact` on InnerCity3) differs by 0.0001 in the ratio and by nothing in the other two lines. ATE RMSE over the window: 0.2425 m (InnerCity3) and 0.2894 m (InnerCity2). Mean error vector over right moving frames in the map frame: (+0.028, -0.008, +0.033) m and (+0.002, -0.001, +0.063) m, so no horizontal offset between the two dates' references shows up. Over all frames (descriptive) the ratio effect is 0.0505 (0.9569 against 0.9064).
-- **Criterion S**: undetermined (`0 blind runs < 2; 0 blind frames < 100`). The wrong-yaw starts without the search ended LOST and no run tracked a wrong pose, so the zero-flag thresholds (`inlier_ratio` < 0.879201, `residual` > 0.724028, `map_conditioning` < 0.108476) flag 0 of 0 blind frames.
+- **Criterion S**: undetermined (`0 blind runs < 2; 0 blind frames < 100`). The wrong-yaw starts without the search ended LOST, the offset starts converged after INITIALIZING frames, and no run had a wrong TRACKING frame, so the zero-flag thresholds (`inlier_ratio` < 0.879201, `residual` > 0.724028, `map_conditioning` < 0.108476) flag 0 of 0 blind frames.
 - **Search on `exact`**: accepted on both queries, with score 0.9763 (InnerCity3) and 0.9123 (InnerCity2). Neither run has a blind frame.
 - **Predictions**:
   1. Gate M maximum 0.3 to 0.7 m: **missed** (0.708 m, at the first frame of the fit window).
@@ -65,8 +65,7 @@
   > This is one route, one run per case, and two drives. Age is not separated from traffic, parked cars or foliage. More than half of each query's window is standstill, and those frames decide nothing. The criteria rest on 662 and 543 moving frames. The map is older than the query; the reverse is not tested. The start velocity is the reference's (oracle). The 16 InnerCity3 runs share 141 s of data. The map outside W is not checked by any gate and is not used.
 
   The right share was already 100 % in all three runs, so this says nothing about larger or different changes.
-- **How it was run**: Docker limited to 8 GB on an arm64 Mac, CPU, shipped config and threads. The mapper took 76.2 s and peaked at 4.66 GB RSS. The sweeps mounted the main repository's `.git` read-only so that `sweep_meta.json` could read the clean state of the tree; no command, number or option changed.
+- **How it was run**: Docker limited to 8 GB on an arm64 Mac, CPU, shipped config and threads. The mapper took 76.2 s and peaked at 4.66 GB RSS (indicative, shared host). The sweeps mounted the main repository's `.git` read-only so that `sweep_meta.json` could read the clean state of the tree; no command, number or option changed.
 - **Open**:
   - Closing [#5](https://github.com/atinfinity/glim_localization/issues/5) is the owner's decision.
   - [#210](https://github.com/atinfinity/glim_localization/issues/210) gets the note that the OS1-128 rejection is not general.
-  - The real-data map-form arms of [#223](https://github.com/atinfinity/glim_localization/issues/223) can now use this map setup (possible, not planned).
