@@ -68,16 +68,33 @@ def frame_statuses(lines):
 
 def test_status_rows_carry_the_reset_and_wait_counts():
     nan = float("nan")
-    rows = [(0.01, "INITIALIZING", nan, 0, 0.0, 1, 0),  # the reset of the initial pose
-            (0.0, "INITIALIZING", 0.1, 0, 0.01, 1, 0),
-            (0.1, "TRACKING", 0.05, 1, 0.01, 1, 0),
-            (0.1, "TRACKING", nan, 1, 0.0, 1, 2),  # dropped while waiting for the first pose
-            (4.999, "TRACKING", nan, 1, 0.0, 2, 0),  # a later reset
-            (5.0, "TRACKING", 0.05, 1, 0.01, 2, 0)]
+    rows = [(0.01, "INITIALIZING", nan, 0, 0.0, 1, 0, nan),  # the reset of the initial pose
+            (0.0, "INITIALIZING", 0.1, 0, 0.01, 1, 0, 0.5),
+            (0.1, "TRACKING", 0.05, 1, 0.01, 1, 0, 0.6),
+            (0.1, "TRACKING", nan, 1, 0.0, 1, 2, 0.7),  # dropped while waiting for the first pose
+            (4.999, "TRACKING", nan, 1, 0.0, 2, 0, 5.0),  # a later reset
+            (5.0, "TRACKING", 0.05, 1, 0.01, 2, 0, 5.02)]
     lines = [queue_recorder.STATUS_HEADER] + [queue_recorder.status_row(r) for r in rows]
-    assert queue_recorder.STATUS_HEADER.split(",")[-2:] == ["reset_count", "first_pose_wait_drops\n"]
-    assert lines[1] == "0.010000000,INITIALIZING,nan,0,0.0,1,0\n"
+    assert queue_recorder.STATUS_HEADER.split(",")[-3:] == ["reset_count", "first_pose_wait_drops", "clock_seen\n"]
+    assert lines[1] == "0.010000000,INITIALIZING,nan,0,0.0,1,0,nan\n"
     assert frame_statuses(lines) == 4  # the wait row stays
+
+
+def test_status_csv_has_eight_columns_and_clock_seen_is_nan_before_the_first_clock():
+    header = queue_recorder.STATUS_HEADER.rstrip("\n").split(",")
+    assert len(header) == 8 and header[-1] == "clock_seen"
+    nan = float("nan")
+    first = queue_recorder.status_row((0.1, "TRACKING", 0.05, 0, 0.01, 1, 0, nan)).rstrip("\n").split(",")
+    later = queue_recorder.status_row((0.2, "TRACKING", 0.05, 0, 0.01, 1, 0, 12.5)).rstrip("\n").split(",")
+    assert len(first) == len(later) == 8
+    assert math.isnan(float(first[-1])) and float(later[-1]) == 12.5
+
+
+def test_clock_end_is_in_run_json_and_null_without_a_clock():
+    assert queue_recorder.build_result(META, 0, 0, None, [], [], "", 29.92)["clock_end"] == 29.92
+    assert queue_recorder.build_result(META, 0, 0, None, [], [], "")["clock_end"] is None
+    assert queue_recorder.build_result(META, 0, 0, None, [], [], "", None)["clock_end"] is None
+    assert queue_recorder.build_result(META, 0, 0, None, [], [], LINE)["stopping_summary"]["without_gyro"] == 1
 
 
 def test_player_qos_is_null_by_default_and_kept_when_given():

@@ -10,9 +10,12 @@ of the first message of the bag plus the offset, as `ros2 bag play --start-offse
 "first_stamp" and "last_stamp" (header stamps [s]).
 
 record runs until SIGINT or SIGTERM and writes to <dir>:
-- status.csv, one row per message of ~/status, 7 columns: stamp [s], state (INITIALIZING, TRACKING, DEGRADED or LOST),
-  pose_age [s] (nan for a status without a paired frame), input_backlog_drops, processing_time [s], reset_count and
-  first_pose_wait_drops (the last two as the message has them). To count the statuses of frames, drop each row whose
+- status.csv, one row per message of ~/status, 8 columns: stamp [s], state (INITIALIZING, TRACKING, DEGRADED or LOST),
+  pose_age [s] (nan for a status without a paired frame), input_backlog_drops, processing_time [s], reset_count,
+  first_pose_wait_drops (the last two as the message has them) and clock_seen [s] (the last /clock value the
+  recorder had seen when the status arrived; nan before the first /clock message; the player's clock stops when
+  the player ends, so a status published after that reads a stopped clock and its pose_age is too small: the
+  verdict judges a status for its age only if clock_seen <= clock_end - 1.0). To count the statuses of frames, drop each row whose
   reset_count differs from that of the previous row (0 before the first row): it is the status of a reset. A row
   with first_pose_wait_drops above 0 is the status of a received frame (dropped while waiting for the first pose),
   which clouds counts, so it stays. The rest equals clouds minus backlog drops of the stopping line
@@ -31,6 +34,7 @@ run.json (written at the stop; the node log is read then, so stop the node first
   harness_failed            true when the harness stopped before it wrote its fields (then scans_played is 0): void
   scans_with_pose           rows of pose.csv
   final_state               state of the last row of status.csv, null without one
+  clock_end                 the last /clock value of the run, null if no /clock message was received
   pose_age_max              the largest "pose_age_max" value of /diagnostics (nan is skipped), null without one
   status_count              rows of status.csv
   stopping_summary_status_count
@@ -63,12 +67,14 @@ STOPPING = re.compile(
 STATE_NAMES = {0: "INITIALIZING", 1: "TRACKING", 2: "DEGRADED", 3: "LOST"}
 
 
-STATUS_HEADER = "stamp,state,pose_age,input_backlog_drops,processing_time,reset_count,first_pose_wait_drops\n"
+STATUS_HEADER = ("stamp,state,pose_age,input_backlog_drops,processing_time,reset_count,first_pose_wait_drops,"
+                 "clock_seen\n")
 
 
 def status_row(row):
-    """One line of status.csv from (stamp, state, pose_age, drops, processing_time, reset_count, wait_drops)."""
-    return "%.9f,%s,%r,%d,%r,%d,%d\n" % row
+    """One line of status.csv from (stamp, state, pose_age, drops, processing_time, reset_count, wait_drops,
+    clock_seen); clock_seen is nan before the first /clock message."""
+    return "%.9f,%s,%r,%d,%r,%d,%d,%r\n" % row
 
 
 def stopping_summary(text):
@@ -84,7 +90,7 @@ def finite(value):
     return value is not None and not math.isnan(value) and not math.isinf(value)
 
 
-def build_result(meta, status_count, pose_count, final_state, ages, input_received, log_text):
+def build_result(meta, status_count, pose_count, final_state, ages, input_received, log_text, clock_end=None):
     """The content of run.json from what was recorded.
 
     meta: the caller's fields. A meta without "scans_played" is that of a run the harness did not finish: it gets
@@ -108,6 +114,7 @@ def build_result(meta, status_count, pose_count, final_state, ages, input_receiv
         "final_state": final_state,
         "pose_age_max": max(finite_ages) if finite_ages else None,
         "status_count": status_count,
+        "clock_end": clock_end,
         "stopping_summary": summary,
         # Only the backlog drop suppresses a status; the other drops (without gyro, unpaired, stale) drop only the pose
         "stopping_summary_status_count": None if summary is None else summary["clouds"] - summary["backlog"],
@@ -137,6 +144,7 @@ def record(args):
     from diagnostic_msgs.msg import DiagnosticArray
     from geometry_msgs.msg import PoseWithCovarianceStamped
     from glim_localization_msgs.msg import LocalizationStatus
+    from rosgraph_msgs.msg import Clock
     from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
     from rclpy.signals import SignalHandlerOptions
 
@@ -147,17 +155,22 @@ def record(args):
     node = rclpy.create_node("queue_recorder")
     statuses, poses, ages, input_received = [], [], [], []
     done = []
+    clock = []  # the last /clock value (a list, for the closures)
 
     def on_status(msg):
         if args.progress_file:
             open(args.progress_file, "w").close()
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         statuses.append((stamp, STATE_NAMES.get(msg.state, str(msg.state)), msg.pose_age,
-                         msg.input_backlog_drops, msg.processing_time, msg.reset_count, msg.first_pose_wait_drops))
+                         msg.input_backlog_drops, msg.processing_time, msg.reset_count, msg.first_pose_wait_drops,
+                         clock[0] if clock else math.nan))
         if args.last_stamp is not None and not done and stamp >= args.last_stamp - 1e-6 and msg.pose_age == msg.pose_age:
             done.append(True)
             if args.done_file:
                 open(args.done_file, "w").close()
+
+    def on_clock(msg):
+        clock[:] = [msg.clock.sec + msg.clock.nanosec * 1e-9]
 
     def on_pose(msg):
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
@@ -181,6 +194,9 @@ def record(args):
     node.create_subscription(LocalizationStatus, f"{args.node}/status", on_status, qos)
     node.create_subscription(PoseWithCovarianceStamped, f"{args.node}/pose", on_pose, qos)
     node.create_subscription(DiagnosticArray, "/diagnostics", on_diagnostics, qos)
+    # The player publishes /clock best effort (the clock QoS), which a reliable subscription would not match
+    clock_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1000, reliability=ReliabilityPolicy.BEST_EFFORT)
+    node.create_subscription(Clock, "/clock", on_clock, clock_qos)
     if args.ready_file:
         open(args.ready_file, "w").close()
     while not stop:
@@ -205,7 +221,7 @@ def record(args):
         with open(args.node_log, errors="replace") as handle:
             text = handle.read()
     result = build_result(meta, len(statuses), len(poses), statuses[-1][1] if statuses else None, ages,
-                          input_received, text)
+                          input_received, text, clock[0] if clock else None)
     with open(os.path.join(args.out, "run.json"), "w") as handle:
         json.dump(result, handle, indent=2)
     node.destroy_node()
