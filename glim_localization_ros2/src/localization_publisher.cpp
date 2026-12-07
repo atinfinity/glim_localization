@@ -634,11 +634,15 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
     pending_.reset();
     if (frame.frame_id < 0 || frame.frame_id == status.frame_id) {
       publish_frame(frame, msg.state);
-      // Now minus the stamp on the node clock, which shares the time base of the stamps live and
-      // with a bag played with --clock. A sim clock that reads 0 has no time yet
+      // The node clock now minus the node clock at the receipt of the frame's cloud: one clock, so
+      // the age does not depend on the header stamps. A sim clock that reads 0 has no time yet, and
+      // a negative age is a clock that stepped back: no age in either case. The receipt is taken
+      // for every paired frame, so that its entry (and the older ones) are erased
+      const std::optional<int64_t> received =
+        params_.receive_time_ns ? params_.receive_time_ns(status.stamp) : std::nullopt;
       const int64_t now_ns = clock_->now().nanoseconds();
-      if (now_ns != 0) {
-        msg.pose_age = static_cast<double>(now_ns - key_ns(msg.header.stamp)) * 1e-9;
+      if (received && now_ns != 0 && now_ns >= *received) {
+        msg.pose_age = static_cast<double>(now_ns - *received) * 1e-9;
       }
     } else {
       // The status of another frame at the same stamp: the state is not this frame's

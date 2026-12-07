@@ -75,6 +75,7 @@
 #include "glim_localization_ros2/map_publisher.hpp"
 #include "glim_localization_ros2/missing_cloud_watch.hpp"
 #include "glim_localization_ros2/points_qos_watch.hpp"
+#include "glim_localization_ros2/receive_times.hpp"
 #include "glim_localization_ros2/relocalize_report.hpp"
 #include "glim_localization_ros2/wheel_odom_input.hpp"
 
@@ -391,6 +392,7 @@ private:
         "localization_ros");
     publisher_params_ = read_publisher_params(config_ros);
     publisher_params_.input_backlog_drops = [this] {return num_points_dropped_backlog_.load();};
+    publisher_params_.receive_time_ns = [this](double stamp) {return receive_times_.take(stamp);};
     const MapPublisherParams map_publisher_params = read_map_publisher_params(config_ros);
 
     // CPU or GPU, as selected by the so_name of the odometry config
@@ -472,6 +474,7 @@ private:
     newest_points_stamp_ = std::nan("");
     pending_pose_stamp_ = 0.0;
     num_points_dropped_backlog_ = 0;
+    receive_times_.clear();
     {
       std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
       relocalize_report_.on_activate(steady_now_ns());
@@ -778,6 +781,8 @@ private:
     if (!async_odometry_) {
       return;
     }
+    // The receipt time of the cloud, before any processing: pose_age is measured from here
+    const int64_t receive_ns = get_clock()->now().nanoseconds();
     auto raw_points = glim::extract_raw_points(msg, input_.intensity_field, input_.ring_field);
     if (!raw_points) {
       RCLCPP_WARN(get_logger(), "failed to extract points from a message");
@@ -834,6 +839,8 @@ private:
         get_logger(), steady_clock_, 5000,
         "input backlog: %d frames queued; set max_queued_frames to bound latency", queued);
     }
+    // Only a frame that enters the queue has a receipt: a dropped one has no status to take it
+    receive_times_.record(frame_stamp, receive_ns);
     async_odometry_->insert_frame(preprocessor_->preprocess(raw_points));
   }
 
@@ -1076,6 +1083,8 @@ private:
   std::atomic<double> newest_points_stamp_{std::numeric_limits<double>::quiet_NaN()};
   std::atomic<double> pending_pose_stamp_{0.0};  ///< Accepted before the first cloud; 0 = none
   std::atomic<size_t> num_points_dropped_backlog_{0};
+  /// Node clock at the receipt of each queued cloud, for pose_age (taken by the publisher)
+  ReceiveTimes receive_times_;
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};  ///< For the rate limit of the backlog warnings
   std::atomic<size_t> num_wheel_odom_{0};
   std::atomic<size_t> num_wheel_odom_rejected_{0};  ///< By the conversion (frame, stamp, value)

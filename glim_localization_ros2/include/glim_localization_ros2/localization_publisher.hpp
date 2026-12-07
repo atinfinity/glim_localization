@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <array>
 #include <limits>
 #include <functional>
@@ -74,6 +75,10 @@ struct LocalizationPublisherParams
   /// Frames the input queue dropped since activate, for ~/status (input_backlog_drops). Unset (R1)
   /// reports 0. Called on the odometry thread, so it must be thread-safe
   std::function<size_t()> input_backlog_drops;
+  /// The node clock [ns] at the receipt of the point cloud of the frame with this stamp (see
+  /// ReceiveTimes::take), for pose_age. Unset (R1), or an empty result, makes pose_age NaN. Called
+  /// on the odometry thread, once per paired frame, so it must be thread-safe
+  std::function<std::optional<int64_t>(double)> receive_time_ns;
   /// Publish ~/aligned_points: the scan of each published frame in the map frame
   bool publish_aligned_points = true;
   /// Downsampling voxel of ~/aligned_points [m]: one point (the centroid) per voxel. 0 keeps every
@@ -159,9 +164,11 @@ public:
   /// never used as a pose time. Such a status drops the pending frame, which is from before the
   /// reset. An external reset re-anchors odom->base at the next frame. A status with
   /// first_pose_wait_drops above 0 is not for a frame either, but keeps its own stamp, that of the
-  /// dropped frame. pose_age (node clock minus the stamp) is set only for a status paired with its
-  /// frame, when the frame is handed to publish_frame, whatever is sent in that state (in LOST at
-  /// most odom->base); otherwise it is NaN.
+  /// dropped frame. pose_age (node clock now minus the node clock at the receipt of the frame's
+  /// point cloud, params.receive_time_ns) is set only for a status paired with its frame, when the
+  /// frame is handed to publish_frame, whatever is sent in that state (in LOST at most
+  /// odom->base); otherwise it is NaN, and NaN when there is no receipt, the clock reads 0 or the
+  /// age is negative.
   void on_status(const glim_localization::LocalizationStatus & status);
 
   /// Frames for which external odom->base was not available, so no map->odom was published (for
