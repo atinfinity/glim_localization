@@ -14,7 +14,9 @@
 # away (name it <arm>_<i>.invalid-<k>, the verdict lists it) and repeat it. Measured runs need <root>/pilot.json.
 # Session checks before every measured run (scripts/bench_session.sh): the load of this machine below LOCAL_MAP_LOAD_LIMIT
 # (default 1.0, waits LOCAL_MAP_LOAD_WAIT s, default 300; no reading is not a quiet host) and, where docker answers, only the
-# containers of LOCAL_MAP_EXPECTED_CONTAINERS (comma list, default none). Inside the container docker is absent: that check is skipped.
+# containers of LOCAL_MAP_EXPECTED_CONTAINERS (comma list, default none). Inside the dev container, where every measured run is,
+# docker is absent: the script then says that the host driver must do the container check (docker ps and the load before and
+# after every run); it does not skip it silently.
 # LOCAL_MAP_MEASURE_BIN: the harness binary. The route is the harness' (800 m diagonal, 2 m/s, 60 s standing).
 set -euo pipefail
 
@@ -87,7 +89,8 @@ session() {  # the checks before one measured run; any failure stops the session
   if command -v docker > /dev/null 2>&1; then
     bench_foreign "${expected}" || die "foreign or missing containers" 6
   else
-    echo "local_map_measure: no docker here: the container check is skipped"
+    echo "local_map_measure: no docker in this container: the container check is not done here; the host driver must check" \
+      "docker ps (one container) and the load before and after this run"
   fi
   bench_wait_load "${load_limit}" "${load_wait}" || rc=$?
   case "${rc}" in
@@ -124,6 +127,19 @@ viewer_stop() {  # TERM: the viewer writes messages.csv when it ends
   kill -TERM "${viewer_pid}" 2> /dev/null || true
   wait "${viewer_pid}" 2> /dev/null || true
 }
+# The node and its launch, by pid only (no pattern kill): TERM, then wait up to 30 s for both to end
+stop_node() {
+  [[ -n "${node_pid}${launch_pid}" ]] || return 0
+  local p
+  for p in ${node_pid} ${launch_pid}; do kill -TERM "${p}" 2> /dev/null || true; done
+  for _ in $(seq 60); do
+    { [[ -n "${node_pid}" ]] && kill -0 "${node_pid}" 2> /dev/null; } || { [[ -n "${launch_pid}" ]] && kill -0 "${launch_pid}" 2> /dev/null; } || break
+    sleep 0.5
+  done
+  [[ -z "${launch_pid}" ]] || wait "${launch_pid}" 2> /dev/null || true
+  if [[ -n "${node_pid}" ]] && kill -0 "${node_pid}" 2> /dev/null; then return 1; fi
+  node_pid="" launch_pid=""
+}
 reps() { if ((print_only)); then echo 1; else echo 1 2 3; fi; }  # --print shows the first round of 3
 
 cmd_map() {
@@ -151,7 +167,7 @@ harness_run() {
 }
 # One run of the real R2 node without input: <arm> <map label> <dir>; writes <dir>/result.json
 node_run() {
-  local arm="$1" label="$2" dir="$3" pid="" launch_pid=""
+  local arm="$1" label="$2" dir="$3"
   fresh "${dir}"
   make_config "${arm}" "${dir}/config"
   session
@@ -159,24 +175,24 @@ node_run() {
   bg "${dir}/node.log" ros2 launch glim_localization_ros2 localization.launch.py config_path:="${dir}/config" map_path:="${root}/maps/${label}"
   launch_pid="${bg_pid:-}"
   if ((print_only)); then
-    echo "+ wait for 'published ~/map' (or 'active') in node.log, sleep 30, read VmHWM of the node from /proc/<pid>/status"
+    echo "+ wait for '${active_line}' in node.log (configure and activate done), sleep 30, read VmHWM of the node from /proc/<pid>/status"
   else
+    # Only the line of on_activate counts: "published ~/map" is logged at configure, before an activation that may fail
     for _ in $(seq 1200); do  # 10 minutes: loading map M takes a while
-      grep -q "published ~/map\|active: " "${dir}/node.log" && break
+      grep -qF "${active_line}" "${dir}/node.log" && break
       kill -0 "${launch_pid}" 2> /dev/null || die "the launch exited: ${dir}/node.log" 1
       sleep 0.5
     done
-    grep -q "published ~/map\|active: " "${dir}/node.log" || die "the node did not become ready" 1
-    pid="$(pgrep -f 'lib/glim_localization_ros2/glim_localization_node( |$)')" || die "no node process" 1
-    [[ "${pid}" != *$'\n'* ]] || die "more than one node process" 1
+    grep -qF "${active_line}" "${dir}/node.log" || die "the node did not activate within 10 minutes: no result" 1
+    node_pid="$(pgrep -f 'lib/glim_localization_ros2/glim_localization_node( |$)')" || die "no node process" 1
+    [[ "${node_pid}" != *$'\n'* ]] || { node_pid=""; die "more than one node process" 1; }
     sleep 30
-    kill -0 "${pid}" || die "the node died: not a number" 1
+    kill -0 "${node_pid}" || die "the node died: not a number" 1
     local kb
-    kb="$(awk '/^VmHWM:/ {print $2}' "/proc/${pid}/status")"
+    kb="$(awk '/^VmHWM:/ {print $2}' "/proc/${node_pid}/status")"
     [[ "${kb}" =~ ^[0-9]+$ ]] || die "no VmHWM" 1
     printf '{"arm": "%s", "map": "%s", "vm_hwm_kb": %s}\n' "${arm}" "${label}" "${kb}" > "${dir}/result.json"
-    kill -TERM "${pid}" "${launch_pid}" 2> /dev/null || true
-    wait "${launch_pid}" 2> /dev/null || true
+    stop_node || die "the node did not end within 30 s after TERM" 1
   fi
   viewer_stop
 }
@@ -222,9 +238,12 @@ cmd_yard() {
   fi
   ros_env
   need_pilot > /dev/null
-  local out="${repo_root}/out/${name}" bag="${root}/yard/bag" rep arm dir
-  # r2_queue_run.sh needs log time = header stamp (use_sim_time): the benchmark's restamped copy of the recording
-  [[ -d "${bag}" ]] || run python3 "${repo_root}/sim/scripts/restamp_bag.py" "${out}/bag" "${bag}"
+  local out="${repo_root}/out/${name}" bag="${root}/yard_bags/${name}" rep arm dir
+  # r2_queue_run.sh needs log time = header stamp (use_sim_time): the benchmark's restamped copy of the recording, one per name
+  if [[ ! -d "${bag}" ]]; then
+    run mkdir -p "${root}/yard_bags"
+    run python3 "${repo_root}/sim/scripts/restamp_bag.py" "${out}/bag" "${bag}"
+  fi
   for rep in $(reps); do for arm in A B C; do
     dir="${root}/yard/${arm}_${rep}"
     fresh "${dir}"
@@ -241,8 +260,14 @@ cmd_yard() {
   done; done
 }
 
-viewer_pid="" bg_pid=""
-trap '[[ -z "${viewer_pid}" ]] || kill -TERM "${viewer_pid}" 2> /dev/null || true' EXIT
+# The line on_activate of the node logs (localization_node.cpp) once configure and activate succeeded
+active_line="]: active: waiting for "
+viewer_pid="" bg_pid="" node_pid="" launch_pid=""
+on_exit() {  # a failed run leaves no process of its own behind: the viewer, the node and its launch, each by pid
+  [[ -z "${viewer_pid}" ]] || kill -TERM "${viewer_pid}" 2> /dev/null || true
+  stop_node || echo "local_map_measure: the node ${node_pid} did not end after TERM" >&2
+}
+trap on_exit EXIT
 case "${1:-}" in
   --print)
     print_only=1
