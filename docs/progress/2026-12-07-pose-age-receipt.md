@@ -11,7 +11,7 @@
 Docker (Ubuntu 24.04, ROS 2 Jazzy, arm64 image on the development Mac, shared with other sessions): `scripts/build_core.sh` with the core tests skipped, then `scripts/build_colcon.sh`. The pass lines were fixed before the first run ([#285](https://github.com/atinfinity/glim_localization/issues/285)): every status paired with a pose has `0 <= pose_age < 5.0` s with the log times and the stamps 1e9 s apart in both directions, and `/diagnostics` is never WARN because of the age with `pose_age_warn` 5.0.
 
 - `test_receive_times` (new, no ROS): 5 of 5 passed. The entry of exactly that stamp is returned once; `take` erases every entry up to the stamp, found or not, and keeps the newer; the table holds `kCapacity` entries and drops the oldest first.
-- `test_localization_publisher`: 69 of 69 passed. The age tests now record a receipt per frame: the age uses the receipt, not the header stamp (stamps 1000 s off the clock); NaN with no entry (and with an entry of another stamp), while the sim clock reads 0 (the receipt is 0 too, so a missing guard would give 0), and for a negative age; the lookup is made once per paired frame, with its stamp, and not for a reset. `pose_age_max` and the `pose_age_warn` tests use receipt times.
+- `test_localization_publisher`: 70 of 70 passed. The age tests now record a receipt per frame: the age uses the receipt, not the header stamp (stamps 1000 s off the clock); NaN with no entry (and with an entry of another stamp), while the sim clock reads 0 (the receipt is 0 too, so a missing guard would give 0), for a receipt read while the clock was 0 and a publication at 50 s (`PoseAgeIsNanForAReceiptWhileTheSimClockReadZero`), and for a negative age; the lookup is made once per paired frame, with its stamp, and not for a reset. `pose_age_max` and the `pose_age_warn` tests use receipt times.
 - `test_r2_pose_age_offset` (new launch test, 31 s): passed. Case 1 plays a bag made with `replay_to_bag.py --log-time-offset 1000000000` (clock 1e9 s ahead of the stamps): 101 paired statuses, age 0.007 to 0.043 s. Case 2 sets `points_time_offset` and `imu_time_offset` of the node to 1e9 s and plays the bag without an offset (frame stamps 1e9 s ahead of the clock): 101 paired, age 0.010 to 0.043 s. In both, `/diagnostics` has no WARN from the age and `pose_age_max` is in the bound. The negative direction is not made with `--log-time-offset -1e9`: a log time cannot be below 0, and the synthetic stamps start at 0 (the tool rejects it), so the node's time offset makes the same difference.
 - Linters of `glim_localization_ros2` 9 of 9 and of `glim_localization_msgs` 3 of 3; `scripts/test_interfaces.sh` passed.
 - Not run here: the other launch tests (`test_r2_node`, `test_r1_extension` and the rest read no `pose_age`); CI runs them.
@@ -21,14 +21,14 @@ Mutants (each applied alone, then restored from a copy of the file on the host; 
 | # | Mutant | Result |
 | --- | --- | --- |
 | 1 | the header stamp used again | killed by `PoseAgeIsTheNodeClockMinusTheReceiptOfTheCloud`, `PoseAgeMax...`, `PoseAgeIsNanWithoutAReceiptOfTheFrame` and `PoseAgeWarn...` |
-| 2 | the receipt recorded before the backlog check (also for dropped frames) | **survived**: unit tests 69/69 and the launch test passed |
+| 2 | the receipt recorded before the backlog check (also for dropped frames) | **survived**: unit tests 69/69 (before 4b was added) and the launch test passed |
 | 3 | a negative age not turned into NaN | killed by `PoseAgeIsTheNodeClockMinusTheReceiptOfTheCloud` |
 | 4 | a zero clock not turned into NaN | killed by `PoseAgeIsNanWhileTheSimClockReadsZero` |
 | 4b | a receipt of 0 not turned into NaN | killed by `PoseAgeIsNanForAReceiptWhileTheSimClockReadZero` |
 | 5 | the cap removed | killed by `ReceiveTimes.IsBoundedAndDropsTheOldestFirst` and `TheOldestEntryOfAFullMapIsTheOneErased` |
 | 6 | `take` does not erase | killed by `ReceiveTimes.TakeReturnsTheRecordedTimeOfExactlyThatStamp` and `TakeErasesEveryEntryUpToTheStampAndKeepsTheNewer` |
 | 7 | `pose_age_max` fed the stamp-based value | killed by `PoseAgeMax...`, `PoseAgeIsTheNodeClock...` and `PoseAgeWarn...` |
-| 8 | the receipt taken after `preprocess` | **survived**: unit tests 69/69 and the launch test passed |
+| 8 | the receipt taken after `preprocess` | **survived**: unit tests 69/69 (before 4b was added) and the launch test passed |
 
 The two survivors have no observable effect with the tools of this change. In 2, the entry of a dropped frame stays in the table until the `take` of a later frame erases it, so only the size of a table that is bounded anyway differs. In 8, the two ages differ by the preprocessing time (milliseconds), below the resolution of any bound tested here. Killing them needs a node-level test of `on_points` (or a counter of the table size and a timed fake clock), which this change does not add.
 
