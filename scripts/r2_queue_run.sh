@@ -9,7 +9,7 @@
 # `ros2 bag play --clock 200 --rate R --start-offset S` started paused, resumed once it is visible and the node has
 # matched it; wait until the queue has drained (a status at the stamp of the last scan, or no status for --quiet s
 # after the player ended, or --drain-timeout s); deactivate and stop the node, then the recorder.
-# Writes <out>/{status.csv,pose.csv,run.json,node.log,play.log,launch.txt} (the 7 columns of status.csv, how to count its frame statuses and the run.json keys are in queue_recorder.py, plus
+# Writes <out>/{status.csv,pose.csv,run.json,node.log,play.log,launch.txt} (the 8 columns of status.csv, how to count its frame statuses and the run.json keys are in queue_recorder.py, plus
 # run.json "drain": last_stamp, quiet or timeout, and "player_exit"). <out> is emptied of these names first.
 # --player-qos: a QoS override file for the player (`ros2 bag play --qos-profile-overrides-path`); its topics must be the
 # played topics (sim/config/os1_128_queue_player_qos.yaml is for the OS1-128 bag). run.json "player_qos": its path, SHA-256 and "applied" (an override line in play.log for every played topic; else

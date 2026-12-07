@@ -1,4 +1,5 @@
-"""r2_queue_verdict.py: void runs, guards, the fallback, P1 to P3 at their boundaries, on synthetic run directories."""
+"""r2_queue_verdict.py: void runs, guards, the fallback, P1 to P4 at their boundaries, the judged statuses, on
+synthetic run directories."""
 import csv
 import json
 import math
@@ -12,6 +13,7 @@ import r2_queue_verdict as rv  # noqa: E402
 
 N = 302
 T0 = 100.0
+CLOCK_END = 1000.0  # every default clock_seen (0.1 * i) is far below CLOCK_END - 1: all rows judged
 DEFAULT = {  # per cell: status age, final drops
     "U1": dict(age=0.05, drops=0), "B1": dict(age=0.05, drops=0), "UL": dict(age=10.0, drops=0),
     "UL8": dict(age=10.0, drops=0), "BL": dict(age=1.0, drops=80), "BL8": dict(age=2.0, drops=120)}
@@ -21,7 +23,8 @@ RATE = {"U1": 1.0, "B1": 1.0, "UL": 4.0, "BL": 4.0, "UL8": 8.0, "BL8": 8.0}
 def write_run(root, cell, idx, attempt=1, off=(0.0, 0.0, 0), age=None, drops=None, played=N, received=N,
               with_pose=None, final="TRACKING", active=True, lost_at=None, summary=None, stamp_shift=0.0,
               age_fn=None, qscale=1.0, qsign=1, skip_pose=0, no_status=False, no_pose=False,
-              reset_at=(), wait_at=(), no_cols=False, source="stopping_line", extra=None, drop_keys=()):
+              reset_at=(), wait_at=(), no_cols=False, source="stopping_line", extra=None, drop_keys=(),
+              clock_fn=None, no_clock_col=False):
     d = root / f"{cell}_{idx}_{attempt}"
     d.mkdir()
     base = DEFAULT[cell]
@@ -30,11 +33,13 @@ def write_run(root, cell, idx, attempt=1, off=(0.0, 0.0, 0), age=None, drops=Non
     with open(d / "status.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["stamp", "state", "pose_age", "input_backlog_drops", "processing_time"]
-                   + ([] if no_cols else ["reset_count", "first_pose_wait_drops"]))
+                   + ([] if no_cols else ["reset_count", "first_pose_wait_drops"])
+                   + ([] if no_clock_col else ["clock_seen"]))
         for i in range(0 if no_status else N):
             a = age_fn(i) if age_fn else age
             w.writerow([T0 + 0.1 * i, "LOST" if i == lost_at else "TRACKING", a, drops if i == N - 1 else 0, 0.05]
-                       + ([] if no_cols else [sum(i >= r for r in reset_at), 2 if i in wait_at else 0]))
+                       + ([] if no_cols else [sum(i >= r for r in reset_at), 2 if i in wait_at else 0])
+                       + ([] if no_clock_col else [clock_fn(i) if clock_fn else 0.1 * i]))
     dx, yaw, from_i, to_i = (tuple(off) + (N,))[:4] if len(off) == 3 else off
     with open(d / "pose.csv", "w", newline="") as f:
         w = csv.writer(f)
@@ -47,7 +52,9 @@ def write_run(root, cell, idx, attempt=1, off=(0.0, 0.0, 0), age=None, drops=Non
                    scans_played=played, scans_received=received,
                    scans_with_pose=received if with_pose is None else with_pose, final_state=final,
                    active_before_play=active, stopping_summary_status_count=N if summary is None else summary,
-                   pose_age_max=age, load1=1.0, scans_received_source=source)
+                   pose_age_max=age, load1=1.0, scans_received_source=source, clock_end=CLOCK_END,
+                   stopping_summary=dict(imu=3000, clouds=received, without_gyro=0, unpaired=0, stale=0,
+                                         backlog=0, tf_failures=0))
     meta.update(extra or {})
     for k in drop_keys:
         del meta[k]
@@ -217,17 +224,6 @@ def test_g_load_boundary(tmp_path, age, fallback):
     assert v["overall"] == ("undetermined" if fallback else "pass")
 
 
-def test_g_load_uses_the_median_of_the_last_ten(tmp_path):
-    high_last = lambda i: 3.0 if i >= N - 6 else (1.0 if i >= N - 10 else 0.1)    # 6 of 10 high: median 3.0
-    low_last = lambda i: 3.0 if i >= N - 4 else (1.0 if i >= N - 10 else 9.0)     # 4 of 10 high: median 1.0
-    build(tmp_path, {("UL", 1, 1): dict(age_fn=high_last)})
-    assert verdict(tmp_path)["overall"] == "pass"
-    d = tmp_path / "b"
-    d.mkdir()
-    build(d, {("UL", 1, 1): dict(age_fn=low_last)})
-    assert verdict(d)["guards"]["g_load"]["fallback"] is True
-
-
 def test_ul_lost_is_undetermined_without_a_fallback(tmp_path):
     build(tmp_path, {("UL", 2, 1): dict(lost_at=50, age=1.0)})
     write_run(tmp_path, "UL8", 1)
@@ -326,15 +322,6 @@ def test_p2_without_a_finite_age_fails(tmp_path):
     assert verdict(tmp_path)["lines"]["P2"]["pass"] is False
 
 
-def test_g_load_median_ignores_nan(tmp_path):
-    # last 10: 4 NaN and 6 finite (3.0 x3, 1.0 x3 sorted -> median 2.0); NaN must not enter the median
-    fn = lambda i: nan if N - 10 <= i < N - 6 else (3.0 if i % 2 else 1.0) if i >= N - 6 else 0.1
-    ages = [fn(i) for i in range(N - 6, N)]
-    assert sorted(ages) == [1.0] * 3 + [3.0] * 3
-    build(tmp_path, {("UL", 1, 1): dict(age_fn=fn)})
-    assert verdict(tmp_path)["guards"]["g_load"]["ages"][1] == 2.0
-
-
 def test_g_load_without_a_finite_age_fails(tmp_path):
     build(tmp_path, {("UL", 1, 1): dict(age=nan)})
     assert verdict(tmp_path)["guards"]["g_load"]["fallback"] is True
@@ -390,14 +377,6 @@ def test_late_starting_run_is_compared_from_its_own_start(tmp_path):
 def test_first_valid_attempt_is_used_when_both_are_valid(tmp_path):
     build(tmp_path, {("B1", 2, 1): {}, ("B1", 2, 2): dict(drops=5)})
     assert verdict(tmp_path)["lines"]["P1"]["pass"] is True
-
-
-def test_g_load_window_is_ten_statuses_not_nine(tmp_path):
-    # last 9: five at 2.5 and four at 1.0 (median 2.5); the 10th from the end is 1.0 -> median of ten is 1.75
-    fn = lambda i: 2.5 if i >= N - 5 else 1.0
-    build(tmp_path, {("UL", 1, 1): dict(age_fn=fn)})
-    g = verdict(tmp_path)["guards"]["g_load"]
-    assert g["ages"][1] == 1.75 and g["fallback"] is True
 
 
 def test_output_is_strict_json_without_a_finite_age(tmp_path, monkeypatch, capsys):
@@ -532,3 +511,239 @@ def test_clock_guard_reads_valid_runs_only(tmp_path):
     # a void attempt with a bad age does not trigger it; the valid rerun does not either
     build(tmp_path, {("BL", 2, 1): dict(played=10, age=-1.66e9), ("BL", 2, 2): {}})
     assert verdict(tmp_path)["overall"] == "pass"
+
+
+# ---- judged statuses: clock_seen <= clock_end - 1.0 ---------------------------------------------------
+def unjudged_from(first):
+    """clock_seen of the rows from `first` on is past the cut (the player had ended); earlier rows are judged."""
+    return lambda i: CLOCK_END - 0.5 if i >= first else 0.1 * i
+
+
+def only_at(index, value):
+    """clock_seen is `value` at one row and judged everywhere else."""
+    return lambda i: value if i == index else 0.1 * i
+
+
+CUT = CLOCK_END - 1.0
+
+
+@pytest.mark.parametrize("seen,is_judged", [(CUT, True), (CUT - 0.001, True), (CLOCK_END - 0.999, False),
+                                            (CLOCK_END, False), (math.nan, False)])
+def test_the_cut_is_clock_end_minus_one_second_inclusive(tmp_path, seen, is_judged):
+    write_run(tmp_path, "U1", 1, clock_fn=only_at(100, seen))
+    run = rv.load_run(str(tmp_path / "U1_1_1"))
+    assert rv.judged(run, run["status"][100]) is is_judged
+    assert rv.judged(run, run["status"][99]) is True
+
+
+@pytest.mark.parametrize("seen,is_judged", [(CUT, True), (CLOCK_END - 0.999, False), (math.nan, False)])
+def test_g_load_reads_a_row_only_if_it_is_judged(tmp_path, seen, is_judged):
+    build(tmp_path, {("UL", 1, 1): dict(age_fn=lambda i: 2.0 if i == 100 else 0.1, clock_fn=only_at(100, seen))})
+    g = verdict(tmp_path)["guards"]["g_load"]
+    assert g.get("fallback", False) is (not is_judged)
+
+
+@pytest.mark.parametrize("seen,fails", [(CUT, True), (CLOCK_END - 0.999, False), (math.nan, False)])
+def test_p2_reads_a_row_only_if_it_is_judged(tmp_path, seen, fails):
+    build(tmp_path, {("BL", 1, 1): dict(age_fn=lambda i: 9.0 if i == 200 else 1.0, clock_fn=only_at(200, seen))})
+    assert verdict(tmp_path)["lines"]["P2"]["pass"] is (not fails)
+
+
+def test_g_load_is_the_maximum_not_the_last_or_the_median(tmp_path):
+    build(tmp_path, {("UL", 1, 1): dict(age_fn=lambda i: 2.5 if i == 100 else 0.1)})
+    v = verdict(tmp_path)
+    assert v["guards"]["g_load"]["ages"][1] == 2.5 and v["overall"] == "pass"
+
+
+def test_an_age_of_20_s_in_an_unjudged_row_does_not_pass_g_load(tmp_path):
+    build(tmp_path, {("UL", 1, 1): dict(age_fn=lambda i: 20.0 if i >= 250 else 0.1, clock_fn=unjudged_from(250))})
+    g = verdict(tmp_path)["guards"]["g_load"]
+    assert g["ages"][1] == 0.1 and g["fallback"] is True
+
+
+def test_g_load_without_a_judged_finite_age_fails(tmp_path):
+    build(tmp_path, {("UL", 1, 1): dict(clock_fn=unjudged_from(0))})
+    g = verdict(tmp_path)["guards"]["g_load"]
+    assert g["ages"][1] == -math.inf and g["fallback"] is True
+
+
+def test_g_load_ignores_nan_ages(tmp_path):
+    build(tmp_path, {("UL", 1, 1): dict(age_fn=lambda i: nan if i % 2 else 3.0)})
+    assert verdict(tmp_path)["guards"]["g_load"]["ages"][1] == 3.0
+
+
+def test_g_load_of_the_fallback_cell_is_judged_the_same_way(tmp_path):
+    build(tmp_path, fallback_ov(ul8=dict(age_fn=lambda i: 20.0 if i >= 250 else 0.1, clock_fn=unjudged_from(250))))
+    v = verdict(tmp_path)
+    assert "g_load_failed_at_fallback" in v["undetermined_reasons"]
+
+
+def test_p2_does_not_fail_on_an_unjudged_age_but_does_on_the_last_judged_row(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(age_fn=lambda i: 9.0 if i >= 250 else 1.0, clock_fn=unjudged_from(250))})
+    assert verdict(tmp_path)["lines"]["P2"]["pass"] is True
+    d = tmp_path / "b"
+    d.mkdir()
+    build(d, {("BL", 1, 1): dict(age_fn=lambda i: 9.0 if i == 249 else 1.0, clock_fn=unjudged_from(250))})
+    assert verdict(d)["lines"]["P2"]["pass"] is False
+
+
+@pytest.mark.parametrize("judged_rows,expect", [(80, True), (79, False)])
+def test_p2_needs_fifty_judged_finite_ages_in_the_window(tmp_path, judged_rows, expect):
+    # the window starts at row 30: rows 30 to judged_rows - 1 are in it, so 50 ages need 80 judged rows
+    build(tmp_path, {("BL", 1, 1): dict(clock_fn=unjudged_from(judged_rows))})
+    r = verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]
+    assert r["ages_enough"] is expect and verdict(tmp_path)["lines"]["P2"]["pass"] is expect
+
+
+def test_ages_before_the_window_do_not_count_towards_the_fifty(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(clock_fn=unjudged_from(60))})  # 60 judged, 30 of them in the window
+    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["ages_enough"] is False
+
+
+def test_nan_ages_do_not_count_towards_the_fifty(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(age_fn=lambda i: nan if 40 <= i < 51 else 1.0, clock_fn=unjudged_from(90))})
+    assert verdict(tmp_path)["lines"]["P2"]["runs"][1]["checks"]["ages_enough"] is False  # 60 in the window, 11 NaN
+
+
+def test_p1_p3_and_the_p2_counts_read_the_whole_run(tmp_path):
+    # no row after 100 is judged: the final drop count, the final state and the status count still decide
+    unj = dict(clock_fn=unjudged_from(100))
+    build(tmp_path, {("B1", 1, 1): dict(drops=1, **unj), ("BL", 1, 1): dict(final="LOST", **unj),
+                     ("BL", 2, 1): dict(summary=N - 1, **unj)})
+    v = verdict(tmp_path)
+    assert v["lines"]["P1"]["pass"] is False and v["lines"]["P3"]["pass"] is False
+    assert v["lines"]["P2"]["runs"][2]["checks"]["status_count_matches"] is False
+    assert v["lines"]["P2"]["runs"][3]["checks"]["status_count_matches"] is True
+    assert v["lines"]["P2"]["runs"][3]["checks"]["drops_above_zero"] is True
+
+
+# ---- a valid run without the clock observation ------------------------------------------------------
+@pytest.mark.parametrize("cell", ["U1", "B1", "UL", "BL"])
+@pytest.mark.parametrize("kw", [dict(no_clock_col=True), dict(extra=dict(clock_end=None)),
+                                dict(drop_keys=("clock_end",))])
+def test_a_missing_clock_observation_is_undetermined(tmp_path, cell, kw):
+    build(tmp_path, {(cell, 2, 1): kw})
+    v = verdict(tmp_path)
+    assert v["overall"] == "undetermined" and v["undetermined_reasons"] == ["clock_unobserved"]
+    assert v["lines"] == {} and v["guards"] == {}
+
+
+def test_clock_mismatch_is_decided_before_clock_unobserved(tmp_path):
+    build(tmp_path, {("BL", 2, 1): dict(no_clock_col=True), ("UL", 1, 1): dict(age_fn=lambda i: -1.66e9 if i == 7 else 1.0)})
+    assert verdict(tmp_path)["undetermined_reasons"] == ["clock_mismatch"]
+
+
+def test_a_void_run_without_the_clock_observation_is_not_read(tmp_path):
+    build(tmp_path, {("BL", 2, 1): dict(played=10, no_clock_col=True), ("BL", 2, 2): {}})
+    assert verdict(tmp_path)["overall"] == "pass"
+
+
+# ---- P4: no pose lost for lack of a gyro --------------------------------------------------------------
+def test_p4_passes_with_zero_frames_without_gyro_and_is_reported_next_to_the_starting_value(tmp_path):
+    build(tmp_path)
+    v = verdict(tmp_path)
+    assert v["p4"]["pass"] is True and "P4" not in v["lines"]
+    assert v["statements"] == {"starting_value_5_is_sound": "pass", "gyro_horizon_keeps_the_poses": "pass"}
+    assert v["reported"]["UL"][1]["without_gyro"] == 0
+
+
+@pytest.mark.parametrize("cell", ["U1", "B1", "UL", "BL"])
+@pytest.mark.parametrize("summary", [
+    dict(imu=3000, clouds=N, without_gyro=1, unpaired=0, stale=0, backlog=0, tf_failures=0),
+    None, dict(imu=3000, clouds=N)])
+def test_p4_fails_for_a_frame_without_gyro_or_a_missing_summary_in_any_cell(tmp_path, cell, summary):
+    build(tmp_path, {(cell, 3, 1): dict(extra=dict(stopping_summary=summary))})
+    v = verdict(tmp_path)
+    assert v["p4"]["pass"] is False and v["p4"]["runs"][cell][3] is False
+    assert v["statements"]["gyro_horizon_keeps_the_poses"] == "fail"
+    # it does not void the run, and "5 is a sound starting value" (P1, P2, P3) does not read it
+    assert v["cells"][cell]["valid"] == [1, 2, 3] and v["overall"] == "pass"
+    assert v["statements"]["starting_value_5_is_sound"] == "pass"
+
+
+def test_p4_reads_the_whole_run_and_every_valid_run(tmp_path):
+    build(tmp_path, {("UL", 1, 1): dict(clock_fn=unjudged_from(0), extra=dict(
+        stopping_summary=dict(imu=1, clouds=N, without_gyro=201, unpaired=0, stale=0, backlog=0, tf_failures=0)))})
+    assert verdict(tmp_path)["p4"]["runs"]["UL"] == {1: False, 2: True, 3: True}
+
+
+def test_p4_ignores_a_void_attempt(tmp_path):
+    bad = dict(imu=1, clouds=N, without_gyro=5, unpaired=0, stale=0, backlog=0, tf_failures=0)
+    build(tmp_path, {("B1", 2, 1): dict(played=10, extra=dict(stopping_summary=bad)), ("B1", 2, 2): {}})
+    assert verdict(tmp_path)["p4"]["pass"] is True
+
+
+def test_p4_does_not_change_the_exit_code(tmp_path, monkeypatch):
+    build(tmp_path, {("B1", 1, 1): dict(extra=dict(stopping_summary=None))})
+    monkeypatch.setattr(sys, "argv", ["r", str(tmp_path)])
+    assert rv.main() == 0
+
+
+# ---- the predictions that use the judged ages ---------------------------------------------------------
+def test_bl_prediction_needs_a_hundred_judged_ages_in_the_window(tmp_path):
+    build(tmp_path, {("BL", 1, 1): dict(clock_fn=unjudged_from(130), drops=100, age=1.0),
+                     ("BL", 2, 1): dict(clock_fn=unjudged_from(129), drops=100, age=1.0)})
+    rep = verdict(tmp_path)["reported"]["BL"]
+    assert rep[1]["prediction_ok"] is True and rep[2]["prediction_ok"] is False
+
+
+def test_ul_prediction_reads_the_judged_maximum_gyro_and_poses(tmp_path):
+    build(tmp_path, {("UL", 1, 1): dict(age_fn=lambda i: 30.0 if i >= 250 else 6.0, clock_fn=unjudged_from(250)),
+                     ("UL", 2, 1): dict(age=4.9), ("UL", 3, 1): dict(with_pose=N - 3)})
+    rep = verdict(tmp_path)["reported"]["UL"]
+    assert rep[1]["age_max"] == 6.0 and rep[1]["prediction_ok"] is True
+    assert rep[2]["prediction_ok"] is False and rep[3]["prediction_ok"] is False
+
+
+# ---- the 40x check of the clock (a committed synthetic fixture) --------------------------------------
+def test_the_40x_clock_check_judges_no_status_after_the_player_exit():
+    path = os.path.join(os.path.dirname(__file__), "data", "clock_check_40x_status.csv")
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    run = {"clock_end": 29.92040168}  # the last /clock value of the check
+    status = [dict(age=float(r["pose_age"]), clock_seen=float(r["clock_seen"]), after=r["after_exit"] == "1")
+              for r in rows]
+    after = [s for s in status if s["after"]]
+    assert len(status) == 302 and len(after) == 175
+    assert not any(rv.judged(run, s) for s in after)
+    judged = [s["age"] for s in status if rv.judged(run, s) and math.isfinite(s["age"])]
+    assert 19.0 < max(judged) <= 20.0
+    # the unjudged tail is what the old reading took: ages of 17.4 s falling to 0
+    unjudged_after = [s["age"] for s in after if math.isfinite(s["age"])]
+    assert max(unjudged_after) == pytest.approx(17.4, abs=0.01) and min(unjudged_after) == 0.0
+
+
+# ---- P4 next to an undetermined verdict -------------------------------------------------------------
+@pytest.mark.parametrize("skip", [("U1",), ("BL",), ("UL",), ("B1",)])
+def test_p4_is_undetermined_when_a_cell_lacks_its_valid_runs(tmp_path, skip):
+    build(tmp_path, skip=skip)
+    v = verdict(tmp_path)
+    assert v["overall"] == "undetermined"
+    assert v["statements"]["gyro_horizon_keeps_the_poses"] == "undetermined"
+    assert v["statements"]["starting_value_5_is_sound"] == "undetermined"
+
+
+def test_p4_is_undetermined_with_a_cell_incomplete_even_if_a_run_failed(tmp_path):
+    bad = dict(imu=1, clouds=N, without_gyro=1, unpaired=0, stale=0, backlog=0, tf_failures=0)
+    build(tmp_path, {("UL", 1, 1): dict(extra=dict(stopping_summary=bad))}, skip=("BL",))
+    assert verdict(tmp_path)["statements"]["gyro_horizon_keeps_the_poses"] == "undetermined"
+
+
+@pytest.mark.parametrize("kw", [dict(no_clock_col=True), dict(age_fn=lambda i: -1.66e9 if i == 7 else 1.0)])
+def test_p4_is_still_reported_when_the_clock_makes_the_verdict_undetermined(tmp_path, kw):
+    bad = dict(imu=1, clouds=N, without_gyro=1, unpaired=0, stale=0, backlog=0, tf_failures=0)
+    build(tmp_path, {("BL", 2, 1): kw, ("UL", 1, 1): dict(extra=dict(stopping_summary=bad))})
+    v = verdict(tmp_path)
+    assert v["overall"] == "undetermined" and v["undetermined_reasons"][0].startswith("clock_")
+    assert v["p4"]["runs"]["UL"][1] is False and v["p4"]["pass"] is False
+    assert v["statements"] == {"starting_value_5_is_sound": "undetermined", "gyro_horizon_keeps_the_poses": "fail"}
+
+
+@pytest.mark.parametrize("gyro,expect", [(0, "pass"), (1, "fail")])
+def test_p4_is_decided_when_only_a_guard_makes_the_verdict_undetermined(tmp_path, gyro, expect):
+    # G-noise fails but every cell is complete: P4 reads the runs and is not undetermined with the verdict
+    summary = dict(imu=3000, clouds=N, without_gyro=gyro, unpaired=0, stale=0, backlog=0, tf_failures=0)
+    build(tmp_path, {("U1", 2, 1): dict(off=(0.2, 0, 0)), ("BL", 1, 1): dict(extra=dict(stopping_summary=summary))})
+    v = verdict(tmp_path)
+    assert v["overall"] == "undetermined" and v["undetermined_reasons"] == ["g_noise_failed"]
+    assert v["statements"]["gyro_horizon_keeps_the_poses"] == expect
