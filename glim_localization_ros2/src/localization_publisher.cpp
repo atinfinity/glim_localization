@@ -425,6 +425,9 @@ void LocalizationPublisher::publish_frame(const FrameEstimate & frame, uint8_t s
     pose.pose.pose = to_pose_msg(T_map_base);
     pose.pose.covariance = pose_covariance;
     pose_pub_->publish(pose);
+    if (params_.stage_trace) {
+      params_.stage_trace->mark(frame.stamp, StageMark::POSE);
+    }
 
     // The twist is in the child frame (REP-105). The estimate is of the IMU, so the velocity of the
     // base origin is the IMU velocity plus w x p, with p the base origin in the IMU frame.
@@ -610,6 +613,11 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
   msg.frames_without_gyro = static_cast<int32_t>(std::min<size_t>(
       frames_without_gyro_.load(), std::numeric_limits<int32_t>::max()));
 
+  // The odometry has finished this frame (its processing_time ends here): t8
+  if (params_.stage_trace && for_frame) {
+    params_.stage_trace->status(status.stamp, status.processing_time);
+  }
+
   std::lock_guard<std::mutex> lock(mutex_);
   // A reset status is stamped with min_stamp, which may be 0 and is not a frame time: use the last
   // frame stamp, or the current time before the first frame
@@ -641,6 +649,9 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
     pending_.reset();
     if (frame.frame_id < 0 || frame.frame_id == status.frame_id) {
       publish_frame(frame, msg.state);
+      if (params_.stage_trace) {
+        params_.stage_trace->mark(frame.stamp, StageMark::LAST);
+      }
       // The node clock now minus the node clock at the receipt of the frame's cloud: one clock, so
       // the age does not depend on the header stamps. A sim clock that reads 0 has no time yet, and
       // a negative age is a clock that stepped back: no age in either case. The receipt is taken

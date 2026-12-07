@@ -28,6 +28,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -76,6 +77,7 @@
 #include "glim_localization_ros2/missing_cloud_watch.hpp"
 #include "glim_localization_ros2/points_qos_watch.hpp"
 #include "glim_localization_ros2/receive_times.hpp"
+#include "glim_localization_ros2/stage_trace.hpp"
 #include "glim_localization_ros2/relocalize_report.hpp"
 #include "glim_localization_ros2/wheel_odom_input.hpp"
 
@@ -475,6 +477,13 @@ private:
     pending_pose_stamp_ = 0.0;
     num_points_dropped_backlog_ = 0;
     receive_times_.clear();
+    // Opt-in diagnostic (#272): off, and a null pointer everywhere, unless the variable is set
+    stage_trace_ = StageTrace::from_env_value(std::getenv(StageTrace::kEnvVar));
+    stage_trace_written_ = false;
+    publisher_params_.stage_trace = stage_trace_;
+    if (stage_trace_) {
+      RCLCPP_INFO(get_logger(), "stage trace on: %s", stage_trace_->path().c_str());
+    }
     {
       std::lock_guard<std::mutex> lock(relocalize_diag_mutex_);
       relocalize_report_.on_activate(steady_now_ns());
@@ -661,6 +670,19 @@ private:
     imu_sub_.reset();
     // stops and joins the odometry thread, so no callback comes after this
     async_odometry_.reset();
+    // Written once, and the pointer stays: a callback still in flight on another executor thread
+    // reads it without a lock, so only the next start replaces it
+    if (stage_trace_ && !stage_trace_written_.exchange(true)) {
+      std::string error;
+      if (stage_trace_->write(&error)) {
+        RCLCPP_INFO(get_logger(),
+            "stage trace: wrote %zu frames to %s (%zu not traced, %zu marks without a row)",
+            stage_trace_->rows().size(), stage_trace_->path().c_str(), stage_trace_->dropped(),
+            stage_trace_->missed());
+      } else {
+        RCLCPP_ERROR(get_logger(), "stage trace: %s", error.c_str());
+      }
+    }
     // After the join: a frame still in flight would end the suspension. The IMU subscription is
     // gone, so no sample comes either
     if (imu_rate_) {
@@ -742,6 +764,9 @@ private:
     }
     const Eigen::Vector3d linear_acc = acc_scale_ * acc;
     async_odometry_->insert_imu(stamp, linear_acc, angular_vel);
+    if (stage_trace_) {
+      stage_trace_->on_imu(stamp, StageTrace::now_ns());
+    }
     // From this thread, not from the odometry thread: that one is busy for a whole frame, so its
     // samples would come in bursts. Takes only the lock of the IMU-rate output
     if (imu_rate_) {
@@ -783,6 +808,7 @@ private:
     }
     // The receipt time of the cloud, before any processing: pose_age is measured from here
     const int64_t receive_ns = get_clock()->now().nanoseconds();
+    const int64_t trace_in_ns = stage_trace_ ? StageTrace::now_ns() : 0;
     auto raw_points = glim::extract_raw_points(msg, input_.intensity_field, input_.ring_field);
     if (!raw_points) {
       RCLCPP_WARN(get_logger(), "failed to extract points from a message");
@@ -841,7 +867,16 @@ private:
     }
     // Only a frame that enters the queue has a receipt: a dropped one has no status to take it
     receive_times_.record(frame_stamp, receive_ns);
-    async_odometry_->insert_frame(preprocessor_->preprocess(raw_points));
+    if (!stage_trace_) {
+      async_odometry_->insert_frame(preprocessor_->preprocess(raw_points));
+      return;
+    }
+    // Traced: the same calls, with t2 before and t3 after the preprocessing; t3 is taken before the
+    // frame enters the queue, so the odometry thread never sees a frame without its row
+    stage_trace_->begin(frame_stamp, trace_in_ns, StageTrace::now_ns());
+    auto frame = preprocessor_->preprocess(raw_points);
+    stage_trace_->preprocessed(frame_stamp, frame->scan_end_time);
+    async_odometry_->insert_frame(frame);
   }
 
   /// Queue a reset to the given pose. @return an empty string if accepted, otherwise the reason
@@ -1085,6 +1120,10 @@ private:
   std::atomic<size_t> num_points_dropped_backlog_{0};
   /// Node clock at the receipt of each queued cloud, for pose_age (taken by the publisher)
   ReceiveTimes receive_times_;
+  /// Opt-in stage trace (env GLIM_LOCALIZATION_STAGE_TRACE); null = off. Replaced only at start,
+  /// before the subscriptions exist
+  std::shared_ptr<StageTrace> stage_trace_;
+  std::atomic<bool> stage_trace_written_{false};
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};  ///< For the rate limit of the backlog warnings
   std::atomic<size_t> num_wheel_odom_{0};
   std::atomic<size_t> num_wheel_odom_rejected_{0};  ///< By the conversion (frame, stamp, value)
