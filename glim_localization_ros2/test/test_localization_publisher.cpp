@@ -806,6 +806,25 @@ TEST(LocalizationPublisher, PoseAgeIsNanWhileTheSimClockReadsZero) {
   EXPECT_TRUE(std::isnan(std::stod(values.at("pose_age_max"))));
 }
 
+// A cloud received while the sim clock still read 0 and published once it is set: the age would be
+// the whole sim time, so there is none.
+TEST(LocalizationPublisher, PoseAgeIsNanForAReceiptWhileTheSimClockReadZero) {
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  Fixture fixture(params, "publisher_pose_age_zero_receipt", sim_time_options());
+  SimClock clock(fixture);
+  ASSERT_TRUE(clock.wait_for_subscriber());
+  fixture.wait_for_discovery(1);
+  ASSERT_TRUE(clock.set(50.0));
+  fixture.feed_received(make_frame(0, 0.0), 0.0);
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= 1 && fixture.diagnostics.size() >= 1;
+    }));
+  EXPECT_TRUE(std::isnan(fixture.statuses[0].pose_age));
+  const auto values = diagnostic_values(fixture.diagnostics[0]);
+  EXPECT_TRUE(std::isnan(std::stod(values.at("pose_age_max"))));
+}
+
 // /diagnostics is throttled: pose_age_max is the largest age since the previous message, this frame
 // included, NaN if none, and every message starts afresh.
 TEST(LocalizationPublisher, PoseAgeMaxCoversTheFramesSinceThePreviousDiagnostics) {

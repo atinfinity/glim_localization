@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -27,9 +29,12 @@ class ReceiveTimes
 public:
   static constexpr size_t kCapacity = 4096;
 
-  /// The receipt of the frame with this stamp, at the clock reading of receive_ns
+  /// The receipt of the frame with this stamp, at the clock reading of receive_ns. The stamp must be
+  /// finite: a NaN key would break the ordering of the map. (A receive_ns of 0, a sim clock before
+  /// the first /clock, is kept; the publisher turns it into no age.)
   void record(double stamp, int64_t receive_ns)
   {
+    assert(std::isfinite(stamp));
     std::lock_guard<std::mutex> lock(mutex_);
     times_[stamp] = receive_ns;
     while (times_.size() > kCapacity) {

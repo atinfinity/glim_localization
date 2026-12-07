@@ -641,7 +641,8 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
       const std::optional<int64_t> received =
         params_.receive_time_ns ? params_.receive_time_ns(status.stamp) : std::nullopt;
       const int64_t now_ns = clock_->now().nanoseconds();
-      if (received && now_ns != 0 && now_ns >= *received) {
+      // A reading of 0 is a sim clock before the first /clock, at receipt or now: no age
+      if (received && *received != 0 && now_ns != 0 && now_ns >= *received) {
         msg.pose_age = static_cast<double>(now_ns - *received) * 1e-9;
       }
     } else {
