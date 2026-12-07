@@ -59,16 +59,17 @@ for kv in sys.argv[2:]:
 open(path, "w").write(text)
 PY
 }
-# make_config <arm> <dir> [extra key=value]: the shipped R2 config directory with only the localization_ros keys of the arm changed
+# make_config <arm> <dir> [extra key=value]: the shipped config tree in <dir>, R2 (<dir>/r2, whose config.json reads ../r1)
+# with only the localization_ros keys of the arm changed
 make_config() {
   local arm="$1" dir="$2"
   shift 2
   run mkdir -p "${dir}"
   local share='<share>'
   ((print_only)) || share="$(ros2 pkg prefix --share glim_localization_ros2)"
-  run cp -r "${share}/config/r2/." "${dir}/"
+  run cp -r "${share}/config/." "${dir}/"
   # shellcheck disable=SC2046
-  set_keys "${dir}/config_ros.json" $(arm_keys "${arm}") "$@"
+  set_keys "${dir}/r2/config_ros.json" $(arm_keys "${arm}") "$@"
 }
 fresh() {  # <dir>: the run directory must not hold anything yet
   ((print_only)) && return 0
@@ -161,7 +162,7 @@ harness_run() {
   # --wait-subscribers 1: with the local map on, the route starts only once the viewer has joined
   # ~/local_map (the harness fails after 30 s). Without it there is no wait; ~/map is latched
   run "${bin}" drive --arm "${arm}" --map "${root}/maps/${label}" --node-name local_map_measure \
-    --config "${dir}/config" --wait-subscribers 1 --out "${dir}"
+    --config "${dir}/config/r2" --wait-subscribers 1 --out "${dir}"
   ((print_only)) || sleep 2
   viewer_stop
 }
@@ -172,7 +173,7 @@ node_run() {
   make_config "${arm}" "${dir}/config"
   session
   viewer_start "${dir}/view" glim_localization
-  bg "${dir}/node.log" ros2 launch glim_localization_ros2 localization.launch.py config_path:="${dir}/config" map_path:="${root}/maps/${label}"
+  bg "${dir}/node.log" ros2 launch glim_localization_ros2 localization.launch.py config_path:="${dir}/config/r2" map_path:="${root}/maps/${label}"
   launch_pid="${bg_pid:-}"
   if ((print_only)); then
     echo "+ wait for '${active_line}' in node.log (configure and activate done), sleep 30, read VmHWM of the node from /proc/<pid>/status"
