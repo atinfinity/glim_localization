@@ -11,20 +11,26 @@
 #                                                        viewer), C (today), order A B C x 3
 # Then: scripts/local_map_verdict.py <root>. Output root: LOCAL_MAP_ROOT, a path inside the repository and relative to it (the
 # container sees the repository only; default out/local_map_measure), one directory per run (route/<arm>_<i>,
-# node_static/<arm>_<i>, yard/<arm>_<i>); a directory that has any file is never reused (exit 2): move a bad run away (name it
-# <arm>_<i>.invalid-<k>, the verdict lists it) and repeat it. Measured runs need <root>/pilot.json.
+# node_static/<arm>_<i>, yard/<arm>_<i>); a result is never overwritten. The host skips a run directory that holds a run with an
+# ok host_check.json and stops (exit 2, before any check) at one that has files without it: move that bad run away (name it
+# <arm>_<i>.invalid-<k>, the verdict lists it) and call the same subcommand again, which repeats only the missing runs.
+# Measured runs need <root>/pilot.json.
 # Host driver: every run (each map, each pilot run, each arm and repetition, the restamped yard bag) is one container of its
 # own, started with LOCAL_MAP_DOCKER_RUN (a command prefix, default scripts/docker_run.sh; split on spaces). Around each
 # container the session checks of the benchmark (scripts/bench_session.sh) run on the host. Before: bench_foreign (only the
-# containers of LOCAL_MAP_EXPECTED_CONTAINERS, comma list, default none), bench_wait_load (the 1 minute load below
-# LOCAL_MAP_LOAD_LIMIT, default 1.0, waiting up to LOCAL_MAP_LOAD_WAIT s, default 300; no reading is not a quiet host: on a
-# host without /proc/loadavg, BENCH_LOADAVG names the file) and bench_foreign again. After: bench_foreign and bench_wait_load.
+# containers of LOCAL_MAP_EXPECTED_CONTAINERS, comma list; keep it empty: the run's own container, from compose run --rm,
+# exists neither before nor after the run), bench_wait_load (the live 1 minute load of the host below LOCAL_MAP_HOST_LOAD_LIMIT,
+# waiting up to LOCAL_MAP_LOAD_WAIT s, default 300; no reading is not a quiet host) and bench_foreign again. After:
+# bench_foreign and bench_wait_load. The host load is /proc/loadavg (limit default 1.0) or, on a host without it (the Mac),
+# the Mac's own load from `sysctl -n vm.loadavg` (limit default 4.0, as in the earlier Mac sessions); BENCH_LOADAVG, a file,
+# is refused here.
 # The load and the containers are logged before and after each run, and a run directory gets host_check.json (before, after,
 # ok). Foreign or missing containers, or a load that stays high, before a run: the run is not started and the session stops
 # (6, 8). Foreign or missing containers after a run: host_check.json says ok false (the verdict reads the run as invalid) and
 # the session stops (6). A load that stays high after a run keeps the run and stops the session (8).
 # Inside the container the subcommand `one` does a single run, and only when the host driver started it
-# (LOCAL_MAP_HOST_CHECKED=1, else exit 2); it reads the load there once more right before the run.
+# (LOCAL_MAP_HOST_CHECKED=1, else exit 2); it reads the load there (the container's /proc/loadavg, below LOCAL_MAP_LOAD_LIMIT,
+# default 1.0) once more right before the run.
 # LOCAL_MAP_MEASURE_BIN: the harness binary. The route is the harness' (800 m diagonal, 2 m/s, 60 s standing).
 set -euo pipefail
 
@@ -35,6 +41,7 @@ bin="${LOCAL_MAP_MEASURE_BIN:-/ws/build/colcon/build/glim_localization_ros2/loca
 compiler="${LOCAL_MAP_MAP_COMPILER:-/ws/build/core/tools/map_compiler}"
 load_limit="${LOCAL_MAP_LOAD_LIMIT:-1.0}"
 load_wait="${LOCAL_MAP_LOAD_WAIT:-300}"
+host_limit="${LOCAL_MAP_HOST_LOAD_LIMIT:-}"
 expected="${LOCAL_MAP_EXPECTED_CONTAINERS:-}"
 py=(env -u PYTHONPATH "${GLIM_LOC_PYTHON:-python3}")
 read -r -a docker_run <<< "${LOCAL_MAP_DOCKER_RUN:-${repo_root}/scripts/docker_run.sh}"
@@ -208,7 +215,7 @@ node_run() {
     kb="$(awk '/^VmHWM:/ {print $2}' "/proc/${node_pid}/status")"
     [[ "${kb}" =~ ^[0-9]+$ ]] || die "no VmHWM" 1
     printf '{"arm": "%s", "map": "%s", "vm_hwm_kb": %s}\n' "${arm}" "${label}" "${kb}" > "${dir}/result.json"
-    stop_node || die "the node did not end within 30 s after TERM and was killed: no result" 1
+    stop_node || { rm -f "${dir}/result.json"; die "the node did not end within 30 s after TERM and was killed: no result" 1; }
   fi
   viewer_stop
 }
@@ -260,11 +267,25 @@ host_only() {
   [[ "${LOCAL_MAP_HOST_CHECKED:-}" != 1 ]] || die "$1 runs on the host; inside the container only 'one' runs" 2
   command -v docker > /dev/null 2>&1 || die "$1 runs on the host: it starts one container per run and checks the \
 containers and the load before and after each (docker is missing here)" 2
+  [[ -z "${BENCH_LOADAVG:-}" ]] || die "BENCH_LOADAVG is set: the host driver reads the live load only, never a file" 2
+  if [[ -z "${host_limit}" ]]; then
+    host_limit=1.0
+    [[ "$(bench_load_source)" != "sysctl vm.loadavg" ]] || host_limit=4.0
+  fi
+  echo "local_map_measure: host load from $(bench_load_source), limit ${host_limit}"
+}
+host_check_ok() {  # <dir>: 0 when <dir>/host_check.json says ok with run exit 0
+  python3 - "$1/host_check.json" << 'PY' 2> /dev/null
+import json, sys
+c = json.load(open(sys.argv[1]))
+sys.exit(0 if c.get("ok") is True and c.get("run_exit") == 0 else 1)
+PY
 }
 host_seen=""
 host_look() {  # <when> <run>: log the load and the containers
   local load names
   load="$(bench_loadavg)" || load=unreadable
+  load="${load} ($(bench_load_source))"
   names="$(docker ps --format '{{.Names}}' | paste -sd, -)" || names=unreadable
   host_seen="load ${load}; containers [${names}]"
   echo "local_map_measure: $1 $2: ${host_seen}"
@@ -276,11 +297,11 @@ not started" 6
 }
 host_load() {  # <when> <run> <what happens>: dies (8) when the load stays high or cannot be read
   local rc=0
-  bench_wait_load "${load_limit}" "${load_wait}" || rc=$?
+  bench_wait_load "${host_limit}" "${load_wait}" || rc=$?
   case "${rc}" in
     0) ;;
-    1) die "$1 $2: the load stayed above ${load_limit} for ${load_wait} s (last ${BENCH_LOAD_READ}): $3" 8 ;;
-    *) die "$1 $2: the load cannot be read (BENCH_LOADAVG names the file on a host without /proc/loadavg): $3" 8 ;;
+    1) die "$1 $2: the host load stayed above ${host_limit} for ${load_wait} s (last ${BENCH_LOAD_READ}): $3" 8 ;;
+    *) die "$1 $2: the host load cannot be read ($(bench_load_source)): $3" 8 ;;
   esac
 }
 host_run() {  # <run directory relative to the root, or ""> <arguments of one...>
@@ -288,11 +309,20 @@ host_run() {  # <run directory relative to the root, or ""> <arguments of one...
   shift
   local what="one $*"
   if ((print_only)); then
-    echo "+ host before: bench_foreign '${expected}', bench_wait_load ${load_limit} ${load_wait}, bench_foreign; log load, containers"
+    echo "+ host before: ${rel:+skip ${rel} if it holds an ok host_check.json, stop if it has other files; }bench_foreign \
+'${expected}', bench_wait_load <host limit> ${load_wait}, bench_foreign; log load, containers"
     echo "+ ${docker_run[*]} env LOCAL_MAP_HOST_CHECKED=1 LOCAL_MAP_ROOT=${root_rel} ... scripts/local_map_measure.sh ${what}"
     cmd_one "$@"
     echo "+ host after: bench_foreign, bench_wait_load; log load, containers${rel:+; write ${rel}/host_check.json}"
     return
+  fi
+  if [[ -n "${rel}" && -d "${root}/${rel}" && -n "$(ls -A "${root}/${rel}")" ]]; then  # on the host, before any check
+    if host_check_ok "${root}/${rel}"; then
+      echo "local_map_measure: ${rel} holds a run with an ok host_check.json: kept, skipped"
+      return 0
+    fi
+    die "${root}/${rel} has files without an ok host_check.json: move it away (${rel}.invalid-<k>) and call the subcommand \
+again; nothing is overwritten" 2
   fi
   host_foreign before "${what}"
   host_load before "${what}" "not started"
@@ -307,7 +337,7 @@ host_run() {  # <run directory relative to the root, or ""> <arguments of one...
   "${docker_run[@]}" env "${pass[@]}" scripts/local_map_measure.sh one "$@" || rc=$?
   diff="$(bench_foreign "${expected}")" || frc=$?
   host_look after "${what}"
-  if [[ -n "${rel}" && -d "${root}/${rel}" ]]; then
+  if [[ -n "${rel}" && -d "${root}/${rel}" ]]; then  # empty or absent when this run started (checked above)
     python3 - "${root}/${rel}/host_check.json" "${before}" "${host_seen}" "${expected}" "${frc}" "${rc}" << 'PY'
 import json, sys
 path, before, after, expected, frc, rc = sys.argv[1:]
