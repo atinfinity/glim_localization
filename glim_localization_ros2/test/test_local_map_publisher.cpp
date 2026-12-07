@@ -174,15 +174,17 @@ TEST(LocalMapParams, AreValidatedAtConstruction) {
   EXPECT_THROW(LocalMapTrigger(5.0, -1.0), std::invalid_argument);
   EXPECT_THROW(LocalMapTrigger(5.0, NAN), std::invalid_argument);
   const LocalMapPublisher::Sink sink{[] {return size_t(1);}, [](PointCloud2 &&) {}};
-  for (const auto & mutate : std::vector<void (*)(LocalMapParams &)>{
-    [](LocalMapParams & p) {p.voxel_size = -0.1;},
-    [](LocalMapParams & p) {p.radius = 0.0;},
-    [](LocalMapParams & p) {p.max_tiles = 0;},
-    [](LocalMapParams & p) {p.update_distance = INFINITY;},
-    [](LocalMapParams & p) {p.min_period = -1.0;}})
-  {
-    LocalMapParams p;
-    mutate(p);
+  LocalMapParams bad_voxel;
+  bad_voxel.voxel_size = -0.1;
+  LocalMapParams bad_radius;
+  bad_radius.radius = 0.0;
+  LocalMapParams bad_tiles;
+  bad_tiles.max_tiles = 0;
+  LocalMapParams bad_distance;
+  bad_distance.update_distance = INFINITY;
+  LocalMapParams bad_period;
+  bad_period.min_period = -1.0;
+  for (const LocalMapParams & p : {bad_voxel, bad_radius, bad_tiles, bad_distance, bad_period}) {
     EXPECT_THROW(LocalMapPublisher(fake_query(1), sink, "map", p), std::invalid_argument);
   }
   EXPECT_THROW(LocalMapPublisher(fake_query(1), sink, "", LocalMapParams()), std::invalid_argument);
