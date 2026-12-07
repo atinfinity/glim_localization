@@ -18,7 +18,7 @@
 namespace glim_localization_ros2
 {
 
-/// The last second of raw gyro samples, to give each frame the angular velocity of its stamp
+/// The last 30 s of raw gyro samples, to give each frame the angular velocity of its stamp
 /// (FrameEstimate::w_imu). Not thread-safe; the caller locks. Header only and free of ROS, so that
 /// it can be tested alone.
 class GyroBuffer {
@@ -28,7 +28,10 @@ public:
   /// bound. It also rejects a frame that the odometry handles more than the window after the IMU
   /// data it has seen (the window is counted back from the newest sample).
   static constexpr double MAX_GAP = 0.02;
-  static constexpr double WINDOW = 1.0;  ///< [s], counted back from the newest sample
+  /// [s], counted back from the newest sample. The odometry thread can be seconds behind its input
+  /// (an unbounded input queue under load), and a frame served that late still needs the sample of
+  /// its own stamp. 30 s is 300 frames at 10 Hz, about 1 MB at a 1 kHz IMU.
+  static constexpr double WINDOW = 30.0;
 
   void add(double stamp, const Eigen::Vector3d & gyro)
   {
