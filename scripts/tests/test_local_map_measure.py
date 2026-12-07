@@ -175,3 +175,11 @@ def test_the_mac_host_limit_is_4(host):
     script(stubs / "bin" / "sysctl", "#!/bin/bash\necho '{ 4.0 1 1 }'\n")
     p, calls = go("route", LOCAL_MAP_HOST_LOAD_LIMIT="")
     assert p.returncode == 8 and calls == []
+
+
+def test_every_yard_run_subscribes_the_clouds_reliable(host):
+    go, _, _ = host
+    p, _ = go("--print", "yard")
+    assert p.returncode == 0, p.stderr
+    configs = [line for line in p.stdout.splitlines() if "sim/scripts/ros_config.py" in line]
+    assert len(configs) == 3 and all(line.rstrip().endswith(" --arm R") for line in configs)  # --print shows one repetition

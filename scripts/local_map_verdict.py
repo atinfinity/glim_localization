@@ -188,11 +188,17 @@ def held_max(path, rows):
     return largest["map"] + largest["local_map"], local_sizes, sizes
 
 
+YARD_POINTS_QOS = {"profile": "sensor_data", "reliability": "reliable", "depth": 5}  # arm R of sim/scripts/ros_config.py
+
+
 def yard_run(path, arm):
     """(median, p95) of processing_time from SKIP_S after the first status; raises Invalid."""
     info = load_json(os.path.join(path, "run.json"))
     if info.get("cell") != arm:
         raise Invalid(f"{path}: cell is {info.get('cell')!r}, expected {arm}")
+    ref = load_json(os.path.join(path, "config", "arm_ref.json"))  # the cloud QoS as written (ros_config.py --arm R)
+    if ref.get("arm") != "R" or ref.get("points_qos") != YARD_POINTS_QOS:
+        raise Invalid(f"{path}: the clouds are not subscribed reliable, depth 5 (config/arm_ref.json)")
     rows = load_csv(os.path.join(path, "status.csv"), ("stamp", "state", "input_backlog_drops", "processing_time", "reset_count"))
     if info.get("harness_failed") is not False or number(info.get("scans_played"), path + " scans_played", True) <= 0:
         raise Invalid(f"{path}: harness failed or no scan played")

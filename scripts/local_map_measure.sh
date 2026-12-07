@@ -231,7 +231,9 @@ yard_run() {  # <name> <arm> <rep>
   local name="$1" arm="$2" rep="$3"
   local out="${repo_root}/out/${name}" bag="${root}/yard_bags/${name}" dir="${root}/yard/${arm}_${rep}"
   fresh "${dir}"
-  run "${py[@]}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${dir}/config"
+  # --arm R: the clouds reliable, depth 5 (arm R of #159). The shipped best effort input loses clouds of the reliable player
+  # before the node (#229: 565 to 597 of 601 in every yard run), and a scan without a status makes the run invalid
+  run "${py[@]}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${dir}/config" --arm R
   # shellcheck disable=SC2046
   set_keys "${dir}/config/config_ros.json" $(arm_keys "${arm}")
   session
