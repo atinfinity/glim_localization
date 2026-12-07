@@ -14,8 +14,8 @@ The rule was posted before this run: [frozen rule "oracle class C6a"](https://gi
 - **Pass line**: met on arm64. Every frame of H is in exactly one class (31 + 136 + 53 + 4 = 224) and C6 = 0.
 - **Predictions against results**:
   - C6a holds exactly 4 frames, one each in seeds 60, 67, 86, 95, the first at 4.500 s of seed 60: right.
-  - On amd64, H and C1 to C5 are 224, 0, 31, 0, 136, 53: pending. amd64 was not run here; it runs only in CI, and the prediction stays pending until the per-chunk counts in the CI log of `build-and-test` are read. The arm64 counts equal these numbers.
-  - A difference between architectures does not fail the run (the pass line is C6 = 0). None is seen on arm64; amd64 is pending.
+  - On amd64, H and C1 to C5 are 224, 0, 31, 0, 136, 53: **not checked**. amd64 was not run here, and the CI log cannot settle it: `ctest --output-on-failure` does not print the output of a passing test. The arm64 counts equal these numbers. The CI job `build-and-test` does run this test on amd64, so the pass line (C6 = 0) and the C6a form check hold there when it is green.
+  - A difference between architectures does not fail the run (the pass line is C6 = 0). None is seen on arm64; the amd64 counts are not known.
 - **Form check**: after the review, the test counts the C6a frames of the rule's form (a pose, no last pose so no real hold, `reset_count` unchanged) apart from the class condition, and asserts that this count equals the C6a count, as the old C6-form check did for C6. It asserts only the rule's definition of C6a and adds no pass line. Rerun on arm64, all 10 chunks: same counts, 20 tests passed.
 - **Local mutants** (on the test, reverted, none committed): 7 in all, 2 killed, 5 survived.
   - Killed: C6a dropped (`else if (false)`), 4 of 10 chunks fail (0, 5, 6, 7).
