@@ -15,6 +15,7 @@
 #include <gtsam/linear/HessianFactor.h>
 #include <gtsam/nonlinear/Values.h>
 
+#include <gtsam_points/factors/integrated_vgicp_factor.hpp>
 #include <gtsam_points/features/covariance_estimation.hpp>
 #include <gtsam_points/optimizers/levenberg_marquardt_ext.hpp>
 #include <gtsam_points/types/gaussian_voxelmap_cpu.hpp>
@@ -321,6 +322,46 @@ TEST_F(MapFactorTest, InlierRatioEqualsTheOverlapOfGtsamPoints) {
   }
   EXPECT_GT(partial, 20u);
   EXPECT_EQ(map_inlier_ratio({}, *frame_, Eigen::Isometry3d::Identity()), 0.0);
+}
+
+// The residual of the map quality skips the Jacobians. It must read the same error and inliers as linearize() then
+// error(), which is what it replaced: error() alone does not update the correspondences.
+TEST_F(MapFactorTest, ResidualSumsEqualLinearizeThenError) {
+  const auto& tiles = manager_->tiles();
+  ASSERT_GE(tiles.size(), 2u);
+  const gtsam::Key key = X(7);
+  const auto reference = [&](const std::vector<MapTile::ConstPtr>& used, const Eigen::Isometry3d& T_world_imu) {
+    MapResidualSums sums;
+    gtsam::Values values;
+    values.insert(key, gtsam::Pose3(T_world_imu.matrix()));
+    for (const auto& tile : used) {
+      gtsam_points::IntegratedVGICPFactor factor(gtsam::Pose3(tile->T_world_origin.matrix()), key, tile->voxelmaps.front(), *frame_);
+      factor.set_num_threads(1);
+      factor.linearize(values);
+      sums.error += factor.error(values);
+      sums.num_inliers += factor.num_inliers();
+    }
+    return sums;
+  };
+
+  const Eigen::Isometry3d T_exact = synthetic_T_world_imu(kScanTime);
+  const Eigen::Isometry3d T_offset = T_exact * perturbation(0.4, -0.3, 0.1, 3.0, 1.5);
+  const Eigen::Isometry3d T_other = T_exact * perturbation(-0.6, 0.5, -0.2, -4.0, 2.0);
+  const std::vector<std::vector<MapTile::ConstPtr>> selections = {{tiles[0]}, {tiles[1]}, tiles};
+  for (const auto& used : selections) {
+    for (const auto& T : {T_exact, T_offset, T_other}) {
+      const MapResidualSums expected = reference(used, T);
+      const MapResidualSums actual = map_residual_sums(used, *frame_, T, key, 1);
+      EXPECT_GT(expected.num_inliers, 0);
+      EXPECT_GT(expected.error, 0.0);
+      EXPECT_EQ(actual.error, expected.error);
+      EXPECT_EQ(actual.num_inliers, expected.num_inliers);
+    }
+  }
+  // The offsets change the result, so the equalities above do not hold for a pose that is ignored
+  EXPECT_NE(reference(tiles, T_exact).error, reference(tiles, T_offset).error);
+  EXPECT_NE(reference(tiles, T_offset).error, reference(tiles, T_other).error);
+  EXPECT_EQ(map_residual_sums({}, *frame_, T_exact, key, 1).num_inliers, 0);
 }
 
 TEST_F(MapFactorTest, SelectionKeepsTheTilesAndTheirOrder) {

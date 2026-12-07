@@ -66,18 +66,12 @@ OdometryEstimationLocalization::MapQuality OdometryEstimationLocalizationCPU::ev
   MapQuality quality;
   quality.inlier_ratio = map_inlier_ratio(current_map_factors_.tiles, frame->frame, frame->T_world_imu);
 
-  // Use separate factors: those in the smoother keep correspondences from their last linearization.
-  double residual = 0.0;
-  int num_inliers = 0;
-  gtsam::Values values;
-  values.insert(X(frame->id), gtsam::Pose3(frame->T_world_imu.matrix()));
-  for (const auto& tile : current_map_factors_.tiles) {
-    gtsam_points::IntegratedVGICPFactor factor(gtsam::Pose3(tile->T_world_origin.matrix()), X(frame->id), tile->voxelmaps.front(), frame->frame);
-    factor.set_num_threads(cpu_params().map_factors.num_threads);
-    factor.linearize(values);
-    residual += factor.error(values);
-    num_inliers += factor.num_inliers();
-  }
+  // Fresh factors (see map_residual_sums). The residual needs the correspondences but not the Jacobians, so this
+  // skips the linearization and its Hessian.
+  const MapResidualSums sums =
+    map_residual_sums(current_map_factors_.tiles, frame->frame, frame->T_world_imu, X(frame->id), cpu_params().map_factors.num_threads);
+  const double residual = sums.error;
+  const int num_inliers = sums.num_inliers;
   quality.residual = num_inliers > 0 ? residual / num_inliers : 0.0;
   if (cpu_params().record_map_conditioning) {
     // At the estimate, like the two values above, not at the IMU prediction where the map factors were made.

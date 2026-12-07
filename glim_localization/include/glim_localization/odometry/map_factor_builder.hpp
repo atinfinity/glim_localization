@@ -49,6 +49,22 @@ MapFactors create_map_factors(
   const MapFactorParams& params,
   double weight = 1.0);
 
+/// Sum of the VGICP errors of the frame against the finest level of every tile at one pose, and the number of inlier
+/// points. Fresh factors: those in the smoother keep the correspondences of their last linearization.
+struct MapResidualSums {
+  double error = 0.0;
+  int num_inliers = 0;
+};
+
+/// Reads the error without the Jacobians. error() alone does not update the correspondences, so they are updated
+/// here, as linearize() does, and only the evaluation skips the Hessian.
+MapResidualSums map_residual_sums(
+  const std::vector<MapTile::ConstPtr>& tiles,
+  const gtsam_points::PointCloud::ConstPtr& frame,
+  const Eigen::Isometry3d& T_world_imu,
+  gtsam::Key key,
+  int num_threads);
+
 /// Fraction of frame points that fall in a voxel of any tile, read at one level per tile: the finest level of 0.5 m
 /// or coarser, or the coarsest level if every level is finer. The ratio depends on the voxel size, so a fixed level
 /// keeps its thresholds meaning the same for any map_voxel_resolutions that contains 0.5 m.
