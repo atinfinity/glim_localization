@@ -106,6 +106,16 @@ def test_one_missing_row_inside_the_window_is_void(tmp_path):
     assert status == 1 and "Gate E: VOID" in out and "rows 79 and estimated 79 of 80" in out
 
 
+def test_a_duplicated_row_in_the_window_is_void(tmp_path):
+    base = write_sweep(tmp_path, "b", 5000.0, {EXACT: GOOD}, n=100)
+    for name, k in (("frames.csv", 51), ("traj_localization.txt", 50)):  # every frame is still estimated, but there are N + 1 rows
+        path = os.path.join(base[0], "runs", EXACT, name)
+        lines = open(path).read().splitlines()
+        open(path, "w").write("\n".join(lines[:k] + [lines[k - 1]] + lines[k:]) + "\n")
+    status, out = report(base)
+    assert status == 1 and "Gate E: VOID" in out and "rows 81 and estimated 80 of 80" in out, out
+
+
 @pytest.mark.parametrize("age_fn, expected", [
     (frames(wrong=range(10, 20)), "does not hold"),  # 10 of 200 frames: exactly 5.0 points
     (frames(wrong=range(10, 21)), "holds (by right_share)"),
