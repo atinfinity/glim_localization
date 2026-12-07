@@ -62,7 +62,7 @@ All pass lines hold. S1: the three frames inside the hole are dropped (IMU gap o
 8 run; 6 killed, 2 survived.
 
 - Killed: T2 never matches (14 tests fail); the T2 epsilon widened from 1e-9 to 0.3 s (8 fail); the hole not applied (the frames are released at once, the stall lines fail); S1 expecting the S2 outcome (2 fail); the wrapper run with `on_imu_gap: off` (4 fail); the wait deadline set to 0 s (4 fail: a deadline fails the test).
-- Survived: the T1 branch dropped. T1 = 0 on these streams, so no frame is classified differently; T1 is covered by the printed counts only. Survived: the wait for `workload() == k` replaced by no wait. The k frames are in the input queue as soon as they are inserted, so `workload() == k` already holds; the wait does not prove that the wrapper thread has looked at the frames, which is the limit of a check without sleeping (the rule excludes a sleep-based negative check). The line that the wrapper returned no result for them is therefore weaker than the line that it returned all of them afterwards.
+- Survived: the T1 branch dropped. T1 = 0 on these streams, so no frame is classified differently; T1 is covered by the printed counts only. Survived: the wait for `workload() == k` replaced by no wait. The k frames are in the input queue as soon as they are inserted, so `workload() == k` already holds; the wait does not prove that the wrapper thread has looked at the frames, which is the limit of a check without sleeping (the plan for this test excludes a sleep-based negative check; the frozen rule does not mention it). The line that the wrapper returned no result for them is therefore weaker than the line that it returned all of them afterwards.
 
 ### Time
 
