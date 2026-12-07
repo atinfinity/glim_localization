@@ -228,6 +228,9 @@ class TestR1Extension(unittest.TestCase):
         output = b''.join(chunk.text for chunk in proc_output[proc]).decode(errors='replace')
         self.assertIn('load libglim_localization_extension.so', output)
         self.assertNotIn('viewer', output.lower())
+        # publish_local_map is off in the shipped config: ~/local_map has no publisher
+        self.assertEqual(
+            self.node.get_publishers_info_by_topic(f'/{NODE_NAME}/local_map'), [])
 
         # Pose coverage
         self.assertGreaterEqual(

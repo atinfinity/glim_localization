@@ -12,15 +12,18 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "gtsam_points/types/point_cloud_cpu.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
+#include "glim/util/config.hpp"
 #include "glim_localization_ros2/local_map_publisher.hpp"
 
 namespace
@@ -31,6 +34,7 @@ using glim_localization_ros2::LocalMapParams;
 using glim_localization_ros2::LocalMapPublisher;
 using glim_localization_ros2::local_map_qos;
 using glim_localization_ros2::LocalMapTrigger;
+using glim_localization_ros2::read_local_map_settings;
 using sensor_msgs::msg::PointCloud2;
 using namespace std::chrono_literals;
 
@@ -334,4 +338,42 @@ TEST_F(LocalMapRosTest, IsReliableVolatileDepthOneAndAServesALateSubscriber) {
   ASSERT_EQ(received.size(), 1u);
   EXPECT_EQ(received[0].header.frame_id, "map");
   EXPECT_EQ(received[0].width, 1u);
+}
+
+// The keys of localization_ros: off with the LocalMapParams defaults when absent, each key read, a
+// bad value rejected also when the topic is off
+TEST(LocalMapConfig, KeysAreReadFromTheConfig) {
+  const auto config_for = [](const std::string & name, const std::string & section) {
+      const std::string path = testing::TempDir() + name;
+      std::ofstream(path) << "{\"localization_ros\": {" << section << "}}";
+      return glim::Config(path);
+    };
+  const auto defaults = read_local_map_settings(config_for("local_map_default.json", ""));
+  const LocalMapParams expected;
+  EXPECT_FALSE(defaults.enabled);
+  EXPECT_EQ(defaults.params.radius, expected.radius);
+  EXPECT_EQ(defaults.params.voxel_size, expected.voxel_size);
+  EXPECT_EQ(defaults.params.max_tiles, expected.max_tiles);
+  EXPECT_EQ(defaults.params.update_distance, expected.update_distance);
+  EXPECT_EQ(defaults.params.min_period, expected.min_period);
+
+  const auto set = read_local_map_settings(config_for(
+      "local_map_set.json",
+      "\"publish_local_map\": true, \"local_map_radius\": 11.0, \"local_map_voxel\": 0.3, "
+      "\"local_map_max_tiles\": 4, \"local_map_update_distance\": 2.5, "
+      "\"local_map_min_period\": 0.25"));
+  EXPECT_TRUE(set.enabled);
+  EXPECT_EQ(set.params.radius, 11.0);
+  EXPECT_EQ(set.params.voxel_size, 0.3);
+  EXPECT_EQ(set.params.max_tiles, 4);
+  EXPECT_EQ(set.params.update_distance, 2.5);
+  EXPECT_EQ(set.params.min_period, 0.25);
+
+  for (const char * bad : {"\"local_map_radius\": 0.0", "\"local_map_voxel\": -0.1",
+      "\"local_map_max_tiles\": 0", "\"local_map_update_distance\": 0.0",
+      "\"local_map_min_period\": -1.0"})
+  {
+    EXPECT_THROW(read_local_map_settings(config_for("local_map_bad.json", bad)),
+      std::invalid_argument) << bad;
+  }
 }

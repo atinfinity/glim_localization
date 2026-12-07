@@ -390,20 +390,23 @@ TEST_F(EstimateBridgeTest, LocalMapGetsEachPoseAndAForcedQueryAfterAReset) {
   status.stamp = 2.0;
   status.frame_id = 1;
   bridge->add_status(status);
+  dispatch_frame(2.5, 2);
+  settle();
+  EXPECT_EQ(queries.load(), 1);  // a status with the same count is no reset
   glim_localization::LocalizationStatus reset;
   reset.stamp = -1.0;
   reset.frame_id = -1;
   reset.reset_count = 1;
   bridge->add_status(reset);
-  dispatch_frame(3.0, 2);
+  dispatch_frame(3.0, 3);
   EXPECT_EQ(wait_for(2), 2);  // forced by the reset
 
-  dispatch_frame(4.0, 3);
+  dispatch_frame(4.0, 4);
   settle();
   EXPECT_EQ(queries.load(), 2);  // the force was spent on one pose
 
   bridge->detach();
-  dispatch_frame(5.0, 4);
+  dispatch_frame(5.0, 5);
   local_map->stop();
   bridge->disconnect();
 }
