@@ -82,6 +82,8 @@ def setup(tmp_path):
         ("INIT_OFFSET", "inf"),
         ("INIT_OFFSET", "3600"),  # after the last query frame
         ("SETTLE", "x"),
+        ("FIT_FROM", "x"),
+        ("FIT_TO", "1e9"),
         ("T_LIDAR_IMU", "0 0 0"),
         ("T_LIDAR_IMU", "0 0 0 0 0 0 x"),
     ],
@@ -155,6 +157,15 @@ def test_map_of_changed_data_or_without_a_record_is_refused(setup):
     (setup.path / "old" / "map" / "source.txt").write_text(str(setup.path / "Run1"))
     status, text = setup(out="old")
     assert status == 1 and "does not match the inputs" in text
+
+
+def test_fit_window_reaches_the_alignment(setup):
+    stamps = [line.split()[0] for line in (setup.path / "Run1" / "traj_gt.txt").read_text().splitlines()]
+    setup(run_name="w", FIT_FROM=stamps[5], FIT_TO=stamps[20])  # the stub replay writes no estimate, so the run itself fails
+    window = json.loads((setup.path / "out" / "w" / "align" / "alignment.json").read_text())["map_fit"]
+    assert window["num_poses"] == 16 and window["window"]["fit_from"] == float(stamps[5])
+    setup(run_name="d")
+    assert "window" not in json.loads((setup.path / "out" / "d" / "align" / "alignment.json").read_text())["map_fit"]
 
 
 def test_localization_config_and_the_replay_exit_code(setup):

@@ -17,6 +17,7 @@
 #   INIT_OFFSET        start of the localization after the first query frame [s] (default 0)
 #   INIT_PERTURB       "dx dy dyaw_deg": known error added to the initial pose in the map frame (default "0 0 0").
 #                      The initial pose is the query GT, so without it the start is an oracle.
+#   FIT_FROM, FIT_TO   map run stamps [s]: fit the map to the GT on this window only (odyssey_align.py --fit-from/--fit-to; default all)
 #   SETTLE             evaluate.py --settle (default 3)
 #   REPLAY_ARGS        extra replay arguments
 #   LOCALIZATION_CONFIG  directory whose *.json is the localization config (default glim_localization/config)
@@ -45,11 +46,17 @@ read -r -a init_perturb <<<"${INIT_PERTURB:-0 0 0}"
 replays="${REPLAYS:-1}"
 settle="${SETTLE:-3}"
 map_only="${MAP_ONLY:-}"
+fit_window=()
+[ -z "${FIT_FROM:-}" ] || fit_window+=(--fit-from "${FIT_FROM}")
+[ -z "${FIT_TO:-}" ] || fit_window+=(--fit-to "${FIT_TO}")
 number='^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]{1,2})?$'
 plain='^[-+]?([0-9]+|[0-9]*\.[0-9]+)$'  # argparse takes -1e-1 and -5. for options
 [[ "${map_only}" =~ ^[01]?$ ]] || { echo "FAIL: MAP_ONLY must be empty, 0 or 1, not '${map_only}'" >&2; exit 2; }
 [[ "${replays}" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "FAIL: REPLAYS must be a positive integer, not '${replays}'" >&2; exit 2; }
 [ "${#init_perturb[@]}" -eq 3 ] || { echo "FAIL: INIT_PERTURB needs 3 numbers" >&2; exit 2; }
+for value in "${fit_window[@]}"; do
+  [[ "${value}" == --* || "${value}" =~ ${plain} ]] || { echo "FAIL: FIT_FROM and FIT_TO must be plain decimal stamps, not '${value}'" >&2; exit 2; }
+done
 for value in "${init_perturb[@]}"; do
   [[ "${value}" =~ ${plain} ]] || { echo "FAIL: INIT_PERTURB: '${value}' is not a plain decimal number" >&2; exit 2; }
 done
@@ -155,7 +162,7 @@ cat "${map}/mapper_summary.json"
 # 2. Alignment and initial state
 mkdir "${run}" || { echo "FAIL: ${run} exists; use another run name" >&2; exit 1; }
 py "${repo_root}/scripts/odyssey_align.py" prepare --map-data "${map_data}" --map-traj "${map}/traj_glim.txt" \
-  --query-data "${query_data}" --out "${run}/align" --init-stamp "${init_stamp}" --init-perturb "${init_perturb[@]}"
+  --query-data "${query_data}" --out "${run}/align" --init-stamp "${init_stamp}" --init-perturb "${init_perturb[@]}" "${fit_window[@]}"
 read -r -a init_pose < "${run}/align/init_pose.txt"
 read -r -a init_vel < "${run}/align/init_vel.txt"
 

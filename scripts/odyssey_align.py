@@ -18,6 +18,13 @@ The query run itself is never aligned to its estimate, so an error of the map fr
   gate-m    gate M: the same fit as prepare; per map pose the residual against its GT and the horizontal distance of
             that GT to the query GT path in [--query-from, --query-to]. Passes if every pose within --route-dist has a
             residual <= --limit and every query pose there has such a map pose within --route-dist; <out>/gate_m.csv
+            With --fit-from/--fit-to the selected poses are instead the map poses on that window (see below)
+
+  --fit-from/--fit-to (prepare, gate-m; map run stamps [s], both ends inclusive, default all poses): the rigid fit
+  uses only the map poses in the window, and that one fit places the ground truth of every run. For gate-m the poses
+  in the window all need a residual <= --limit, and every query pose in [--query-from, --query-to] needs one of them
+  within --route-dist. Without a window both behave as before, bit for bit. Use it where the mapper drifts over the
+  whole run (no loop closure) but the route used for localization is a stretch of it.
   compare   reference only: ATE of an estimate after its own SE(3) alignment to a GT (hides map frame error)
 
 Exit codes: 0 ok, 1 failed (also gate M), 2 bad arguments.
@@ -147,15 +154,18 @@ def fit_map(args):
     if len(i) < 10:
         raise AlignError(f"only {len(i)} map trajectory poses have a ground truth partner within {args.max_time_diff} s")
     glim_poses, gt_m_poses = to_matrices(glim[i]), to_matrices(gt_m[j])
-    t_gtm_map = fit_rigid(glim_poses[:, 0:3, 3], gt_m_poses[:, 0:3, 3])
+    fit = (glim[i, 0] >= args.fit_from) & (glim[i, 0] <= args.fit_to)
+    if fit.sum() < 10:
+        raise AlignError(f"only {int(fit.sum())} map trajectory poses with a ground truth partner in the fit window [{args.fit_from}, {args.fit_to}]")
+    t_gtm_map = fit_rigid(glim_poses[fit, 0:3, 3], gt_m_poses[fit, 0:3, 3])
     t_gtm_gtq = np.linalg.inv(t_ecef_gtm) @ t_ecef_gtq
-    return glim, gt_m, gt_q, geo_m, geo_q, i, glim_poses, gt_m_poses, t_gtm_map, t_gtm_gtq
+    return glim, gt_m, gt_q, geo_m, geo_q, i, glim_poses, gt_m_poses, t_gtm_map, t_gtm_gtq, fit
 
 
 def prepare(args):
     os.makedirs(args.out, exist_ok=True)
-    glim, gt_m, gt_q, geo_m, geo_q, i, glim_poses, gt_m_poses, t_gtm_map, t_gtm_gtq = fit_map(args)
-    map_trans, map_rot = errors(t_gtm_map, glim_poses, gt_m_poses)
+    glim, gt_m, gt_q, geo_m, geo_q, i, glim_poses, gt_m_poses, t_gtm_map, t_gtm_gtq, fit = fit_map(args)
+    map_trans, map_rot = errors(t_gtm_map, glim_poses[fit], gt_m_poses[fit])
 
     t_map_gtq = np.linalg.inv(t_gtm_map) @ t_gtm_gtq
     gt_q_poses = to_matrices(gt_q)
@@ -189,7 +199,7 @@ def prepare(args):
         "T_gtm_map": t_gtm_map.tolist(),
         "T_gtm_gtq": t_gtm_gtq.tolist(),
         "T_map_gtq": t_map_gtq.tolist(),
-        "map_fit": {"num_poses": int(len(i)), "trans_m": stats(map_trans), "rot_deg": stats(map_rot)},
+        "map_fit": {"num_poses": int(fit.sum()), "trans_m": stats(map_trans), "rot_deg": stats(map_rot)},
         "reference": {
             "map_run": {k: geo_m[k] for k in GEO_REPORT_KEYS},
             "query_run": {k: geo_q[k] for k in GEO_REPORT_KEYS},
@@ -199,11 +209,14 @@ def prepare(args):
         "init_pose": init_values,
         "init_vel": init_vel.tolist(),
     }
+    if np.isfinite([args.fit_from, args.fit_to]).any():  # only with a window, so the default report stays as it was
+        bound = lambda v: float(v) if np.isfinite(v) else None  # noqa: E731
+        report["map_fit"]["window"] = {"fit_from": bound(args.fit_from), "fit_to": bound(args.fit_to), "num_pairs": int(len(i))}
     with open(os.path.join(args.out, "alignment.json"), "w") as handle:
         json.dump(report, handle, indent=2)
         handle.write("\n")
     print(
-        f"map fit: {len(i)} poses, GLIM map trajectory vs map run GT after a rigid fit: "
+        f"map fit: {int(fit.sum())} poses, GLIM map trajectory vs map run GT after a rigid fit: "
         f"rmse {report['map_fit']['trans_m']['rmse']:.3f} m, max {report['map_fit']['trans_m']['max']:.3f} m, "
         f"rotation rmse {report['map_fit']['rot_deg']['rmse']:.3f} deg"
     )
@@ -228,7 +241,7 @@ def polyline_distance(points, line, chunk=512):
 def gate_m(args):
     """Gate M of the Odyssey tunnel rule: every map pose on the query route is within --limit of its GT after the fit."""
     os.makedirs(args.out, exist_ok=True)
-    glim, _, gt_q, _, _, i, glim_poses, gt_m_poses, t_gtm_map, t_gtm_gtq = fit_map(args)
+    glim, _, gt_q, _, _, i, glim_poses, gt_m_poses, t_gtm_map, t_gtm_gtq, fit = fit_map(args)
     residual, rot = errors(t_gtm_map, glim_poses, gt_m_poses)
     window = (gt_q[:, 0] >= args.query_from) & (gt_q[:, 0] <= args.query_to)
     if not window.any():
@@ -236,7 +249,8 @@ def gate_m(args):
     query = (t_gtm_gtq @ to_matrices(gt_q[window]))[:, 0:2, 3]  # horizontal, in the map run's GT frame (ENU)
     ref = gt_m_poses[:, 0:2, 3]
     route = polyline_distance(ref, query)
-    selected = route <= args.route_dist
+    windowed = bool(np.isfinite([args.fit_from, args.fit_to]).any())
+    selected = fit if windowed else route <= args.route_dist  # a window: every map pose on it, wherever the query route is
     missing = sum(not selected.any() or np.linalg.norm(ref[selected] - q, axis=1).min() > args.route_dist for q in query)
     stamps = glim[i, 0]
     with open(os.path.join(args.out, "gate_m.csv"), "w") as handle:
@@ -284,6 +298,11 @@ def compare(args):
     )
 
 
+def add_fit_window(p):
+    p.add_argument("--fit-from", type=float, default=-np.inf, help="first map run stamp [s] of the rigid fit window (default: the start)")
+    p.add_argument("--fit-to", type=float, default=np.inf, help="last map run stamp [s] of the rigid fit window (default: the end)")
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -295,6 +314,7 @@ def parse_args(argv):
     p.add_argument("--init-stamp", type=float, help="stamp [s] of the initial pose (default: the first query GT pose)")
     p.add_argument("--max-time-diff", type=float, default=0.01, help="pairing tolerance [s] (default 0.01)")
     p.add_argument("--init-perturb", type=float, nargs=3, default=[0.0, 0.0, 0.0], metavar=("DX", "DY", "DYAW_DEG"), help="error added to the initial pose, in the map frame: translation [m] and yaw [deg] about the map z axis (default 0 0 0)")
+    add_fit_window(p)
     g = sub.add_parser("gate-m", help="per-pose map trajectory error on the query route (exit 1 if it fails)")
     g.add_argument("--map-data", required=True, help="replay dataset of the map run (traj_gt.txt, geo.json)")
     g.add_argument("--map-traj", required=True, help="GLIM trajectory of the map run in the map frame (TUM)")
@@ -305,6 +325,7 @@ def parse_args(argv):
     g.add_argument("--limit", type=float, default=1.0, help="largest residual on the route [m] (default 1.0)")
     g.add_argument("--out", required=True, help="output directory (gate_m.csv)")
     g.add_argument("--max-time-diff", type=float, default=0.01, help="pairing tolerance [s] (default 0.01)")
+    add_fit_window(g)
     c = sub.add_parser("compare", help="ATE after SE(3) alignment, for reference")
     c.add_argument("--est", required=True)
     c.add_argument("--gt", required=True)

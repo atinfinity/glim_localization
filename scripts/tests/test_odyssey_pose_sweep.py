@@ -70,10 +70,22 @@ def test_runs_and_the_along_track_shift(setup):
     assert by["s8_nosearch@in"][6] == calls["sw.in.s8_nosearch"][3]
     meta = json.loads((sweep / "sweep_meta.json").read_text())
     assert meta["starts"] == [f"out={q}.6", f"in={q}.8"] and len(meta["runs"]) == 32
-    assert meta["inherited"] == {"REPLAY_ARGS": None, "SETTLE": None, "T_LIDAR_IMU": None}
+    assert meta["inherited"] == {"REPLAY_ARGS": None, "SETTLE": None, "T_LIDAR_IMU": None, "FIT_FROM": None, "FIT_TO": None}
     assert (sweep / "align" / "traj_gt_map.txt").is_file() and (sweep / "exact_nosearch@out.log").is_file()
     status, text = setup()
     assert status == 1 and "exists; the sweep never overwrites" in text
+
+
+def test_fit_window_goes_to_the_alignment_and_the_meta(setup):
+    stamps = [line.split()[0] for line in (setup.path / "Run1" / "traj_gt.txt").read_text().splitlines()]
+    status, text = setup(SWEEP_RUNS="exact_nosearch@in", FIT_FROM=stamps[5], FIT_TO=stamps[20])
+    assert status == 0, text
+    sweep = setup.path / "out" / "sw"
+    meta = json.loads((sweep / "sweep_meta.json").read_text())
+    assert meta["inherited"]["FIT_FROM"] == stamps[5] and meta["inherited"]["FIT_TO"] == stamps[20]
+    window = json.loads((sweep / "align" / "alignment.json").read_text())["map_fit"]["window"]
+    map_fit = json.loads((sweep / "align" / "alignment.json").read_text())["map_fit"]
+    assert window["fit_from"] == float(stamps[5]) and window["fit_to"] == float(stamps[20]) and map_fit["num_poses"] == 16
 
 
 @pytest.mark.parametrize("map_only", [{}, {"MAP_ONLY": ""}, {"MAP_ONLY": "0"}])
@@ -81,7 +93,7 @@ def test_selected_runs(setup, map_only):
     status, text = setup(SWEEP_RUNS="s4_nosearch@in exact_search@out", REPLAY_ARGS="--end 1.5", SETTLE="0", **map_only)
     assert status == 0, text
     meta = json.loads((setup.path / "out" / "sw" / "sweep_meta.json").read_text())
-    assert meta["inherited"] == {"REPLAY_ARGS": "--end 1.5", "SETTLE": "0", "T_LIDAR_IMU": None}
+    assert meta["inherited"] == {"REPLAY_ARGS": "--end 1.5", "SETTLE": "0", "T_LIDAR_IMU": None, "FIT_FROM": None, "FIT_TO": None}
     rows = (setup.path / "out" / "sw" / "runs.tsv").read_text().splitlines()
     assert [r.split("\t")[0] for r in rows[1:]] == ["exact_search@out", "s4_nosearch@in"]
 
