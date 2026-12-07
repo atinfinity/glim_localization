@@ -27,6 +27,9 @@ EPS, MIN_RATIO_FRAMES = 1e-6, 50
 
 
 def load_sweep(path, window, moving, ap):
+    for need in ("runs.tsv", os.path.join("align", "traj_gt_map.txt")):
+        if not os.path.isfile(os.path.join(path, need)):
+            ap.error(f"{os.path.join(path, need)} not found")
     ref = fs.read_tum(os.path.join(path, "align", "traj_gt_map.txt"))
     ts = [p[0] for p in ref]
     win = [k for k, t in enumerate(ts) if window[0] - EPS <= t <= window[1] + EPS]
@@ -70,10 +73,14 @@ def tally(cells, right_pos):
             "ratio_med": fs.percentile(ratios, 50) if len(ratios) >= MIN_RATIO_FRAMES else None, "cls": cls, "frames": frames}
 
 
-def describe(sw, run, args):
-    row = lambda which: tally(subset(sw, run, which), args.right_pos)  # noqa: E731
+def head(run):
     first = run["frames"][0]["inlier_ratio"] if run["frames"] else float("nan")
-    print(f"{run['label']}: outcome {run['outcome']}{' (VOID)' if run['void'] else ''}, exit {run['exit']}, search {run['search']}, first frame inlier_ratio {first:.6g}")
+    return f"{run['label']}: outcome {run['outcome']}{' (VOID)' if run['void'] else ''}, exit {run['exit']}, search {run['search']}, first frame inlier_ratio {first:.6g}"
+
+
+def describe(sw, run, args, name):
+    row = lambda which: tally(subset(sw, run, which), args.right_pos)  # noqa: E731
+    print(f"[{name}] " + head(run))
     print(f"  window rows {run['win_rows']}, estimated {sum(c is not None for c in run['cells'])} of {len(run['cells'])}")
     for which in ("all", "moving", "standing"):
         t = row(which)
@@ -157,13 +164,16 @@ def main(argv=None):
     print(f"\nGate E: {'passes' if ok else 'VOID'}: {gate['label']} rows {gate['win_rows']} and estimated {len(t['frames'])} of {t['n']}, right {fs.fmt_share(t['right'], t['n'])}, "
           f"ATE rmse {'n/a' if rmse is None else f'{rmse:.4f} m'} (all rows, {100 * args.gate_right_share:g} % right and below {args.gate_ate} m required)")
     if not ok:
+        print(head(gate))
         return 1
     print("\n## Runs\n")
-    for sw in (base, age):
+    for name, sw in (("base", base), ("age", age)):
         for label in sorted(sw["runs"]) if sw else ():
-            describe(sw, sw["runs"][label], args)
+            describe(sw, sw["runs"][label], args, name)
     if age:
-        print(f"\n## Criterion A, moving frames\n\nCRITERION A: {criterion_a(base, age, args, 'moving')}")
+        print("\n## Criterion A, moving frames\n")
+        result = criterion_a(base, age, args, "moving")
+        print(f"\nCRITERION A: {result}")
         print("\n## Same table over all frames (descriptive)\n")
         criterion_a(base, age, args, "all")
     valid = [r for r in base["runs"].values() if not r["void"]]
@@ -173,9 +183,10 @@ def main(argv=None):
     fs.section("All window frames, descriptive", cut("all"), **kw)
     fs.section("Standing window frames, descriptive", cut("standing"), **kw)
     print("\n## #205 map_conditioning\n")
-    for sw in (base, age):
+    for name, sw in (("base", base), ("age", age)):
         if sw and args.gate_run in sw["runs"]:
-            fs.item3(sw["runs"][args.gate_run], args.plot_dir)
+            run = sw["runs"][args.gate_run]
+            fs.item3(dict(run, label=f"{name}_{run['label']}"), args.plot_dir)
     return 0
 
 

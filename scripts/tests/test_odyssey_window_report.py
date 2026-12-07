@@ -106,6 +106,24 @@ def test_one_missing_row_inside_the_window_is_void(tmp_path):
     assert status == 1 and "Gate E: VOID" in out and "rows 79 and estimated 79 of 80" in out
 
 
+def test_plots_headings_and_labels_of_both_sweeps(tmp_path):
+    base = write_sweep(tmp_path, "b", 5000.0, {EXACT: GOOD, NEAR: GOOD})
+    age = write_sweep(tmp_path, "a", 90000.0, {EXACT: GOOD}, n=180)  # another reference size
+    status, out = report(base, age, **{"plot-dir": tmp_path / "plots"})
+    assert status == 0 and sorted(os.listdir(tmp_path / "plots")) == [f"map_conditioning_{n}_{EXACT}.svg" for n in ("age", "base")]
+    assert "N 200," in out and "N 160," in out and f"[base] {EXACT}" in out and f"[age] {EXACT}" in out
+    assert out.index("## Criterion A") < out.index("right_share") < out.index("CRITERION A:")
+    status, out = report(base, **{"gate-run": EXACT, "gate-ate": 0.0})
+    assert status == 1 and f"{EXACT}: outcome completed, exit 0, search none" in out
+
+
+def test_ratio_not_evaluated_and_no_other_line_is_undetermined(tmp_path):
+    degraded = frames(degraded=range(220))  # right frames, but none TRACKING: no median ratio
+    base = write_sweep(tmp_path, "b", 5000.0, {EXACT: degraded, NEAR: degraded})
+    age = write_sweep(tmp_path, "a", 90000.0, {EXACT: degraded})
+    assert verdict(report(base, age)[1]).startswith("CRITERION A: undetermined (median ratio not evaluated")
+
+
 def test_a_duplicated_row_in_the_window_is_void(tmp_path):
     base = write_sweep(tmp_path, "b", 5000.0, {EXACT: GOOD}, n=100)
     for name, k in (("frames.csv", 51), ("traj_localization.txt", 50)):  # every frame is still estimated, but there are N + 1 rows
@@ -171,6 +189,11 @@ def test_s_runs_on_moving_frames(tmp_path):
 
 def test_bad_arguments_exit_2(tmp_path):
     base = write_sweep(tmp_path, "b", 5000.0, {EXACT: GOOD}, n=100)
+    os.remove(os.path.join(base[0], "runs.tsv"))
+    with pytest.raises(SystemExit) as exit_info:
+        report(base)
+    assert exit_info.value.code == 2
+    base = write_sweep(tmp_path, "c", 5000.0, {EXACT: GOOD}, n=100)
     for call in (lambda: report((base[0], (1.0, 2.0))), lambda: report(base, **{"gate-run": "exact_search@w"}),
                  lambda: wr.main(["--base", base[0]])):
         with pytest.raises(SystemExit) as exit_info:
