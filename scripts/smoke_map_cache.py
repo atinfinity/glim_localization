@@ -41,16 +41,18 @@ validation (seal, install, adopt), 2 bad arguments.
 
 A/B of two binaries on one map: run scripts/smoke_os1_128.sh once with each binary into its own out
 dir and SMOKE_CACHE_DIR (the second run rebuilds the maps; its out dir keeps the key files
-cache_key_full.json and cache_key_prefix.json). Then, for full and prefix, make the second cache
-from the first one:
+cache_key_full.json, and cache_key_prefix.json when the dataset has a revisit, since only then is
+map_prefix built). Then, for each of those maps, make the second cache from the first one:
   smoke_map_cache.py adopt --from <cache A>/map_<label> --key <out B>/cache_key_<label>.json \
                            --entry <cache B2>/map_<label>
-and run the B runs with SMOKE_CACHE_DIR=<cache B2>. maps.tsv must say reused for both maps in every
+and run the B runs with SMOKE_CACHE_DIR=<cache B2>. adopt takes the cache's lock, so it fails
+while a run uses <cache B2>. maps.tsv must say reused for both maps in every
 run, and `same --entry <cache A>/map_<label> --entry <cache B2>/map_<label>` must pass before and
 after the runs.
 """
 
 import argparse
+import fcntl
 import hashlib
 import json
 import math
@@ -478,12 +480,27 @@ def adopt(source, key, entry):
     if reason:
         raise CacheError(f"the source is not a valid entry: {reason}")
     cache_dir = os.path.dirname(entry)
-    if os.path.isdir(cache_dir) and os.listdir(cache_dir) and not os.path.isfile(os.path.join(cache_dir, CACHE_MARKER)):
+    marker, lock = os.path.join(cache_dir, CACHE_MARKER), os.path.join(cache_dir, ".lock")
+    if os.path.islink(marker) or os.path.islink(lock):  # smoke_os1_128.sh refuses these too
+        raise CacheError(f"{marker} or {lock} is a symlink")
+    if os.path.isdir(cache_dir) and os.listdir(cache_dir) and not os.path.isfile(marker):
         raise CacheError(f"{cache_dir} is not empty and is not a cache of smoke_os1_128.sh (no {CACHE_MARKER})")
     os.makedirs(cache_dir, exist_ok=True)
-    if not os.path.isfile(os.path.join(cache_dir, CACHE_MARKER)):  # a new cache directory, as smoke_os1_128.sh makes it
-        with open(os.path.join(cache_dir, CACHE_MARKER), "w") as handle:
-            handle.write(CACHE_MARKER_TEXT)
+    with open(lock, "a") as lock_handle:  # the lock of smoke_os1_128.sh: no run reads or builds this cache meanwhile
+        try:
+            fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise CacheError(f"a smoke_os1_128.sh run holds {lock}") from error
+        if os.path.lexists(entry):  # again, under the lock
+            raise CacheError(f"{entry} exists; adopt never replaces an entry")
+        if not os.path.isfile(marker):  # a new cache directory, as smoke_os1_128.sh makes it
+            with open(marker, "w") as handle:
+                handle.write(CACHE_MARKER_TEXT)
+        copy_in(source, source_key, key, entry)
+
+
+def copy_in(source, source_key, key, entry):
+    """Copy, seal, compare and install; a failed copy is removed."""
     build = os.path.join(os.path.dirname(entry), f".tmp-{os.path.basename(entry)}-adopt-{os.getpid()}")
     try:
         shutil.copytree(source, build, symlinks=True)  # its cache_entry.json is replaced by the seal

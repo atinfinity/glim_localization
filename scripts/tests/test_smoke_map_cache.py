@@ -1,6 +1,7 @@
 """Map cache of scripts/smoke_os1_128.sh: the key and validation logic on fake map directories, and the
 script itself on a fake dataset with fake mapper, map_compiler and replay tools (no real data)."""
 
+import fcntl
 import json
 import os
 import shutil
@@ -333,7 +334,7 @@ def test_adopt_gives_a_copy_the_new_key_and_same_sees_the_same_files(inputs, sea
     with open(os.path.join(target, cache.ENTRY_FILE)) as handle:
         assert json.load(handle)["notes"] == {"adopted_from": key["key"]}
     assert cache.same(entry, target) == (None, 5)
-    assert sorted(os.listdir(os.path.dirname(target))) == [cache.CACHE_MARKER, "map_full"]  # no leftover build
+    assert sorted(os.listdir(os.path.dirname(target))) == [".lock", cache.CACHE_MARKER, "map_full"]  # no leftover build
 
 
 def test_adopt_refuses_an_existing_entry_and_an_invalid_source(inputs, sealed):
@@ -353,6 +354,37 @@ def test_adopt_refuses_an_existing_entry_and_an_invalid_source(inputs, sealed):
         cache.adopt(entry, other_key(inputs), str(inputs / "other" / "map_full"))
 
 
+def test_adopt_waits_for_no_run_and_refuses_a_symlinked_marker(inputs, sealed):
+    entry, _ = sealed
+    target = str(inputs / "cache_b" / "map_full")
+    write(os.path.join(os.path.dirname(target), cache.CACHE_MARKER), cache.CACHE_MARKER_TEXT)  # the cache of that run
+    with open(os.path.join(os.path.dirname(target), ".lock"), "a") as held:  # a smoke run holds the lock
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(cache.CacheError, match="holds"):
+            cache.adopt(entry, other_key(inputs), target)
+    assert not os.path.lexists(target)
+    os.remove(os.path.join(os.path.dirname(target), cache.CACHE_MARKER))
+    write(str(inputs / "elsewhere"), cache.CACHE_MARKER_TEXT)
+    os.symlink(str(inputs / "elsewhere"), os.path.join(os.path.dirname(target), cache.CACHE_MARKER))
+    with pytest.raises(cache.CacheError, match="symlink"):
+        cache.adopt(entry, other_key(inputs), target)
+
+
+def test_adopt_checks_the_entry_again_under_the_lock(inputs, sealed, monkeypatch):
+    entry, _ = sealed
+    target = str(inputs / "cache_b" / "map_full")
+    installed = []
+
+    def run_installs_first(handle, flags):  # a smoke run installed the map just before adopt got the lock
+        os.makedirs(target)
+        installed.append(target)
+
+    monkeypatch.setattr(cache.fcntl, "flock", run_installs_first)
+    with pytest.raises(cache.CacheError, match="exists"):
+        cache.adopt(entry, other_key(inputs), target)
+    assert installed and os.listdir(target) == []  # the run's entry is left alone
+
+
 def test_adopt_leaves_nothing_when_the_copy_differs(inputs, sealed, monkeypatch):
     entry, _ = sealed
     target = str(inputs / "cache_b" / "map_full")
@@ -366,7 +398,7 @@ def test_adopt_leaves_nothing_when_the_copy_differs(inputs, sealed, monkeypatch)
     monkeypatch.setattr(cache, "seal", damaging_seal)
     with pytest.raises(cache.CacheError, match="differs from the source"):
         cache.adopt(entry, other_key(inputs), target)
-    assert os.listdir(os.path.dirname(target)) == [cache.CACHE_MARKER]
+    assert sorted(os.listdir(os.path.dirname(target))) == [".lock", cache.CACHE_MARKER]
 
 
 @pytest.mark.parametrize("damage", ["contents", "resealed", "extra"])
