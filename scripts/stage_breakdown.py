@@ -29,6 +29,7 @@ BOUND_MAX_SHARE = 0.25
 STAGES = ("S1", "S2", "S3", "S4", "S4a", "S4b", "S5", "S6", "S7")
 SUM_STAGES = ("S1", "S2", "S3", "S4a", "S4b", "S5", "S6", "S7")  # S4 = S4a + S4b is shown, not added twice
 MARKS = ("t1_in_ns", "t2_convert_ns", "t3_pre_ns", "t5_imu_ns", "t8_status_ns", "t9_pose_ns")
+REQUIRED = tuple(m for m in MARKS if m != "t5_imu_ns")  # an empty t5 only puts all of S4 into S4b
 PROBES = {"S1": "a probe of the transport into the node (DDS delivery)", "S7": "a probe of the transport out to the recorder",
           "S4b": "a measurement-only patch of GLIM's odometry thread under third_party/patches (not applied by default)"}
 
@@ -93,16 +94,17 @@ def read_trace(path):
 
 def stages_of(t0, t10, row):
     """The stage durations in ns of one scan, or None when the row is not complete and monotone (t1<=t2<=t3<=t6<=t8<=t9)."""
-    if row is None or any(row[k] is None for k in MARKS) or row["pt_ns"] is None:
+    if row is None or any(row[k] is None for k in REQUIRED) or row["pt_ns"] is None:
         return None
     t1, t2, t3, t5, t8, t9 = (row[k] for k in MARKS)
     t6 = t8 - row["pt_ns"]
     if not t1 <= t2 <= t3 <= t6 <= t8 <= t9:
         return None
     s4 = t6 - t3
-    s4a = min(max(t5 - t3, 0), s4)  # t5 can be before t3
+    s4a = 0 if t5 is None else min(max(t5 - t3, 0), s4)  # t5 can be before t3; none: all of S4 is S4b
     st = {"S1": t1 - t0, "S2": t2 - t1, "S3": t3 - t2, "S4": s4, "S4a": s4a, "S4b": s4 - s4a, "S5": t8 - t6, "S6": t9 - t8,
           "S7": t10 - t9}
+    st["no_t5"] = t5 is None
     st["after"] = row["t11_last_ns"] - t9 if row["t11_last_ns"] is not None else None
     return st
 
@@ -132,6 +134,8 @@ def analyse_run(run, traced):
     if not os.path.exists(os.path.join(run, "resources.json")):
         out["void"].append("no resources.json: the recorder did not get every cloud, or the run did not finish")
     if not traced:
+        if os.path.exists(os.path.join(run, "stages.csv")):
+            out["void"].append("no-trace run was traced (GLIM_LOCALIZATION_STAGE_TRACE set?)")
         return out
     path = os.path.join(run, "stages.csv")
     if not os.path.exists(path):
@@ -157,6 +161,7 @@ def analyse_run(run, traced):
     mean_lat = mean([latency for latency, _ in counted])
     out["counted_mean_latency_ms"] = mean_lat / 1e6 if counted else None
     table = {}
+    out["scans_without_t5"] = sum(1 for _, st in counted if st["no_t5"])
     for name in STAGES + ("after",):
         v = [st[name] for _, st in counted if st[name] is not None]
         if v:
@@ -215,7 +220,8 @@ def markdown(runs, v):
         L += [f"## {r['run']} ({label})", "",
               f"Scans with a pose in the window: {r['window_poses']}; median latency {f(r['latency_median_ms'])} ms."]
         if r["trace"] and "stages" in r:
-            L += [f"Counted: {r['counted']} (coverage {100 * r['coverage']:.1f} %); mean latency {f(r['counted_mean_latency_ms'])} ms.", "",
+            L += [f"Counted: {r['counted']} (coverage {100 * r['coverage']:.1f} %); mean latency {f(r['counted_mean_latency_ms'])} ms; "
+                  f"scans without t5 (all of S4 in S4b): {r['scans_without_t5']}.", "",
                   "| Stage | Mean [ms] | Share | Median [ms] | p95 [ms] |", "| --- | --- | --- | --- | --- |"]
             names = {"S1": "S1 delivery in", "S2": "S2 convert", "S3": "S3 preprocess", "S4": "S4 queue wait",
                      "S4a": "- S4a wait for IMU data", "S4b": "- S4b pickup by the odometry thread", "S5": "S5 odometry",

@@ -169,3 +169,31 @@ def test_share_is_mean_over_mean_not_median(tmp_path):
     assert abs(r["counted_mean_latency_ms"] - mean_lat) < 1e-6
     assert abs(r["stages"]["S5"]["share"] - (20 + 5) / mean_lat) < 1e-9
     assert abs(r["stages"]["S5"]["median_ms"] - 20) < 1e-6
+
+
+def test_empty_t5_row_is_complete_and_all_s4_is_s4b(tmp_path):
+    path = write_run(tmp_path / "a")
+    lines = open(path + "/stages.csv").read().splitlines()
+    for i in (3, 4):  # empty the t5 field (6th) of two rows
+        f = lines[i].split(",")
+        f[5] = ""
+        lines[i] = ",".join(f)
+    open(path + "/stages.csv", "w").write("\n".join(lines) + "\n")
+    r = sb.analyse_run(path, True)
+    assert r["counted"] == 40 and r["coverage"] == 1.0 and r["scans_without_t5"] == 0  # rows 3 and 4 are before the window
+    for i in (25, 26):
+        f = lines[i].split(",")
+        f[5] = ""
+        lines[i] = ",".join(f)
+    open(path + "/stages.csv", "w").write("\n".join(lines) + "\n")
+    r = sb.analyse_run(path, True)
+    assert r["counted"] == 40 and r["scans_without_t5"] == 2 and r["closure_failures"] == 0
+    assert abs(r["stages"]["S4b"]["mean_ms"] - (1 * 38 + 5 * 2) / 40) < 1e-6
+    assert abs(r["stages"]["S4a"]["mean_ms"] - 4 * 38 / 40) < 1e-6
+    assert "scans without t5 (all of S4 in S4b): 2" in sb.markdown([r], sb.session_verdict([r]))
+
+
+def test_no_trace_run_with_stages_csv_is_void(tmp_path):
+    r = sb.analyse_run(write_run(tmp_path / "n", trace=True), False)
+    assert r["void"] == ["no-trace run was traced (GLIM_LOCALIZATION_STAGE_TRACE set?)"]
+    assert sb.session_verdict([r])["void"]
