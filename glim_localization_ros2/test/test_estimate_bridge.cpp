@@ -238,6 +238,9 @@ TEST_F(EstimateBridgeTest, FramesHandledSecondsLateStillGetTheirGyro) {
     dispatch_frame(stamp, id++);
   }
   EXPECT_EQ(bridge->frames_without_gyro(), 0u);
+  // All 4 reached the publisher: each one after the first found its predecessor still waiting for
+  // a status, and counted it as unpaired
+  EXPECT_EQ(bridge->drop_counts().unpaired_frames, 3u);
   bridge->disconnect();
 }
 
@@ -250,15 +253,13 @@ TEST_F(EstimateBridgeTest, AFrameBeyondTheGyroHorizonIsCountedAndNotPublished) {
   }
   dispatch_frame(1.0, 0);
   EXPECT_EQ(bridge->frames_without_gyro(), 1u);
-  // A frame that reached the publisher waits there for its status, and a second one before the
-  // status counts the first as unpaired. The refused frame was never handed over.
+  // The refused frame was never handed over: the 5.5 s frame finds none waiting for a status
   dispatch_frame(5.5, 1);
   EXPECT_EQ(bridge->frames_without_gyro(), 1u);
   EXPECT_EQ(bridge->drop_counts().unpaired_frames, 0u);
-  glim_localization::LocalizationStatus status;
-  status.stamp = 5.5;
-  status.frame_id = 1;
-  bridge->add_status(status);
-  EXPECT_EQ(bridge->drop_counts().unpaired_frames, 0u);  // the 5.5 s frame paired and went out
+  // The 5.5 s frame did reach the publisher: the same stamp again is not newer than the last one
+  EXPECT_EQ(bridge->drop_counts().stale_frames, 0u);
+  dispatch_frame(5.5, 2);
+  EXPECT_EQ(bridge->drop_counts().stale_frames, 1u);
   bridge->disconnect();
 }

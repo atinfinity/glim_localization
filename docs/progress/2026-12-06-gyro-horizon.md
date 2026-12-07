@@ -23,7 +23,7 @@ The four tests were added in a first commit and failed on main for these reasons
 
 ## Mutants
 
-Each was applied alone to the fixed code and the two test binaries were run.
+Each was applied alone to the fixed code and the two test binaries were run. The review of the pull request found that the first version could not tell whether the 5.5 s frame reached the publisher (mutant 7 survived the new bridge tests); the tests now count the unpaired frames of the reproduction (3) and repeat the 5.5 s stamp (`stale_frames` 1).
 
 | # | Mutant | Killed by |
 |---|---|---|
@@ -31,8 +31,9 @@ Each was applied alone to the fixed code and the two test binaries were run.
 | 2 | `WINDOW` 300 | `AFrameBeyondTheGyroHorizon...` (1.0 s frame is served), `KeepsThirtySeconds...`, `ASampleAtExactlyTheWindowEdgeIsKept` |
 | 3 | trim removed | the same three as mutant 2 |
 | 4 | `<` to `<=` in the trim | `KeepsThirtySeconds...` (3000 samples), `ASampleAtExactlyTheWindowEdgeIsKept` |
-| 5 | counter not incremented | `AFrameBeyondTheGyroHorizon...`, `FramesHandledSecondsLate...` and four older bridge tests that read the counter |
+| 5 | counter not incremented | `AFrameBeyondTheGyroHorizon...`, `SecondConnectThrowsAndNamesTheFirst`, `DisconnectRemovesTheCallbacksAndAllowsANewConnect` (each alone; in a full run the first failure leaves the process claim held and the later bridge tests fail after it, so the full-run list is longer) |
 | 6 | `on_frame` called on a rejected frame | `AFrameBeyondTheGyroHorizon...` (the second frame finds one pending: unpaired 1) |
+| 7 | gyro found, but `on_frame` not called | `FramesHandledSecondsLate` (unpaired 0, not 3), `AFrameBeyondTheGyroHorizon` (no stale frame on the repeated 5.5 s stamp), and the older `FrameCarriesItsId` and `FrameBiasReachesTheImuRateOutput` |
 
 ## Open
 
