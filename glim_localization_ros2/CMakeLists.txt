@@ -129,6 +129,19 @@ if(BUILD_TESTING)
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(test_local_map_publisher localization_publisher)
 
+  # Test-only: the measurement harness of ~/map and ~/local_map (docs/progress/2026-12-07-local-map-harness.md), not
+  # installed, and its tests (the route, the status parser and a smoke run of both processes)
+  add_executable(local_map_measure test/local_map_measure.cpp)
+  target_compile_options(local_map_measure PRIVATE -Wall -Wextra)
+  target_link_libraries(local_map_measure PRIVATE localization_publisher)
+  ament_add_ros_isolated_gtest(test_local_map_measure test/test_local_map_measure.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  target_link_libraries(test_local_map_measure localization_publisher)
+  target_include_directories(test_local_map_measure PRIVATE test)
+  target_compile_definitions(test_local_map_measure PRIVATE LOCAL_MAP_MEASURE_EXE="$<TARGET_FILE:local_map_measure>"
+    LOCAL_MAP_MEASURE_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/config")
+  add_dependencies(test_local_map_measure local_map_measure)
+
   # One localization per process: the process claim and the static slots of EstimateBridge
   ament_add_ros_isolated_gtest(test_estimate_bridge test/test_estimate_bridge.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
