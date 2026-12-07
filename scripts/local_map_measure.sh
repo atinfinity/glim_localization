@@ -111,10 +111,11 @@ bg() {  # <log> <command...>: in the background, the pid in bg_pid
   "${@:2}" > "$1" 2>&1 &
   bg_pid=$!
 }
-viewer_start() {  # <dir>: a process of its own, so its memory is not the node's
-  ((print_only)) && { echo "+ ${bin} view --out $1 &"; return; }
+viewer_start() {  # <dir> <node name>: a process of its own, so its memory is not the node's
+  local topics=(--map-topic "/$2/map" --local-topic "/$2/local_map")
+  ((print_only)) && { echo "+ ${bin} view ${topics[*]} --out $1 &"; return; }
   mkdir -p "$1"
-  bg "$1/viewer.log" "${bin}" view --out "$1"
+  bg "$1/viewer.log" "${bin}" view "${topics[@]}" --out "$1"
   viewer_pid="${bg_pid}"
   sleep 3
 }
@@ -140,9 +141,11 @@ harness_run() {
   fresh "${dir}"
   make_config "${arm}" "${dir}/config"
   session
-  viewer_start "${dir}"
-  run "${bin}" drive --arm "${arm}" --map "${root}/maps/${label}" --map-label "${label}" \
-    --config "${dir}/config/config_ros.json" --out "${dir}"
+  viewer_start "${dir}" local_map_measure
+  # --wait-subscribers 1: with the local map on, the route starts only once the viewer has joined
+  # ~/local_map (the harness fails after 30 s). Without it there is no wait; ~/map is latched
+  run "${bin}" drive --arm "${arm}" --map "${root}/maps/${label}" --node-name local_map_measure \
+    --config "${dir}/config" --wait-subscribers 1 --out "${dir}"
   ((print_only)) || sleep 2
   viewer_stop
 }
@@ -152,7 +155,7 @@ node_run() {
   fresh "${dir}"
   make_config "${arm}" "${dir}/config"
   session
-  viewer_start "${dir}/view"
+  viewer_start "${dir}/view" glim_localization
   bg "${dir}/node.log" ros2 launch glim_localization_ros2 localization.launch.py config_path:="${dir}/config" map_path:="${root}/maps/${label}"
   launch_pid="${bg_pid:-}"
   if ((print_only)); then
@@ -229,7 +232,7 @@ cmd_yard() {
     # shellcheck disable=SC2046
     set_keys "${dir}/config/config_ros.json" $(arm_keys "${arm}")
     session
-    [[ "${arm}" != B ]] || viewer_start "${dir}/view"
+    [[ "${arm}" != B ]] || viewer_start "${dir}/view" glim_localization
     # --bound 0 is the shipped max_queued_frames; the topics, the QoS file and the initial pose (in the config) are the sim bag's
     run "${repo_root}/scripts/r2_queue_run.sh" --out "${dir}" --bag "${bag}" --map "${out}/map" --cell "${arm}" --bound 0 \
       --rate 1 --run "${rep}" --config "${dir}/config" --points-topic /sim_eval/lidar/points \

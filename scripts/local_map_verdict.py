@@ -89,7 +89,8 @@ def run_dir(root, kind, arm, rep):
 
 
 def check_run(info, arm, label, path):
-    if info.get("arm") != arm or info.get("map") != label:
+    # The harness writes the map directory (<root>/maps/<label>), the node run the label
+    if info.get("arm") != arm or os.path.basename(os.path.normpath(str(info.get("map", "")))) != label:
         raise Invalid(f"{path}: arm/map are {info.get('arm')!r}/{info.get('map')!r}, expected {arm}/{label}")
     return number(info.get("vm_hwm_kb"), path + " vm_hwm_kb", True)
 
