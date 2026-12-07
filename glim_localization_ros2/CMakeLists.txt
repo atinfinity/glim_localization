@@ -237,8 +237,9 @@ if(BUILD_TESTING)
   # to 1.9 s (docs/progress/2026-12-05-odometry-imu-live-serial.md). Run alone; the bound is not changed.
   set_tests_properties(test_test_r1_odometry_imu_live.py PROPERTIES RUN_SERIAL TRUE)
   # R2 on sim time: the bag player sets /clock at wall-clock rate, so a frame processed late under ctest -j still
-  # lengthens the ~/odometry_imu horizon and delays odom->base. Both failed their bounds on amd64 CI under load
-  # (docs/progress/2026-12-08-r2-timing-tests-serial.md). Run alone; the bounds are not changed.
+  # lengthens the ~/odometry_imu horizon and leaves the post-dated map->odom behind the probe's odom->base. Both
+  # failed their bounds on amd64 CI under load (docs/progress/2026-12-08-r2-timing-tests-serial.md). Run alone; the
+  # bounds are not changed.
   set_tests_properties(test_test_r2_odometry_imu.py test_test_r2_tf_consumer.py PROPERTIES RUN_SERIAL TRUE)
 endif()
 
