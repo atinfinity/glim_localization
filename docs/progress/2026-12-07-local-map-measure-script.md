@@ -3,15 +3,39 @@
 - **Change**: `scripts/local_map_measure.sh` runs the measurement of the [plan](2026-12-07-local-map-plan.md) (`map`, `pilot`, `route`, `node-static`, `yard`; `--print` shows the commands without running anything). `scripts/local_map_verdict.py` reads its output and judges the four lines of the rule. Nothing is measured yet, and no pass line changes.
 - **Decisions**:
   - Every ambiguity is read the stricter way (the [pre-run comment](https://github.com/atinfinity/glim_localization/issues/229#issuecomment-7480478117)): 25.0 % passes and one point more fails (integers, `4 * option 1 <= today`); VmHWM is compared in kB with no tolerance, on the harness and on the real node; p95 is the nearest rank, the higher value; the 5 % of line 3 is exact decimal arithmetic.
-  - Exit 0 pass, 1 fail, 3 invalid. A missing run, a wrong arm or map, a backlog drop, LOST, a harness failure, a frame without a status or a drain timeout is invalid, and invalid beats fail.
+  - Exit 0 pass, 1 fail, 3 invalid. A missing run, a run without an ok host check (below), a wrong arm or map, a backlog drop, LOST, a harness failure, a frame without a status or a drain timeout is invalid, and invalid beats fail.
   - A lost message is invalid, since it would bias line 1 and line 4 toward a pass: per route run the viewer must hold exactly one `~/map` message of run.json `published_map_points` points when `publish_map` is on (none when off), and exactly `build_count` `~/local_map` messages, which must also be the rows of `builds.csv`. Arm `false` publishes nothing, so its header-only `messages.csv` is a valid run. The run settings (`values`: `publish_map`, `map_cloud_voxel`, `publish_local_map`) must be those of the arm and the route the fixed one (`duration_s` 460, `stand_s` 60, `pose_count` 4601).
   - Line 4 "each message: at most 5 MB" is read the stricter way: every message of the option 1 runs, the `~/map` message (predicted 3-4 MB) as well as each `~/local_map` message.
+  - Line 1 counts the points held as the `~/map` message plus the largest `~/local_map` message of the run, whatever order they arrived in. A running sum of the newest of each would miss local clouds that arrive before the map.
+  - node-static: the viewer beside the node (`node_static/<arm>_<i>/view/messages.csv`) must hold exactly one `~/map` message in the `today` and `opt1` runs and none in `false`; otherwise the run is invalid.
   - Yard: run.json `cell` must be the arm of the directory, and a B run whose viewer got no `~/local_map` message is invalid (no subscriber is proven, no local cloud was built).
-  - node-static measures only after the node logged `active: waiting for ...` (the line of `on_activate`); `published ~/map` comes at configure, before an activation that may fail. Without it within 10 minutes the run fails and writes no `result.json`. On any failure the script stops the viewer, the node and its launch by pid (TERM, then up to 30 s).
+  - node-static measures only after the node logged `active: waiting for ...` (the line of `on_activate`); `published ~/map` comes at configure, before an activation that may fail. Without it within 10 minutes the run fails and writes no `result.json`. On any failure the script stops the viewer, the node and its launch by pid: TERM, up to 30 s, then KILL, so it never waits for ever. Before the node pid is known, the node is found as a child of the launch (`pgrep -P`, which works because `ros2 launch` starts the node directly), so no node is left behind. A node that needed KILL gives no result.
   - Each route and node-static run gets a copy of the whole shipped config tree and uses its `r2`, since the R2 `config.json` reads its odometry and sensor files from `../r1`; a copy of `r2` alone would not load.
   - The restamped yard bag is kept per recording name (`<root>/yard_bags/<name>`), so a new recording is never replaced by an old one. A repeated run: move the bad directory to `<arm>_<i>.invalid-<k>`; the verdict lists it and does not read it.
   - The 5 GB switch is `pilot.json`: either VmHWM above 5 000 000 000 bytes (kB times 1024) means the 5 M / 700 m map; the verdict recomputes it and takes a run on another map as invalid.
   - `r2_queue_run.sh` does not work on the sim bag as is: its defaults are `/points`, `/imu` and `/initialpose`, and the recording's log time is wall time, not the header stamp. `yard` restamps the bag with `sim/scripts/restamp_bag.py`, then passes the sim topics, the benchmark's `bench_play_qos.yaml`, `--bound 0` (the shipped `max_queued_frames`) and the config of `ros_config.py`, which holds the initial pose. `bench_run.sh` is not changed.
-  - The session checks of `bench_session.sh` run before every measured run. The load check runs in the script. Every measured run is inside the dev container, where docker is absent, so the script cannot check containers there and says so before each run. The host-side driver of the session checks `docker ps` (only the measurement container) and the load before and after every run, as in the benchmark sessions.
-- **Verification**: `scripts/tests/test_local_map_verdict.py` on synthetic run directories; `shellcheck` on the script. Not run: the map build, the pilot, the harness, the node and Gazebo.
+  - The script is a host driver. On the host, `map`, `pilot`, `route`, `node-static` and `yard <name>` start every single run in its own container: each map, each pilot run, each arm and repetition, and the yard bag restamp. They use `LOCAL_MAP_DOCKER_RUN`, a command prefix that defaults to `scripts/docker_run.sh`, and call `local_map_measure.sh one ...` inside. `LOCAL_MAP_ROOT` is a path relative to the repository, since the container sees only the repository.
+  - Around each container the host runs the benchmark's own session checks from `scripts/bench_session.sh`, sourced and not copied:
+    - before the run: `bench_foreign`, `bench_wait_load` and `bench_foreign` again;
+    - after the run: `bench_foreign` and `bench_wait_load`.
+  - The defaults are no expected container (`LOCAL_MAP_EXPECTED_CONTAINERS`), a load limit of 1.0 and a wait of 300 s. A load that cannot be read is never a quiet host. On a host without `/proc/loadavg`, `BENCH_LOADAVG` names the file.
+  - The load and the containers are logged before and after each run. Each run directory gets `host_check.json`, with the before and after readings, `ok` and the run's exit code.
+  - When a check fails:
+    - foreign or missing containers, or a high load, before a run: the run is not started and the session stops (exit 6 or 8);
+    - foreign or missing containers after a run: `ok` is false and the session stops (6);
+    - a high load after a run: the run is kept and the session stops (8).
+  - The verdict requires `host_check.json` with `ok` true and run exit 0 in every route, node-static and yard run; otherwise the run is invalid.
+  - Inside the container, `one` refuses to start (exit 2) unless the host driver set `LOCAL_MAP_HOST_CHECKED=1`, and it reads the load once more right before the measured part. The host subcommands refuse to run inside the container. `yard record` runs on the host as before.
+- **Verification**:
+  - `scripts/tests/test_local_map_verdict.py` on synthetic run directories, including two local clouds before the map, the node-static `~/map` count, and a missing or failed host check.
+  - `shellcheck -x` on the script.
+  - The host driver, with a stub `docker` and a stub `LOCAL_MAP_DOCKER_RUN`. These cases were checked:
+    - one container call per run, with the logged lines and `host_check.json`;
+    - a foreign container before a run (exit 6, not started) and after a run (exit 6, `ok` false);
+    - a high load and an unreadable load (exit 8, not started);
+    - a failed run (its exit code, recorded);
+    - `one` without `LOCAL_MAP_HOST_CHECKED` (exit 2);
+    - a host subcommand inside the container (exit 2);
+    - an absolute root (exit 2).
+  - `stop_node` against a launch whose child ignores TERM: the child is found with `pgrep -P` and killed after 30 s. Not run: the map build, the pilot, the harness, the node and Gazebo.
 - **Open**: the harness is [4a](2026-12-07-local-map-plan.md); its options, the run.json keys (`values`, `route`, `published_map_points`, `build_count`) and the stop of `view` (rclcpp's handler covers SIGTERM, and `view` writes `messages.csv` on exit) match it. Headless recording time of the yard and the load time of map M are not verified.
