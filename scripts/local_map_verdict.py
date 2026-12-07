@@ -13,11 +13,15 @@ Any other directory of these (<arm>_<i>.invalid-<k>) is listed, not read.
   2. VmHWM [kB], median of 3, option 1 not above today: on the harness and on the node (no tolerance).
   3. processing_time of the yard from 2 s after the first status: per run median and p95 (nearest rank); per arm the median of
      the 3 runs. B minus A at most max(5 % of A, the range of the 3 runs of A), for both.
-  4. Build time (query start to publish start) of the pooled option 1 builds, p95 at most 200 ms; every ~/local_map message at most
-     5 000 000 serialized bytes.
+  4. Build time (query start to publish start) of the pooled option 1 builds, p95 at most 200 ms; every message of the option 1 runs
+     (~/local_map and ~/map) at most 5 000 000 serialized bytes.
 Invalid: a missing run or file, an arm or map that is not the expected one (the 5 GB switch of pilot.json: either VmHWM above
-5 000 000 000 bytes means the fallback map), a yard run with a backlog drop, LOST, a harness failure, no scan played, a frame
-without a status (statuses of frames, resets left out, differ from scans_played) or a drain timeout.
+5 000 000 000 bytes means the fallback map), a route run whose settings (run.json values) are not those of its arm or whose route
+is not the fixed one (460 s, 60 s standing, 4601 poses), a lost message (the viewer must hold exactly one ~/map message, of
+published_map_points points, when publish_map is on and none when it is off, and exactly build_count ~/local_map messages, the
+rows of builds.csv), a yard run whose cell is not its arm, a B run whose viewer got no ~/local_map message, a yard run with a
+backlog drop, LOST, a harness failure, no scan played, a frame without a status (statuses of frames, resets left out, differ from
+scans_played) or a drain timeout. An empty messages.csv (header only) is valid where the arm publishes nothing.
 """
 import csv
 import json
@@ -28,6 +32,14 @@ import statistics
 import sys
 from fractions import Fraction
 
+# The localization_ros keys of each arm (as local_map_measure.sh sets them) and the fixed route of the harness
+SETTINGS = {
+    "false": {"publish_map": False, "publish_local_map": False},
+    "today": {"publish_map": True, "map_cloud_voxel": 0.5, "publish_local_map": False},
+    "opt1": {"publish_map": True, "map_cloud_voxel": 2.0, "publish_local_map": True},
+    "opt2": {"publish_map": False, "publish_local_map": True},
+}
+ROUTE = {"duration_s": 460, "stand_s": 60, "pose_count": 4601}
 ARMS = {"route": ("false", "today", "opt1", "opt2"), "node_static": ("false", "today", "opt1"), "yard": ("A", "B", "C")}
 REPS = (1, 2, 3)
 LIMIT_BYTES = 5_000_000_000  # the 5 GB switch, in bytes
@@ -48,18 +60,22 @@ def load_json(path):
         raise Invalid(f"{path}: {e}")
 
 
-def load_csv(path, columns):
+def load_csv(path, columns, empty_ok=False):
+    """The rows of a CSV file with these columns; a file with the header and no row is valid only with empty_ok."""
     try:
         with open(path, newline="") as f:
-            rows = list(csv.DictReader(f))
+            reader = csv.DictReader(f)
+            rows = list(reader)
+            header = reader.fieldnames or []
     except OSError as e:
         raise Invalid(f"{path}: {e}")
-    if not rows or not set(columns) <= set(rows[0]):
-        raise Invalid(f"{path}: no rows or the columns {columns} are missing")
-    try:
-        return [{c: r[c] for c in columns} for r in rows]
-    except KeyError:
+    if not set(columns) <= set(header):
+        raise Invalid(f"{path}: the columns {columns} are missing")
+    if not rows and not empty_ok:
+        raise Invalid(f"{path}: no rows")
+    if any(r[c] is None for r in rows for c in columns):
         raise Invalid(f"{path}: a short row")
+    return [{c: r[c] for c in columns} for r in rows]
 
 
 def number(value, what, integer=False):
@@ -95,6 +111,48 @@ def check_run(info, arm, label, path):
     return number(info.get("vm_hwm_kb"), path + " vm_hwm_kb", True)
 
 
+def check_route_run(info, arm, path):
+    """The settings and the route of a harness run are those of its arm and of the fixed route."""
+    values = info.get("values")
+    if not isinstance(values, dict):
+        raise Invalid(f"{path}: run.json has no values")
+    for key, want in SETTINGS[arm].items():
+        got = values.get(key)
+        if isinstance(want, bool):
+            ok = got in (0, 1) and bool(got) == want  # the harness writes 1 or 0 (also true or false)
+        else:
+            ok = isinstance(got, (int, float)) and not isinstance(got, bool) and got == want
+        if not ok:
+            raise Invalid(f"{path}: {key} is {got!r}, the arm {arm} sets {want!r}")
+    route = info.get("route") or {}
+    got = {"duration_s": route.get("duration_s"), "stand_s": route.get("stand_s"), "pose_count": info.get("pose_count")}
+    if any(number(got[k], f"{path} {k}") != v for k, v in ROUTE.items()):
+        raise Invalid(f"{path}: route {got}, the fixed route is {ROUTE}")
+
+
+def topic_kind(path, topic):
+    if topic.endswith("/local_map"):
+        return "local_map"
+    if topic.endswith("/map"):
+        return "map"
+    raise Invalid(f"{path}: unknown topic {topic!r}")
+
+
+def check_complete(info, rows, builds, path):
+    """No message is lost: every message the harness published (run.json, builds.csv) is in the viewer's messages.csv."""
+    maps = [number(r["points"], "points", True) for r in rows if topic_kind(path, r["topic"]) == "map"]
+    locals_ = sum(topic_kind(path, r["topic"]) == "local_map" for r in rows)
+    published = number(info.get("published_map_points"), path + " published_map_points", True)
+    count = number(info.get("build_count"), path + " build_count", True)
+    if info["values"].get("publish_map"):
+        if maps != [published] or published <= 0:
+            raise Invalid(f"{path}: the viewer got ~/map messages of {maps} points, the harness published one of {published}")
+    elif maps or published != 0:
+        raise Invalid(f"{path}: publish_map is off, yet ~/map messages {maps} (published {published})")
+    if count != len(builds) or locals_ != count:
+        raise Invalid(f"{path}: {locals_} ~/local_map messages at the viewer, build_count {count}, {len(builds)} rows in builds.csv")
+
+
 def exact(value):
     """A decimal as written in the file, so that 5 % is compared without rounding."""
     number(value, "processing_time")
@@ -106,24 +164,30 @@ def percentile95(values):
     return ordered[math.ceil(0.95 * len(ordered)) - 1]  # nearest rank, the higher value
 
 
-def held_max(path):
+def load_messages(path):
+    """The viewer's messages.csv; header only is valid (an arm that publishes nothing)."""
+    return load_csv(path, ("recv_ns", "topic", "points", "serialized_bytes"), empty_ok=True)
+
+
+def held_max(path, rows):
     """Largest number of points held at once: the newest ~/map message plus the newest ~/local_map message."""
-    rows = load_csv(path, ("recv_ns", "topic", "points", "serialized_bytes"))
-    newest, best, sizes = {"map": 0, "local_map": 0}, 0, []
+    """Also the serialized sizes of the ~/local_map messages and of every message (~/map too)."""
+    newest, best, local_sizes, sizes = {"map": 0, "local_map": 0}, 0, [], []
     for r in sorted(rows, key=lambda r: number(r["recv_ns"], "recv_ns", True)):
-        kind = "local_map" if r["topic"].endswith("/local_map") else "map" if r["topic"].endswith("/map") else None
-        if kind is None:
-            raise Invalid(f"{path}: unknown topic {r['topic']!r}")
+        kind = topic_kind(path, r["topic"])
         newest[kind] = number(r["points"], "points", True)
         best = max(best, newest["map"] + newest["local_map"])
+        sizes.append(number(r["serialized_bytes"], "serialized_bytes", True))
         if kind == "local_map":
-            sizes.append(number(r["serialized_bytes"], "serialized_bytes", True))
-    return best, sizes
+            local_sizes.append(sizes[-1])
+    return best, local_sizes, sizes
 
 
-def yard_run(path):
-    """(median, p95, frames, final state) of processing_time from SKIP_S after the first status; raises Invalid."""
+def yard_run(path, arm):
+    """(median, p95) of processing_time from SKIP_S after the first status; raises Invalid."""
     info = load_json(os.path.join(path, "run.json"))
+    if info.get("cell") != arm:
+        raise Invalid(f"{path}: cell is {info.get('cell')!r}, expected {arm}")
     rows = load_csv(os.path.join(path, "status.csv"), ("stamp", "state", "input_backlog_drops", "processing_time", "reset_count"))
     if info.get("harness_failed") is not False or number(info.get("scans_played"), path + " scans_played", True) <= 0:
         raise Invalid(f"{path}: harness failed or no scan played")
@@ -158,25 +222,34 @@ def judge(root):
     vm = {"route": {}, "node": {}}
     held, builds = {}, []
     for arm, dirs in route.items():
-        vm["route"][arm] = [check_run(load_json(os.path.join(d, "run.json")), arm, label, d) for d in dirs]
-        held[arm] = [held_max(os.path.join(d, "messages.csv")) for d in dirs]
-    for d in route["opt1"]:
-        rows = load_csv(os.path.join(d, "builds.csv"), ("query_start_ns", "publish_start_ns", "publish_end_ns"))
-        for r in rows:
-            q, s, e = (number(r[k], k, True) for k in ("query_start_ns", "publish_start_ns", "publish_end_ns"))
-            if not q <= s <= e:
-                raise Invalid(f"{d}/builds.csv: times out of order")
-            builds.append(s - q)
+        vm["route"][arm], held[arm] = [], []
+        for d in dirs:
+            info = load_json(os.path.join(d, "run.json"))
+            vm["route"][arm].append(check_run(info, arm, label, d))
+            check_route_run(info, arm, d)
+            rows = load_messages(os.path.join(d, "messages.csv"))
+            built = load_csv(os.path.join(d, "builds.csv"), ("query_start_ns", "publish_start_ns", "publish_end_ns"), empty_ok=True)
+            check_complete(info, rows, built, d)
+            held[arm].append(held_max(d, rows))
+            for r in built if arm == "opt1" else []:
+                q, s, e = (number(r[k], k, True) for k in ("query_start_ns", "publish_start_ns", "publish_end_ns"))
+                if not q <= s <= e:
+                    raise Invalid(f"{d}/builds.csv: times out of order")
+                builds.append(s - q)
     for arm in ARMS["node_static"]:
         for i in REPS:
             d = run_dir(root, "node_static", arm, i)
             vm["node"].setdefault(arm, []).append(check_run(load_json(os.path.join(d, "result.json")), arm, label, d))
-    yard = {a: [yard_run(run_dir(root, "yard", a, i)) for i in REPS] for a in ARMS["yard"]}
-    b_dirs = [run_dir(root, "yard", "B", i) for i in REPS]
-    published = [len(held_max(os.path.join(d, "view", "messages.csv"))[1]) for d in b_dirs]
+    yard = {a: [yard_run(run_dir(root, "yard", a, i), a) for i in REPS] for a in ARMS["yard"]}
+    published = []
+    for i in REPS:  # B is option 1 with a subscriber: a run without a single ~/local_map message did not measure it
+        path = os.path.join(run_dir(root, "yard", "B", i), "view", "messages.csv")
+        published.append(len(held_max(path, load_messages(path))[1]))
+        if published[-1] == 0:
+            raise Invalid(f"{path}: no ~/local_map message in a B run")
 
     # Line 1
-    top, bottom = max(h for h, _ in held["opt1"]), min(h for h, _ in held["today"])
+    top, bottom = max(h for h, *_ in held["opt1"]), min(h for h, *_ in held["today"])
     lines[1] = (4 * top <= bottom, f"held max opt1 {top} points, today min {bottom}: {top / bottom:.4f} (limit 0.25)")
     # Line 2, twice
     for key, text in (("route", "harness"), ("node", "node")):
@@ -192,8 +265,9 @@ def judge(root):
         texts.append(f"{name} A {float(per['A']):.6f} B {float(per['B']):.6f} C {float(per['C']):.6f} s, allowed +{float(allowed):.6f}")
     lines[3] = (result3, "; ".join(texts) + f"; clouds published in B: {published}")
     # Line 4
-    sizes = [s for _, group in held["opt1"] for s in group]
-    if not builds or not sizes:
+    # "Each message" read the stricter way: the option 1 ~/map message as well as every ~/local_map message
+    sizes = [s for _, _, group in held["opt1"] for s in group]
+    if not builds or not any(local for _, local, _ in held["opt1"]):
         raise Invalid("the option 1 runs have no build or no ~/local_map message")
     p95, big = percentile95(builds), max(sizes)
     lines[4] = (p95 <= BUILD_LIMIT_NS and big <= MESSAGE_LIMIT,
