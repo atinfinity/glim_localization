@@ -159,7 +159,8 @@ public:
   /// non-finite stamp, pose, velocity or angular velocity are dropped. A frame whose stamp is not
   /// newer than the last accepted one is dropped, unless an external reset came since. A stored
   /// frame is dropped if a newer frame or a reset status (frame_id < 0) comes before its status.
-  void on_frame(const FrameEstimate & frame);
+  /// @return false if the frame was dropped (non-finite values or a stale stamp), true if stored
+  bool on_frame(const FrameEstimate & frame);
 
   /// Publish ~/status and /diagnostics, and the pending frame if the status is for it (frame_id >=
   /// 0, the same stamp, and the same frame id unless the frame has none). A status of another

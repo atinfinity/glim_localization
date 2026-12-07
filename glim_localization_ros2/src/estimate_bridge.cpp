@@ -245,8 +245,10 @@ void EstimateBridge::add_frame(const glim::EstimationFrame & frame)
     return;
   }
   estimate.w_imu = gyro - frame.imu_bias.tail<3>();  // bias-corrected, in the IMU frame
-  publisher_->on_frame(estimate);
-  if (local_map_) {
+  const bool accepted = publisher_->on_frame(estimate);
+  // Only a frame the publisher kept (a dropped one has a stale stamp or a non-finite pose, which
+  // would freeze the trigger at a NaN position); a pending force waits for the next one
+  if (accepted && local_map_) {
     // Lock, copy, notify: the query and the build run on the worker. force: the first pose after a
     // reset (see add_status)
     local_map_->set_pose(frame.T_world_imu, force_local_map_);
