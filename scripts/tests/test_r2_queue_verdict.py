@@ -486,3 +486,49 @@ def test_a_failed_run_without_keys_never_raises(tmp_path):
 def test_harness_failed_run_is_replaced_by_its_rerun(tmp_path):
     build(tmp_path, {("B1", 2, 1): dict(extra=dict(harness_failed=True)), ("B1", 2, 2): {}})
     assert verdict(tmp_path)["lines"]["P1"]["pass"] is True
+
+
+# ---- clock guard: a pose_age outside [0, AGE_CLOCK_MAX_S] means two time bases ------------------------
+def guarded(tmp_path, age_fn, cell="BL"):
+    build(tmp_path, {(cell, 2, 1): dict(age_fn=age_fn)})
+    return verdict(tmp_path)
+
+
+@pytest.mark.parametrize("bad", [1.66e9, -1.66e9, 1e6 + 1, -1e-6])
+def test_clock_guard_is_undetermined_before_any_line(tmp_path, bad):
+    v = guarded(tmp_path, lambda i: bad if i == 7 else 1.0)
+    assert v["overall"] == "undetermined"
+    assert v["undetermined_reasons"] == ["clock_mismatch"]  # no other reason: the guard came first
+    assert v["lines"] == {} and v["guards"] == {}  # P2 and G-load read no age
+
+
+@pytest.mark.parametrize("cell", ["U1", "UL"])
+def test_clock_guard_reads_every_cell(tmp_path, cell):
+    v = guarded(tmp_path, lambda i: -1.66e9 if i == 7 else 1.0, cell=cell)
+    assert v["undetermined_reasons"] == ["clock_mismatch"] and v["lines"] == {}
+
+
+@pytest.mark.parametrize("edge", [0.0, 1e6])
+def test_clock_guard_limits_are_inclusive(tmp_path, edge):
+    v = guarded(tmp_path, lambda i: edge if i == 7 else 1.0)
+    assert "clock_mismatch" not in v["undetermined_reasons"]
+
+
+def test_clock_guard_ignores_nan(tmp_path):
+    v = guarded(tmp_path, lambda i: math.nan if i % 2 else 1.0)
+    assert "clock_mismatch" not in v["undetermined_reasons"] and v["overall"] == "pass"
+
+
+def test_clock_guard_of_the_260_shape_is_not_a_fail(tmp_path):
+    # a bag with sensor-time stamps: the age is the node clock minus a stamp, about -1.66e9 s in every row
+    ov = {(c, i, 1): dict(age=-1.66e9) for c in ("U1", "B1", "UL", "BL") for i in (1, 2, 3)}
+    build(tmp_path, ov)
+    v = verdict(tmp_path)
+    assert v["overall"] == "undetermined" and v["undetermined_reasons"] == ["clock_mismatch"]
+    assert v["overall"] != "fail"
+
+
+def test_clock_guard_reads_valid_runs_only(tmp_path):
+    # a void attempt with a bad age does not trigger it; the valid rerun does not either
+    build(tmp_path, {("BL", 2, 1): dict(played=10, age=-1.66e9), ("BL", 2, 2): {}})
+    assert verdict(tmp_path)["overall"] == "pass"

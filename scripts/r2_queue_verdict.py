@@ -31,6 +31,9 @@ Choices the rule text must state:
   - Only finite pose_age values are judged (P2, G-load, reported ages, predictions). A P2 window without a
     finite age fails P2. G-load takes the median of the finite ages among the last 10 statuses (fewer if there
     are fewer); with none it fails.
+  - Clock guard: a finite pose_age below 0 or above AGE_CLOCK_MAX_S (exactly 0 and exactly the limit pass) in any
+    valid run means the age mixes two time bases (header stamp against the node clock). The result is
+    undetermined with the reason clock_mismatch, decided before P2 and G-load read an age. NaN is ignored.
   - A run with no status or no pose is a valid run; it fails the lines it cannot meet (no status:
     no drop count and no final state). It is not void.
   - P2 "from 3 s on" counts from the first pose stamp of the run, as the reference comparison does. No pose: P2 fails.
@@ -66,6 +69,7 @@ P3_TRANS_M = 0.10
 P3_ROT_DEG = 1.0
 CELLS = {"U1": (0, 1.0), "B1": (5, 1.0), "UL": (0, 4.0), "BL": (5, 4.0),
          "UL8": (0, FALLBACK_RATE), "BL8": (5, FALLBACK_RATE)}
+AGE_CLOCK_MAX_S = 1e6           # a finite pose_age of a valid run outside [0, this] means two time bases: undetermined
 # reported only (the predictions), never judged
 PRED_B1_AGE_MAX_S = 0.2
 PRED_UL_FINAL_AGE_S = (5.0, 25.0)
@@ -249,6 +253,13 @@ def build_verdict(runs):
         if not cells[name]["complete"]:
             reasons.append(f"cell_{name}_without_{RUNS_PER_CELL}_valid_runs")
         return cells[name]["complete"]
+
+    # clock guard: before any age is read by G-load or P2
+    if any(not 0.0 <= a <= AGE_CLOCK_MAX_S for c in cells.values() for r in c["valid"].values() for a in finite(s["age"] for s in r["status"])):
+        for c in cells.values():
+            c["valid"] = sorted(c["valid"])
+        return {"overall": "undetermined", "undetermined_reasons": ["clock_mismatch"], "guards": {}, "lines": {},
+                "cells": cells, "bl_cell": "BL", "reported": {}}
 
     # guards; G-load and its fallback are decided from UL alone
     guards = {}

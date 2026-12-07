@@ -169,3 +169,49 @@ def test_wheel_odom_round_trip(tmp_path):
     for row, (_, msg) in zip(rows, messages):
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
         assert [float(x) for x in row.split(",")[1:]] == [v.x, v.y, v.z, w.x, w.y, w.z]
+
+
+@pytest.mark.parametrize("offset_s", [1.0e9, -1.0e9])
+def test_log_time_offset_shifts_log_times_not_stamps(tmp_path, offset_s):
+    dataset, stamps = make_dataset(tmp_path)
+    bag = tmp_path / "bag"
+    args = [str(dataset), "--out", str(bag), "--log-time-offset", str(offset_s), "--initial-pose", "0", "--wheel-odom"]
+    assert replay_to_bag.main(args) == 0
+    shift = int(offset_s * 1e9)
+    messages = read_messages(bag)
+    assert sorted(messages) == ["/imu", "/initialpose", "/points", "/wheel_odom"]
+    for topic, series in messages.items():
+        assert series
+        for ns, msg in series:
+            stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+            assert ns == stamp + shift, topic  # the stamp is the unshifted time
+    assert [m.header.stamp.sec * 10**9 + m.header.stamp.nanosec for _, m in messages["/points"]] == stamps
+    assert [ns for ns, _ in messages["/points"]] == [s + shift for s in stamps]
+
+
+def test_log_time_offset_default_is_zero(tmp_path):
+    dataset, stamps = make_dataset(tmp_path)
+    bag = tmp_path / "bag"
+    assert replay_to_bag.main([str(dataset), "--out", str(bag)]) == 0
+    assert [ns for ns, _ in read_messages(bag)["/points"]] == stamps
+
+
+def test_log_time_offset_sub_second_is_rounded_to_ns(tmp_path):
+    dataset, stamps = make_dataset(tmp_path)
+    bag = tmp_path / "bag"
+    assert replay_to_bag.main([str(dataset), "--out", str(bag), "--log-time-offset", "0.5"]) == 0
+    assert [ns for ns, _ in read_messages(bag)["/points"]] == [s + 500_000_000 for s in stamps]
+
+
+@pytest.mark.parametrize("offset", ["nan", "inf"])
+def test_log_time_offset_must_be_finite(tmp_path, offset):
+    dataset, _ = make_dataset(tmp_path)
+    assert replay_to_bag.main([str(dataset), "--out", str(tmp_path / "bag"), "--log-time-offset", offset]) == 2
+    assert not (tmp_path / "bag").exists()
+
+
+def test_log_time_offset_below_zero_is_rejected(tmp_path):
+    dataset, stamps = make_dataset(tmp_path)
+    offset = -(stamps[0] / 1e9 + 1.0)
+    assert replay_to_bag.main([str(dataset), "--out", str(tmp_path / "bag"), "--log-time-offset", str(offset)]) == 1
+    assert not (tmp_path / "bag").exists()

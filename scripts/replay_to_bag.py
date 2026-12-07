@@ -16,6 +16,9 @@ ground truth (traj_gt.txt) so that glim_rosbag can start the localization withou
     the twist of the IMU frame taken from traj_gt.txt by central differences (one-sided at the ends). It is the
     input of a wheel odometry config with the identity wheel_odom_T_imu_base. The pose is the ground truth.
 
+--log-time-offset SECONDS  adds the constant to the log (receive) time of every message and leaves the header stamps
+    as they are, to make a bag whose log times and stamps are in different time bases. The default is 0.
+
 The bag writer is write_bag from scripts/tests/test_bag_to_replay.py, which the bag_to_replay tests use.
 Only synthetic datasets are meant to go through this tool.
 
@@ -24,6 +27,7 @@ Exit codes: 0 ok, 1 conversion failed, 2 bad arguments.
 import argparse
 import csv
 import json
+import math
 import os
 import sys
 
@@ -209,8 +213,13 @@ def main(argv=None):
     parser.add_argument("--initial-pose", action="append", default=[], type=parse_initial_pose, metavar="T[:dx,dy,dz,yaw_deg]")
     parser.add_argument("--drop-imu", action="append", default=[], type=parse_drop_imu, metavar="START:DURATION")
     parser.add_argument("--wheel-odom", action="store_true", help=f"also write {WHEEL_TOPIC} from the ground truth")
+    parser.add_argument("--log-time-offset", type=float, default=0.0, metavar="SECONDS",
+                        help="add this to the log time of every message; the header stamps stay")
     args = parser.parse_args(argv)
 
+    if not math.isfinite(args.log_time_offset):
+        print("error: --log-time-offset must be finite", file=sys.stderr)
+        return 2
     if os.path.exists(args.out):
         print(f"error: {args.out} already exists", file=sys.stderr)
         return 2
@@ -232,6 +241,16 @@ def main(argv=None):
         return 1
 
     plugin = StoragePlugin.SQLITE3 if args.storage == "sqlite3" else StoragePlugin.MCAP
+    shift = int(round(args.log_time_offset * 1e9))
+    if shift:
+        clouds = [(ns + shift, m) for ns, m in clouds]
+        imus = [(ns + shift, m) for ns, m in imus]
+        extra = [(t, ty, ns + shift, m) for t, ty, ns, m in extra]
+        wheel = [(t, ty, ns + shift, m) for t, ty, ns, m in wheel]
+        first = min([ns for ns, _ in clouds + imus] + [ns for _, _, ns, _ in extra + wheel])
+        if first < 0:
+            print(f"error: --log-time-offset {args.log_time_offset} gives a log time below 0", file=sys.stderr)
+            return 1
     bag_tools.write_bag(args.out, clouds, imus, plugin, extra + wheel)
     print(
         f"wrote {len(clouds)} frames, {len(imus)} IMU samples ({num_imus - len(imus)} dropped), {len(extra)} initial poses"
