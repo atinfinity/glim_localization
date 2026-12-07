@@ -21,6 +21,7 @@ import launch_testing
 import launch_testing.actions
 import launch_testing.asserts
 import launch_testing.markers
+from lifecycle_msgs.msg import Transition
 import pytest
 import rclpy
 
@@ -63,6 +64,22 @@ class TestLaunchR2LocalMap(unittest.TestCase):
         client.play_and_wait(
             r2_helpers.require_env('GLIM_R1_BAG'), r2_helpers.BAG_TOPICS,
             node_matched=r2_helpers.wait_for_node_matched(proc_output))
+        launch_file_helpers.check_local_map(
+            self, launch_file_helpers.wait_for_local_map(client.node, received))
+
+        # Deactivate: the worker stops. A subscriber that joins now would make a running worker
+        # republish its last cloud; a stopped one sends nothing
+        self.assertTrue(client.transition(Transition.TRANSITION_DEACTIVATE))
+        del received[:]
+        late = launch_file_helpers.subscribe_local_map(client.node, TOPIC)
+        client.spin_for(2.0)
+        self.assertEqual(len(late), 0, '~/local_map published after deactivate')
+        self.assertEqual(len(received), 0, '~/local_map published after deactivate')
+
+        # Activate again: a new run, and a cloud again
+        self.assertTrue(client.transition(Transition.TRANSITION_ACTIVATE))
+        client.wait_for_subscribers(['/imu', '/points', '/initialpose'])
+        client.play_to_end(r2_helpers.require_env('GLIM_R1_BAG'), r2_helpers.BAG_TOPICS)
         launch_file_helpers.check_local_map(
             self, launch_file_helpers.wait_for_local_map(client.node, received))
 
