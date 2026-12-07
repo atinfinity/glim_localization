@@ -6,20 +6,23 @@
 Exit 0: all four lines pass. 1: a line fails. 3: a run is missing or invalid (the verdict is not given, never a pass). Standard
 library only. Every comparison is the stricter reading fixed on the issue; no number is rounded before it is compared.
 Layout of <root>: pilot.json; route/<arm>_<i>/{run.json,builds.csv,messages.csv} for arm false, today, opt1, opt2;
-node_static/<arm>_<i>/result.json for false, today, opt1; yard/<arm>_<i>/{status.csv,run.json} for A, B, C (B: view/messages.csv); i = 1..3.
+node_static/<arm>_<i>/{result.json,view/messages.csv} for false, today, opt1; yard/<arm>_<i>/{status.csv,run.json} for A, B, C
+(B: view/messages.csv); i = 1..3; each of these run directories also host_check.json (the host driver's container and load check).
 Any other directory of these (<arm>_<i>.invalid-<k>) is listed, not read.
-  1. Held points (newest ~/map message + newest ~/local_map message), the largest of the three option 1 runs times 4 at most the
-     smallest of the three today runs (at most 25 %, integers).
+  1. Held points (the ~/map message + the largest ~/local_map message of the run, whatever order they arrived in), the largest of
+     the three option 1 runs times 4 at most the smallest of the three today runs (at most 25 %, integers).
   2. VmHWM [kB], median of 3, option 1 not above today: on the harness and on the node (no tolerance).
   3. processing_time of the yard from 2 s after the first status: per run median and p95 (nearest rank); per arm the median of
      the 3 runs. B minus A at most max(5 % of A, the range of the 3 runs of A), for both.
   4. Build time (query start to publish start) of the pooled option 1 builds, p95 at most 200 ms; every message of the option 1 runs
      (~/local_map and ~/map) at most 5 000 000 serialized bytes.
-Invalid: a missing run or file, an arm or map that is not the expected one (the 5 GB switch of pilot.json: either VmHWM above
+Invalid: a missing run or file, a run without host_check.json or whose host check is not ok (a foreign or missing container
+after it) or whose run exit is not 0, an arm or map that is not the expected one (the 5 GB switch of pilot.json: either VmHWM above
 5 000 000 000 bytes means the fallback map), a route run whose settings (run.json values) are not those of its arm or whose route
 is not the fixed one (460 s, 60 s standing, 4601 poses), a lost message (the viewer must hold exactly one ~/map message, of
 published_map_points points, when publish_map is on and none when it is off, and exactly build_count ~/local_map messages, the
-rows of builds.csv), a yard run whose cell is not its arm, a B run whose viewer got no ~/local_map message, a yard run with a
+rows of builds.csv), a node-static run whose viewer did not get exactly one ~/map message (today, option 1) or got any
+(false), a yard run whose cell is not its arm, a B run whose viewer got no ~/local_map message, a yard run with a
 backlog drop, LOST, a harness failure, no scan played, a frame without a status (statuses of frames, resets left out, differ from
 scans_played) or a drain timeout. An empty messages.csv (header only) is valid where the arm publishes nothing.
 """
@@ -101,6 +104,9 @@ def run_dir(root, kind, arm, rep):
     path = os.path.join(root, kind, f"{arm}_{rep}")
     if not os.path.isdir(path):
         raise Invalid(f"{path} is missing")
+    check = load_json(os.path.join(path, "host_check.json"))
+    if check.get("ok") is not True or check.get("run_exit") != 0:
+        raise Invalid(f"{path}: the host check is {check.get('ok')!r}, run exit {check.get('run_exit')!r}: not a measured run")
     return path
 
 
@@ -170,17 +176,16 @@ def load_messages(path):
 
 
 def held_max(path, rows):
-    """Largest number of points held at once: the newest ~/map message plus the newest ~/local_map message."""
-    """Also the serialized sizes of the ~/local_map messages and of every message (~/map too)."""
-    newest, best, local_sizes, sizes = {"map": 0, "local_map": 0}, 0, [], []
-    for r in sorted(rows, key=lambda r: number(r["recv_ns"], "recv_ns", True)):
+    """Points held at most, read the stricter way: the largest ~/map message plus the largest ~/local_map message, whatever order
+    they arrived in. Also the serialized sizes of the ~/local_map messages and of every message (~/map too)."""
+    largest, local_sizes, sizes = {"map": 0, "local_map": 0}, [], []
+    for r in rows:
         kind = topic_kind(path, r["topic"])
-        newest[kind] = number(r["points"], "points", True)
-        best = max(best, newest["map"] + newest["local_map"])
+        largest[kind] = max(largest[kind], number(r["points"], "points", True))
         sizes.append(number(r["serialized_bytes"], "serialized_bytes", True))
         if kind == "local_map":
             local_sizes.append(sizes[-1])
-    return best, local_sizes, sizes
+    return largest["map"] + largest["local_map"], local_sizes, sizes
 
 
 def yard_run(path, arm):
@@ -240,6 +245,11 @@ def judge(root):
         for i in REPS:
             d = run_dir(root, "node_static", arm, i)
             vm["node"].setdefault(arm, []).append(check_run(load_json(os.path.join(d, "result.json")), arm, label, d))
+            # The viewer beside the node: the one latched ~/map message of today and option 1 reached a subscriber, none for false
+            path = os.path.join(d, "view", "messages.csv")
+            maps = sum(topic_kind(path, r["topic"]) == "map" for r in load_messages(path))
+            if maps != (0 if arm == "false" else 1):
+                raise Invalid(f"{path}: {maps} ~/map messages, expected {0 if arm == 'false' else 1}")
     yard = {a: [yard_run(run_dir(root, "yard", a, i), a) for i in REPS] for a in ARMS["yard"]}
     published = []
     for i in REPS:  # B is option 1 with a subscriber: a run without a single ~/local_map message did not measure it

@@ -82,14 +82,24 @@ def build(root, hwm=None, a=(0.050, 0.060), b=(0.050, 0.060), held=None, builds=
         route_run(route("opt2"), "opt2", label, hwm["opt2"], None, [(5000, 60_000)] * 3)
     for arm in ("false", "today", "opt1"):
         for i in (1, 2, 3):
-            write_json(os.path.join(root, "node_static", f"{arm}_{i}", "result.json"), {"arm": arm, "map": label, "vm_hwm_kb": node[arm]})
+            d = os.path.join(root, "node_static", f"{arm}_{i}")
+            write_json(os.path.join(d, "result.json"), {"arm": arm, "map": label, "vm_hwm_kb": node[arm]})
+            messages(os.path.join(d, "view", "messages.csv"), None if arm == "false" else TODAY_POINTS)
     for i, (am, ap) in enumerate([a, a, a], 1):
         yard(os.path.join(root, "yard", f"A_{i}"), am, ap)
     for i in (1, 2, 3):
         yard(os.path.join(root, "yard", f"B_{i}"), *b)
         messages(os.path.join(root, "yard", f"B_{i}", "view", "messages.csv"), 10, [(10, 120)])
         yard(os.path.join(root, "yard", f"C_{i}"), 0.2, 0.3)
+    for kind in ("route", "node_static", "yard"):  # the host driver checked every run
+        for name in os.listdir(os.path.join(root, kind)):
+            host_check(os.path.join(root, kind, name))
     return root
+
+
+def host_check(d, ok=True, run_exit=0):
+    write_json(os.path.join(d, "host_check.json"), {"before": "load 0.1 0.1 0.1; containers []", "after": "load 0.1 0.1 0.1; containers []",
+                                                     "expected_containers": "", "ok": ok, "run_exit": run_exit})
 
 
 def verdict(root):
@@ -361,3 +371,43 @@ def test_a_b_run_without_a_local_map_message_is_invalid(tmp_path):
     messages(os.path.join(root, "yard", "B_3", "view", "messages.csv"), 10, [])
     code, out = verdict(root)
     assert code == 3 and "no ~/local_map message" in out, out
+
+
+def test_held_is_the_map_plus_the_largest_local_cloud_whatever_the_order(tmp_path):
+    # Two local clouds before the map: newest-map + newest-local would see 300 000 + 1; the stricter reading holds the largest
+    root = build(str(tmp_path))
+    d = os.path.join(root, "route", "opt1_2")
+    route_run(d, "opt1", "M", 1300, OPT1_MAP, [(OPT1_LOCAL + 1, 1_000_000), (1, 12)], published_map_points=OPT1_MAP)
+    write_csv(os.path.join(d, "messages.csv"), ["recv_ns", "topic", "points", "serialized_bytes"],
+              [[1, "/glim_localization/local_map", OPT1_LOCAL + 1, 1_000_000], [2, "/glim_localization/local_map", 1, 12],
+               [3, "/glim_localization/map", OPT1_MAP, OPT1_MAP * 12]])
+    host_check(d)
+    code, out = verdict(root)
+    assert code == 1 and "line 1: FAIL" in out and "1000001 points" in out, out
+
+
+@pytest.mark.parametrize("arm,maps", [("today", 0), ("today", 2), ("opt1", 0), ("opt1", 2), ("false", 1)])
+def test_node_static_needs_exactly_one_map_message_at_its_viewer(tmp_path, arm, maps):
+    root = build(str(tmp_path))
+    path = os.path.join(root, "node_static", f"{arm}_2", "view", "messages.csv")
+    write_csv(path, ["recv_ns", "topic", "points", "serialized_bytes"], [[k, "/glim_localization/map", 10, 120] for k in range(maps)])
+    code, out = verdict(root)
+    assert code == 3 and "~/map messages" in out, out
+
+
+def test_node_static_without_its_viewer_output_is_invalid(tmp_path):
+    root = build(str(tmp_path))
+    os.remove(os.path.join(root, "node_static", "today_1", "view", "messages.csv"))
+    assert verdict(root)[0] == 3
+
+
+@pytest.mark.parametrize("kind,name,ok,run_exit", [("route", "opt1_1", False, 0), ("node_static", "today_3", True, 1),
+                                                    ("yard", "B_2", False, 0), ("route", "today_1", None, None)])
+def test_a_run_the_host_driver_did_not_pass_is_invalid(tmp_path, kind, name, ok, run_exit):
+    root = build(str(tmp_path))
+    d = os.path.join(root, kind, name)
+    if ok is None:
+        os.remove(os.path.join(d, "host_check.json"))
+    else:
+        host_check(d, ok, run_exit)
+    assert verdict(root)[0] == 3
