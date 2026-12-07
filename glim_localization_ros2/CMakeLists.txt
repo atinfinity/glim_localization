@@ -236,6 +236,10 @@ if(BUILD_TESTING)
   # GLIM's frames are late. It passed the bound in CI under ctest -j, and under CPU load the corrections lagged by up
   # to 1.9 s (docs/progress/2026-12-05-odometry-imu-live-serial.md). Run alone; the bound is not changed.
   set_tests_properties(test_test_r1_odometry_imu_live.py PROPERTIES RUN_SERIAL TRUE)
+  # R2 on sim time: the bag player sets /clock at wall-clock rate, so a frame processed late under ctest -j still
+  # lengthens the ~/odometry_imu horizon and delays odom->base. Both failed their bounds on amd64 CI under load
+  # (docs/progress/2026-12-08-r2-timing-tests-serial.md). Run alone; the bounds are not changed.
+  set_tests_properties(test_test_r2_odometry_imu.py test_test_r2_tf_consumer.py PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
