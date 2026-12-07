@@ -18,6 +18,8 @@
 # --init-offset: a wrong initial pose (a case of sim/scripts/bench_init.py, the same for every method). The run goes to
 # <out>/bench/offsets/<case>/<method>/run<run>, and init_ref.json records the pose the node was given. Not with a variant or
 # --gt, and refused (exit 2) beside runs without an offset, and the other way round.
+# SIM_BENCH_STAGE_TRACE=1 (glim methods): the node writes its stage trace to <run dir>/stages.csv
+# (GLIM_LOCALIZATION_STAGE_TRACE, scripts/stage_breakdown.py, docs/benchmark.md "Stage trace"). Unset: the commands are the same as without it.
 # Steps: start the node from the ground truth at the first frame, wait until it is active, start the
 # recorder, play the bag at 1x with --clock (the two sensor topics only), stop.
 set -eo pipefail
@@ -138,6 +140,9 @@ if [[ "${method}" == glim_gpu ]]; then
   done
   test -s "${dir}/gpu_samples.jsonl" \
     || { kill -TERM "${sampler}" 2> /dev/null || true; cat "${dir}/gpu_samples.log" >&2; echo "FAIL: the GPU sampler did not start" >&2; exit 1; }
+fi
+if [[ "${SIM_BENCH_STAGE_TRACE:-}" == 1 && "${method}" == glim* ]]; then
+  export GLIM_LOCALIZATION_STAGE_TRACE="${dir}/stages.csv"
 fi
 "${launch[@]}" > "${dir}/node.log" 2>&1 &
 launch_pid=$!
