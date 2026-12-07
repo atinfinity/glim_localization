@@ -20,12 +20,12 @@ Measurements and the history behind these items are in [PROGRESS.md](PROGRESS.md
 
 ## Open work
 
-Not done yet (open issues):
+Not done yet:
 
-- GPU follow-ups ([#23](https://github.com/atinfinity/glim_localization/issues/23)): real-data timing on the GPU and streaming tiles from disk. Tile prefetch and a GPU memory budget are done (synthetic data, [progress entry](progress/2026-11-25-gpu-tile-streaming.md)). The GPU module itself is in place ([CUDA variant](build.md#cuda-variant)).
-- Relocalizer ([#3](https://github.com/atinfinity/glim_localization/issues/3)): roll and pitch from gravity and height from the map for the yaw search. The candidate interface is delivered; the hint-bounded FPFH + RANSAC generator is not planned (scene gate failed, [entry](progress/2026-12-05-relocalizer-scene-gate.md)). Global relocalization without a given pose and accumulated scans are not planned. The yaw search around a given pose is in place ([Initial pose yaw search](ros2.md#initial-pose-yaw-search)).
+- GPU follow-ups: real-data timing on the GPU and streaming tiles from disk are not done. Tile prefetch and a GPU memory budget are done (synthetic data, [progress entry](progress/2026-11-25-gpu-tile-streaming.md)). The GPU module itself is in place ([CUDA variant](build.md#cuda-variant)).
+- Relocalizer, remainder: roll and pitch from gravity and height from the map for the yaw search are not done. The candidate interface is delivered; the hint-bounded FPFH + RANSAC generator is not planned (scene gate failed, [entry](progress/2026-12-05-relocalizer-scene-gate.md)). Global relocalization without a given pose and accumulated scans are not planned. The yaw search around a given pose is in place ([Initial pose yaw search](ros2.md#initial-pose-yaw-search)).
 - `map_compiler` follow-ups ([#12](https://github.com/atinfinity/glim_localization/issues/12)): streaming large clouds, per-tile covariance estimation, and tile selection by bounding box.
-- Evaluation on real data against an independent reference beyond two routes ([#5](https://github.com/atinfinity/glim_localization/issues/5), [InnerCity entry](progress/2026-12-07-odyssey-innercity.md)) and in simulation ([#9](https://github.com/atinfinity/glim_localization/issues/9)).
+- Evaluation on real data against an independent reference beyond two routes ([#5](https://github.com/atinfinity/glim_localization/issues/5), [InnerCity entry](progress/2026-12-07-odyssey-innercity.md)) and in simulation.
 
 ## Limitations
 
