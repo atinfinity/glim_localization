@@ -40,6 +40,7 @@
 
 #include "glim_localization/odometry/odometry_estimation_localization.hpp"
 #include "glim_localization_ros2/imu_rate_odometry.hpp"
+#include "glim_localization_ros2/stage_trace.hpp"
 
 namespace glim_localization_ros2
 {
@@ -80,6 +81,10 @@ struct LocalizationPublisherParams
   /// ReceiveTimes::take), for pose_age. Unset (R1), or an empty result, makes pose_age NaN. Called
   /// on the odometry thread, once per paired frame, so it must be thread-safe
   std::function<std::optional<int64_t>(double)> receive_time_ns;
+  /// The opt-in stage trace (R2 only, see StageTrace): the publisher marks the status, the pose and
+  /// the end of the publishing of each paired frame. Null (the default) means off: one branch per
+  /// frame
+  std::shared_ptr<StageTrace> stage_trace;
   /// Publish ~/aligned_points: the scan of each published frame in the map frame
   bool publish_aligned_points = true;
   /// Downsampling voxel of ~/aligned_points [m]: one point (the centroid) per voxel. 0 keeps every

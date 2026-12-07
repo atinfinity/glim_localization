@@ -29,7 +29,7 @@ endif()
 # LocalizationPublisher, EstimateBridge (glim::EstimationFrame to the publisher), MapPublisher (~/map) and
 # ImuRateOdometry (~/odometry_imu, odom->base at IMU rate), shared by R1 and R2
 add_library(localization_publisher SHARED src/localization_publisher.cpp src/estimate_bridge.cpp src/map_publisher.cpp
-  src/imu_rate_odometry.cpp)
+  src/imu_rate_odometry.cpp src/stage_trace.cpp)
 target_compile_options(localization_publisher PRIVATE -Wall -Wextra)
 target_include_directories(localization_publisher PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -147,6 +147,11 @@ if(BUILD_TESTING)
   ament_add_gtest(test_init_pose_lead test/test_init_pose_lead.cpp)
   target_link_libraries(test_init_pose_lead Eigen3::Eigen)
   target_include_directories(test_init_pose_lead PRIVATE include)
+
+  # The opt-in stage trace of the R2 node (#272). It uses no ROS graph, but links the publisher library
+  ament_add_ros_isolated_gtest(test_stage_trace test/test_stage_trace.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  target_link_libraries(test_stage_trace localization_publisher)
 
   # No ROS: the receipt times of the queued clouds (pose_age)
   ament_add_gtest(test_receive_times test/test_receive_times.cpp)

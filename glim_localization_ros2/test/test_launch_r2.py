@@ -15,11 +15,14 @@ map_path, use_sim_time and autostart; the node must reach active by itself, publ
 ~/map, and give ~/pose and TF while `ros2 bag play --clock` feeds it. Accuracy is covered by
 test_r2_node.py. Deadlines fail the test.
 """
+import csv
 import os
 import sys
+import tempfile
 import unittest
 
 import launch
+import launch.actions
 import launch_testing
 import launch_testing.actions
 import launch_testing.asserts
@@ -32,10 +35,16 @@ import launch_file_helpers  # noqa: E402, I100
 import r2_helpers  # noqa: E402
 
 
+# The opt-in stage trace (GLIM_LOCALIZATION_STAGE_TRACE) is on for this node; the other launch
+# tests run without it, so the node is unchanged there.
+STAGE_TRACE = os.path.join(tempfile.mkdtemp(prefix='stage_trace_'), 'stages.csv')
+
+
 @pytest.mark.launch_test
 @launch_testing.markers.keep_alive
 def generate_test_description():
     return launch.LaunchDescription([
+        launch.actions.SetEnvironmentVariable('GLIM_LOCALIZATION_STAGE_TRACE', STAGE_TRACE),
         launch_file_helpers.r2_launch(use_composition=False),
         launch_testing.actions.ReadyToTest(),
     ]), {}
@@ -63,3 +72,20 @@ class TestLaunchR2Shutdown(unittest.TestCase):
         # The launch shutdown ends the node with SIGINT; any other failure is an error
         launch_testing.asserts.assertExitCodes(
             proc_info, allowable_exit_codes=[launch_testing.asserts.EXIT_OK, -2, 130])
+
+    def test_stage_trace_written_at_stop(self):
+        # The CSV is written when the node stops: the frames with a pose have their marks in order
+        with open(STAGE_TRACE, newline='') as f:
+            rows = list(csv.DictReader(f))
+        self.assertGreater(len(rows), 10)
+        posed = [r for r in rows if r['t9_pose_ns']]
+        self.assertGreater(len(posed), 10)
+        for r in posed:
+            marks = [int(r[k]) for k in (
+                't1_in_ns', 't2_convert_ns', 't3_pre_ns', 't8_status_ns', 't9_pose_ns',
+                't11_last_ns')]
+            self.assertEqual(marks, sorted(marks), r)
+            # The odometry started processing_time before the status, not before the queueing
+            self.assertGreater(float(r['processing_time_s']), 0.0, r)
+            started = int(r['t8_status_ns']) - float(r['processing_time_s']) * 1e9
+            self.assertGreaterEqual(started, marks[2] - 1e6, r)
