@@ -14,6 +14,13 @@ Subcommands:
   cleanup  at the start of a run: remove leftover builds (.tmp-map_*), and put a displaced entry
            (.old-map_<label>-<pid>, left by an install that was interrupted between its two renames)
            back when its slot is empty, else remove it. A restored entry is checked like any other
+  adopt    give a valid entry a second key, so two binaries read one map (an A/B on OS1-128, #302):
+           copy it next to the new entry, seal the copy under the new key (a note names the source
+           key), check that it equals the source, then install it. The new entry must not exist yet;
+           its directory is created with the cache marker of smoke_os1_128.sh if it is new or empty
+  same     do two valid entries hold the same files with the same size and SHA-256 (cache_entry.json
+           left out)? Exit 0 and print the file count if they do; exit 1 and print the reason if not.
+           Run it before and after the A/B runs
 
 The key components are named, so `check` can say which input changed. Inputs:
   --input NAME=PATH   a file or a directory (hashed recursively: relative names, sizes, contents)
@@ -29,11 +36,23 @@ The key components are named, so `check` can say which input changed. Inputs:
                       so a module found only on an executable's DT_RUNPATH may still fail to load
   Only these inputs are hashed: a file named in a --value (for example in MAPPER_ARGS) is not.
 
-Exit codes: 0 ok, 1 invalid or mismatched entry (check) or failed validation (seal, install),
-2 bad arguments.
+Exit codes: 0 ok, 1 invalid or mismatched entry (check), entries that differ (same) or failed
+validation (seal, install, adopt), 2 bad arguments.
+
+A/B of two binaries on one map: run scripts/smoke_os1_128.sh once with each binary into its own out
+dir and SMOKE_CACHE_DIR (the second run rebuilds the maps; its out dir keeps the key files
+cache_key_full.json, and cache_key_prefix.json when the dataset has a revisit, since only then is
+map_prefix built). Then, for each of those maps, make the second cache from the first one:
+  smoke_map_cache.py adopt --from <cache A>/map_<label> --key <out B>/cache_key_<label>.json \
+                           --entry <cache B2>/map_<label>
+and run the B runs with SMOKE_CACHE_DIR=<cache B2>. adopt takes the cache's lock, so it fails
+while a run uses <cache B2>. maps.tsv must say reused for both maps in every
+run, and `same --entry <cache A>/map_<label> --entry <cache B2>/map_<label>` must pass before and
+after the runs.
 """
 
 import argparse
+import fcntl
 import hashlib
 import json
 import math
@@ -45,6 +64,9 @@ import sys
 
 FORMAT = 1
 ENTRY_FILE = "cache_entry.json"
+# The marker of a cache directory of smoke_os1_128.sh, which refuses a non-empty cache directory without it
+CACHE_MARKER = ".smoke_os1_128_cache"
+CACHE_MARKER_TEXT = "map cache of scripts/smoke_os1_128.sh; remove it to drop every cached map\n"
 # The mapper's trajectory_coverage gate in smoke_os1_128.sh; a cached map must meet it too
 MIN_TRAJECTORY_COVERAGE = 0.95
 REQUIRED_FILES = ("mapper_summary.json", "traj_glim.txt")
@@ -421,6 +443,77 @@ def cleanup(cache_dir):
     return messages
 
 
+def own_key(entry):
+    """The key an entry was sealed with, from its cache_entry.json."""
+    meta = read_json(os.path.join(entry, ENTRY_FILE), f"{entry}/{ENTRY_FILE}")
+    if not isinstance(meta.get("key"), str) or not isinstance(meta.get("components"), dict):
+        raise CacheError(f"{entry}/{ENTRY_FILE} has no key")
+    return {"key": meta["key"], "components": meta["components"]}, meta
+
+
+def same(first, second):
+    """None and the file count when both entries are valid under their own keys and hold the same files, else the reason."""
+    manifests = []
+    for entry in (first, second):
+        try:
+            key, meta = own_key(entry)
+        except CacheError as error:
+            return f"{entry}: {error}", 0
+        reason = check(entry, key)
+        if reason:
+            return f"{entry}: {reason}", 0
+        manifests.append(meta["files"])
+    if manifests[0] != manifests[1]:
+        names = sorted(set(manifests[0]) | set(manifests[1]))
+        differ = [n for n in names if manifests[0].get(n) != manifests[1].get(n)]
+        return f"{len(differ)} files differ: {differ[:3]}", 0
+    return None, len(manifests[0])
+
+
+def adopt(source, key, entry):
+    """Install a copy of the valid entry `source` as `entry`, sealed under `key`."""
+    source, entry = os.path.abspath(source), os.path.abspath(entry)
+    if os.path.lexists(entry):
+        raise CacheError(f"{entry} exists; adopt never replaces an entry")
+    source_key, _ = own_key(source)
+    reason = check(source, source_key)
+    if reason:
+        raise CacheError(f"the source is not a valid entry: {reason}")
+    cache_dir = os.path.dirname(entry)
+    marker, lock = os.path.join(cache_dir, CACHE_MARKER), os.path.join(cache_dir, ".lock")
+    if os.path.islink(marker) or os.path.islink(lock):  # smoke_os1_128.sh refuses these too
+        raise CacheError(f"{marker} or {lock} is a symlink")
+    if os.path.isdir(cache_dir) and os.listdir(cache_dir) and not os.path.isfile(marker):
+        raise CacheError(f"{cache_dir} is not empty and is not a cache of smoke_os1_128.sh (no {CACHE_MARKER})")
+    os.makedirs(cache_dir, exist_ok=True)
+    with open(lock, "a") as lock_handle:  # the lock of smoke_os1_128.sh: no run reads or builds this cache meanwhile
+        try:
+            fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise CacheError(f"a smoke_os1_128.sh run holds {lock}") from error
+        if os.path.lexists(entry):  # again, under the lock
+            raise CacheError(f"{entry} exists; adopt never replaces an entry")
+        if not os.path.isfile(marker):  # a new cache directory, as smoke_os1_128.sh makes it
+            with open(marker, "w") as handle:
+                handle.write(CACHE_MARKER_TEXT)
+        copy_in(source, source_key, key, entry)
+
+
+def copy_in(source, source_key, key, entry):
+    """Copy, seal, compare and install; a failed copy is removed."""
+    build = os.path.join(os.path.dirname(entry), f".tmp-{os.path.basename(entry)}-adopt-{os.getpid()}")
+    try:
+        shutil.copytree(source, build, symlinks=True)  # its cache_entry.json is replaced by the seal
+        seal(build, key, {"notes": {"adopted_from": source_key["key"]}})
+        reason, _ = same(source, build)
+        if reason:
+            raise CacheError(f"the copy differs from the source: {reason}")
+        install(build, entry)
+    finally:
+        if os.path.lexists(build):
+            remove(build)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -442,6 +535,12 @@ def main(argv=None):
     p_install.add_argument("--entry", required=True)
     p_cleanup = sub.add_parser("cleanup")
     p_cleanup.add_argument("--cache", required=True)
+    p_adopt = sub.add_parser("adopt")
+    p_adopt.add_argument("--from", dest="source", required=True)
+    p_adopt.add_argument("--key", required=True)
+    p_adopt.add_argument("--entry", required=True)
+    p_same = sub.add_parser("same")
+    p_same.add_argument("--entry", action="append", required=True)
     args = parser.parse_args(argv)
 
     try:
@@ -470,6 +569,19 @@ def main(argv=None):
         if args.command == "cleanup":
             for message in cleanup(args.cache):
                 print(f"cache: {message}")
+            return 0
+        if args.command == "adopt":
+            adopt(args.source, read_json(args.key, "the key file"), args.entry)
+            print(f"adopted {args.source} as {args.entry}")
+            return 0
+        if args.command == "same":
+            if len(args.entry) != 2:
+                parser.error("same needs --entry twice")
+            reason, count = same(*args.entry)
+            if reason:
+                print(reason)
+                return 1
+            print(f"same {count} files")
             return 0
         install(args.build, args.entry)
         return 0
