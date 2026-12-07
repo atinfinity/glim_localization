@@ -17,8 +17,10 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
@@ -32,6 +34,7 @@
 #include "glim/util/config.hpp"
 #include "glim_localization_ros2/estimate_bridge.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
+#include "glim_localization_ros2/receive_times.hpp"
 
 namespace
 {
@@ -39,6 +42,7 @@ namespace
 using glim_localization_ros2::FrameEstimate;
 using glim_localization_ros2::LocalizationPublisher;
 using glim_localization_ros2::LocalizationPublisherParams;
+using glim_localization_ros2::ReceiveTimes;
 using glim_localization_ros2::TfMode;
 using StatusMsg = glim_localization_msgs::msg::LocalizationStatus;
 using glim_localization::LocalizationState;
@@ -133,6 +137,12 @@ public:
     const rclcpp::NodeOptions & options = rclcpp::NodeOptions())
   {
     node_ = std::make_shared<rclcpp::Node>(name, options);
+    // The node's receipt table, as the R2 node gives it: a test records a frame's receipt with
+    // receive() (feed_received() does it)
+    LocalizationPublisherParams with_receipts = params;
+    if (!with_receipts.receive_time_ns) {
+      with_receipts.receive_time_ns = [this](double stamp) {return receive_times.take(stamp);};
+    }
     observer_ = std::make_shared<rclcpp::Node>(name + "_observer");
     executor_.add_node(node_);
     executor_.add_node(observer_);
@@ -160,7 +170,7 @@ public:
       [this](diagnostic_msgs::msg::DiagnosticArray::ConstSharedPtr msg) {
         diagnostics.push_back(*msg);
       });
-    publisher = std::make_unique<LocalizationPublisher>(*node_, params);
+    publisher = std::make_unique<LocalizationPublisher>(*node_, with_receipts);
   }
 
   ~Fixture()
@@ -259,6 +269,22 @@ public:
   int reset_count = 0;
   ResetReason reset_reason = ResetReason::NONE;
   int next_frame_id = 0;
+  ReceiveTimes receive_times;
+
+  /// The node clock [s] at which the cloud of the frame with this stamp was received
+  void receive(double stamp, double clock_seconds)
+  {
+    receive_times.record(stamp, rclcpp::Time(to_msg(clock_seconds), RCL_ROS_TIME).nanoseconds());
+  }
+
+  /// feed() of a frame whose cloud was received at clock_seconds
+  void feed_received(
+    const FrameEstimate & frame, double clock_seconds,
+    LocalizationState state = LocalizationState::TRACKING)
+  {
+    receive(frame.stamp, clock_seconds);
+    feed(frame, state);
+  }
 
   /// What the core does for a frame: the frame arrives first, then its status
   void feed(const FrameEstimate & frame, LocalizationState state = LocalizationState::TRACKING)
@@ -687,9 +713,10 @@ std::map<std::string, std::string> diagnostic_values(
   return values;
 }
 
-// pose_age is the node clock minus the stamp of the published pose, signed and not clamped, and NaN
-// for every status without a published frame.
-TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheStampOfThePublishedPose) {
+// pose_age is the node clock minus the node clock at the receipt of the cloud, whatever the header
+// stamp is (here 1000 s off the clock), and NaN for every status without a published frame and for
+// a negative age.
+TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheReceiptOfTheCloud) {
   LocalizationPublisherParams params;
   params.diagnostics_period = 0.0;
   Fixture fixture(params, "publisher_pose_age", sim_time_options());
@@ -697,9 +724,10 @@ TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheStampOfThePublishedPose
   ASSERT_TRUE(clock.wait_for_subscriber());
   fixture.wait_for_discovery(1);
   constexpr double kNow = 50.0;
+  constexpr double kOff = 1000.0;  // header stamp minus the clock of the receipt
   ASSERT_TRUE(clock.set(kNow));
 
-  fixture.feed(make_frame_at(kNow - 0.25, make_pose(0.0, 0.0, 0.0)));
+  fixture.feed_received(make_frame_at(kNow - 0.25 + kOff, make_pose(0.0, 0.0, 0.0)), kNow - 0.25);
   ASSERT_TRUE(fixture.spin_until([&] {
       return fixture.statuses.size() >= 1 && fixture.poses.size() >= 1 &&
              fixture.diagnostics.size() >= 1;
@@ -707,18 +735,21 @@ TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheStampOfThePublishedPose
   EXPECT_NEAR(fixture.statuses[0].pose_age, 0.25, 1e-6);
   const int64_t now_ns = rclcpp::Time(to_msg(kNow), RCL_ROS_TIME).nanoseconds();
   EXPECT_DOUBLE_EQ(fixture.statuses[0].pose_age,
-    static_cast<double>(now_ns - key(fixture.poses[0].header.stamp)) * 1e-9);
+    static_cast<double>(now_ns - rclcpp::Time(to_msg(kNow - 0.25), RCL_ROS_TIME).nanoseconds()) *
+    1e-9);
+  EXPECT_NEAR(rclcpp::Time(fixture.poses[0].header.stamp).seconds(), kNow - 0.25 + kOff, 1e-6);
   auto values = diagnostic_values(fixture.diagnostics[0]);
   EXPECT_NEAR(std::stod(values.at("pose_age")), 0.25, 1e-6);
   EXPECT_NEAR(std::stod(values.at("pose_age_max")), 0.25, 1e-6);
 
-  // A stamp ahead of the clock gives a negative age, not 0
-  fixture.feed(make_frame_at(kNow + 0.5, make_pose(0.1, 0.0, 0.0)));
+  // A receipt ahead of the clock (the clock stepped back) gives NaN, not a negative age
+  fixture.feed_received(make_frame_at(kNow + 0.5 + kOff, make_pose(0.1, 0.0, 0.0)), kNow + 0.5);
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 2;}));
   constexpr double kLater = 52.0;
   ASSERT_TRUE(clock.set(kLater));
   // The status of another frame at the stamp of the pending frame: not paired, no age
-  FrameEstimate other = make_frame_at(kLater - 1.0, make_pose(0.2, 0.0, 0.0));
+  FrameEstimate other = make_frame_at(kLater - 1.0 + kOff, make_pose(0.2, 0.0, 0.0));
+  fixture.receive(other.stamp, kLater - 1.0);
   other.frame_id = 7;
   fixture.publisher->on_frame(other);
   glim_localization::LocalizationStatus other_status;
@@ -726,7 +757,9 @@ TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheStampOfThePublishedPose
   other_status.frame_id = 8;
   fixture.publisher->on_status(other_status);
   // A paired LOST frame has an age, whatever the publisher sends for it
-  fixture.feed(make_frame_at(kLater - 0.8, make_pose(0.3, 0.0, 0.0)), LocalizationState::LOST);
+  fixture.feed_received(
+    make_frame_at(kLater - 0.8 + kOff, make_pose(0.3, 0.0, 0.0)), kLater - 0.8,
+    LocalizationState::LOST);
   // A status without its frame, a reset, and a frame dropped while waiting for the first pose
   fixture.publisher->on_status(frame_status(1000, LocalizationState::TRACKING));
   fixture.reset(ResetReason::EXTERNAL);
@@ -737,13 +770,14 @@ TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheStampOfThePublishedPose
   wait.first_pose_wait_drops = 1;
   fixture.publisher->on_status(wait);
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 7;}));
-  EXPECT_NEAR(fixture.statuses[1].pose_age, -0.5, 1e-6);
+  EXPECT_TRUE(std::isnan(fixture.statuses[1].pose_age)) << "negative age";
   EXPECT_TRUE(std::isnan(fixture.statuses[2].pose_age)) << "status of another frame";
   EXPECT_EQ(fixture.publisher->unpaired_frames(), 1u);
   ASSERT_EQ(fixture.statuses[3].state, StatusMsg::LOST);
   const int64_t later_ns = rclcpp::Time(to_msg(kLater), RCL_ROS_TIME).nanoseconds();
   EXPECT_DOUBLE_EQ(fixture.statuses[3].pose_age,
-    static_cast<double>(later_ns - key(to_msg(kLater - 0.8))) * 1e-9);
+    static_cast<double>(later_ns - rclcpp::Time(to_msg(kLater - 0.8), RCL_ROS_TIME).nanoseconds()) *
+    1e-9);
   EXPECT_NEAR(fixture.statuses[3].pose_age, 0.8, 1e-6);
   EXPECT_EQ(fixture.poses.size(), 2u);  // Not in LOST
   for (size_t i = 4; i < 7; ++i) {
@@ -760,7 +794,8 @@ TEST(LocalizationPublisher, PoseAgeIsNanWhileTheSimClockReadsZero) {
   Fixture fixture(params, "publisher_pose_age_zero", sim_time_options());
   fixture.wait_for_discovery(1);
   ASSERT_EQ(fixture.node_->now().nanoseconds(), 0);
-  fixture.feed(make_frame(0, 0.0));
+  // The cloud was received while the clock read 0 as well: the age 0 would be no age at all
+  fixture.feed_received(make_frame(0, 0.0), 0.0);
   ASSERT_TRUE(fixture.spin_until([&] {
       return fixture.statuses.size() >= 1 && fixture.poses.size() >= 1 &&
              fixture.diagnostics.size() >= 1;
@@ -768,6 +803,25 @@ TEST(LocalizationPublisher, PoseAgeIsNanWhileTheSimClockReadsZero) {
   EXPECT_TRUE(std::isnan(fixture.statuses[0].pose_age));
   const auto values = diagnostic_values(fixture.diagnostics[0]);
   EXPECT_TRUE(std::isnan(std::stod(values.at("pose_age"))));
+  EXPECT_TRUE(std::isnan(std::stod(values.at("pose_age_max"))));
+}
+
+// A cloud received while the sim clock still read 0 and published once it is set: the age would be
+// the whole sim time, so there is none.
+TEST(LocalizationPublisher, PoseAgeIsNanForAReceiptWhileTheSimClockReadZero) {
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  Fixture fixture(params, "publisher_pose_age_zero_receipt", sim_time_options());
+  SimClock clock(fixture);
+  ASSERT_TRUE(clock.wait_for_subscriber());
+  fixture.wait_for_discovery(1);
+  ASSERT_TRUE(clock.set(50.0));
+  fixture.feed_received(make_frame(0, 0.0), 0.0);
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= 1 && fixture.diagnostics.size() >= 1;
+    }));
+  EXPECT_TRUE(std::isnan(fixture.statuses[0].pose_age));
+  const auto values = diagnostic_values(fixture.diagnostics[0]);
   EXPECT_TRUE(std::isnan(std::stod(values.at("pose_age_max"))));
 }
 
@@ -790,7 +844,7 @@ TEST(LocalizationPublisher, PoseAgeMaxCoversTheFramesSinceThePreviousDiagnostics
       if (!clock.set(now)) {
         return false;
       }
-      fixture.feed(make_frame_at(now - age, make_pose(now, 0.0, 0.0)));
+      fixture.feed_received(make_frame_at(now - age + 1000.0, make_pose(now, 0.0, 0.0)), now - age);
       return true;
     };
 
@@ -820,6 +874,42 @@ TEST(LocalizationPublisher, PoseAgeMaxCoversTheFramesSinceThePreviousDiagnostics
   EXPECT_NEAR(std::stod(values.at("pose_age_max")), 0.1, 1e-6);
   ASSERT_EQ(fixture.statuses.size(), 5u);
   EXPECT_NEAR(fixture.statuses[2].pose_age, 0.4, 1e-6);
+}
+
+// No receipt, no source (R1): NaN, and the lookup is made once per paired frame, with the stamp.
+TEST(LocalizationPublisher, PoseAgeIsNanWithoutAReceiptOfTheFrame) {
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  Fixture fixture(params, "publisher_pose_age_no_receipt", sim_time_options());
+  SimClock clock(fixture);
+  ASSERT_TRUE(clock.wait_for_subscriber());
+  fixture.wait_for_discovery(1);
+  ASSERT_TRUE(clock.set(50.0));
+  fixture.feed(make_frame_at(49.0, make_pose(0.0, 0.0, 0.0)));  // no entry
+  fixture.receive(49.5, 49.0);
+  fixture.feed(make_frame_at(49.6, make_pose(0.1, 0.0, 0.0)));  // an entry of another stamp
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 2;}));
+  EXPECT_TRUE(std::isnan(fixture.statuses[0].pose_age));
+  EXPECT_TRUE(std::isnan(fixture.statuses[1].pose_age));
+
+  std::vector<double> asked;
+  LocalizationPublisherParams with_source;
+  with_source.diagnostics_period = 0.0;
+  with_source.receive_time_ns = [&](double stamp) -> std::optional<int64_t> {
+      asked.push_back(stamp);
+      return 49'000'000'000;
+    };
+  Fixture sourced(with_source, "publisher_pose_age_source", sim_time_options());
+  SimClock clock2(sourced);
+  ASSERT_TRUE(clock2.wait_for_subscriber());
+  sourced.wait_for_discovery(1);
+  ASSERT_TRUE(clock2.set(50.0));
+  sourced.feed(make_frame_at(7.25, make_pose(0.0, 0.0, 0.0)));
+  sourced.reset(ResetReason::EXTERNAL);  // not a paired frame: no lookup
+  ASSERT_TRUE(sourced.spin_until([&] {return sourced.statuses.size() >= 2;}));
+  EXPECT_EQ(asked, std::vector<double>({7.25}));
+  EXPECT_NEAR(sourced.statuses[0].pose_age, 1.0, 1e-6);
+  EXPECT_TRUE(std::isnan(sourced.statuses[1].pose_age));
 }
 
 // The count of frames the node's input queue dropped is read at each status: it reaches
@@ -884,7 +974,8 @@ TEST(LocalizationPublisher, PoseAgeWarnRaisesTheDiagnosticsLevelOnlyWhenSet) {
   for (size_t i = 0; i < cases.size(); ++i) {
     const double now = 100.0 + static_cast<double>(i);
     ASSERT_TRUE(clock.set(now));
-    fixture.feed(make_frame_at(now - cases[i].age, make_pose(now, 0.0, 0.0)), cases[i].state);
+    fixture.feed_received(make_frame_at(now - cases[i].age + 1000.0, make_pose(now, 0.0, 0.0)),
+      now - cases[i].age, cases[i].state);
     ASSERT_TRUE(fixture.spin_until([&] {return fixture.diagnostics.size() > i;})) << i;
   }
   for (size_t i = 0; i < cases.size(); ++i) {
@@ -916,7 +1007,7 @@ TEST(LocalizationPublisher, PoseAgeWarnUsesTheMaximumOfAThrottledPeriod) {
       if (!clock.set(stamp + age)) {
         return false;
       }
-      fixture.feed(make_frame_at(stamp, make_pose(stamp, 0.0, 0.0)), state);
+      fixture.feed_received(make_frame_at(stamp, make_pose(stamp, 0.0, 0.0)), stamp, state);
       return true;
     };
 
@@ -951,7 +1042,7 @@ TEST(LocalizationPublisher, PoseAgeHasNoLevelByDefault) {
   ASSERT_TRUE(clock.wait_for_subscriber());
   fixture.wait_for_discovery(1);
   ASSERT_TRUE(clock.set(500.0));
-  fixture.feed(make_frame_at(100.0, make_pose(0.0, 0.0, 0.0)));  // 400 s old
+  fixture.feed_received(make_frame_at(100.0, make_pose(0.0, 0.0, 0.0)), 100.0);  // 400 s old
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.diagnostics.size() >= 1;}));
   EXPECT_NEAR(fixture.statuses[0].pose_age, 400.0, 1e-6);
   EXPECT_EQ(fixture.diagnostics[0].status.at(0).level, DiagnosticStatus::OK);
