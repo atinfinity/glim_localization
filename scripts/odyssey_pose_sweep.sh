@@ -6,12 +6,13 @@
 # after it. The initial pose is the query GT pose there in the map frame, moved by s along the reference direction of travel
 # at the first frame at or after the stamp (frame_signals.heading on <eval out>/<name>/align/traj_gt_map.txt, the fit odyssey_eval.sh makes too) and
 # turned by yaw about the map z axis: INIT_PERTURB "s*hx s*hy yaw". A start with no direction of travel fails.
+# FIT_FROM, FIT_TO (optional): map run stamps [s]; the rigid fit of the map to the GT (here and in every run) uses only the map poses in this window.
 # SWEEP_RUNS (optional): the runs to make, <case>_<nosearch|search>@<start> (default all).
 # Every run is odyssey_eval.sh <run> with <run> = <name>.<start>.<case>_<mode>, a config with record_map_conditioning true
 # and init_yaw_search as the mode (LOCALIZATION_CONFIG), threads and the rest as shipped; REPLAYS, INIT_OFFSET and
 # INIT_PERTURB are set here. A failing run does not stop the sweep. Output in <eval out>/<name>/ (must be new): align/,
 # config_search_{false,true}/, <label>.log of each run, sweep_meta.json (git commit, dirty tree, starts, runs,
-# and REPLAY_ARGS, SETTLE and T_LIDAR_IMU, which every run inherits; null if unset) and
+# and REPLAY_ARGS, SETTLE, T_LIDAR_IMU, FIT_FROM and FIT_TO, which every run inherits; null if unset) and
 # runs.tsv (label, replay directory, start, stamp, s, yaw, INIT_PERTURB, init_yaw_search, odyssey_eval.sh exit). The
 # frame_signals.py arguments are LABEL=DIR of runs.tsv: awk -F'\t' 'NR > 1 { print $1 "=" $2 }' runs.tsv
 set -euo pipefail
@@ -37,8 +38,11 @@ cases="exact 0 0;near 0.5 2;s4 4 0;s8 8 0;s16 16 0;yaw45 0 45;yaw90 0 90;yaw180 
 test -f "${out}/map/traj_glim.txt" || fail "${out}/map/traj_glim.txt is missing: build the map with odyssey_eval.sh first"
 [ ! -e "${sweep}" ] && [ ! -L "${sweep}" ] || fail "'${sweep}' exists; the sweep never overwrites, use a new name"
 mkdir -p -- "${sweep}"
+fit_window=()
+[ -z "${FIT_FROM:-}" ] || fit_window+=(--fit-from "${FIT_FROM}")
+[ -z "${FIT_TO:-}" ] || fit_window+=(--fit-to "${FIT_TO}")
 py "${repo_root}/scripts/odyssey_align.py" prepare --map-data "${map_data}" --map-traj "${out}/map/traj_glim.txt" \
-  --query-data "${query_data}" --out "${sweep}/align" > "${sweep}/align.log" || fail "odyssey_align.py prepare failed (${sweep}/align.log)"
+  --query-data "${query_data}" --out "${sweep}/align" "${fit_window[@]}" > "${sweep}/align.log" || fail "odyssey_align.py prepare failed (${sweep}/align.log)"
 
 # One line per run: label run_name start stamp INIT_OFFSET s yaw dx dy search
 plan="$(py - "${repo_root}/scripts" "${query_data}" "${sweep}/align/traj_gt_map.txt" "${cases}" "${SWEEP_STARTS}" "${SWEEP_RUNS:-}" "${name}" <<'PY'
@@ -84,7 +88,7 @@ py - "${sweep}/sweep_meta.json" "${commit}" "${dirty}" "${SWEEP_STARTS}" "$(cut 
 import json, os, sys
 path, commit, dirty, starts, runs = sys.argv[1:6]
 meta = {"commit": commit, "dirty": {"true": True, "false": False}.get(dirty, dirty), "starts": starts.split(), "runs": runs.split()}
-meta["inherited"] = {name: os.environ.get(name) for name in ("REPLAY_ARGS", "SETTLE", "T_LIDAR_IMU")}
+meta["inherited"] = {name: os.environ.get(name) for name in ("REPLAY_ARGS", "SETTLE", "T_LIDAR_IMU", "FIT_FROM", "FIT_TO")}
 open(path, "w").write(json.dumps(meta, indent=2) + "\n")
 PY
 for search in false true; do
