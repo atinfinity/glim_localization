@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <array>
+#include <atomic>
 #include <limits>
 #include <functional>
 #include <memory>
@@ -171,6 +172,11 @@ public:
   /// age is negative.
   void on_status(const glim_localization::LocalizationStatus & status);
 
+  /// Count one frame that was not published for lack of a gyro sample (EstimateBridge calls it in
+  /// its rejection branch). Reaches ~/status and /diagnostics as frames_without_gyro, saturating at
+  /// INT32_MAX. Takes no lock, so it is safe under the bridge's mutex
+  void note_frame_without_gyro();
+
   /// Frames for which external odom->base was not available, so no map->odom was published (for
   /// tests and logs)
   size_t tf_lookup_failures() const;
@@ -229,6 +235,8 @@ private:
   size_t unpaired_frames_ = 0;
   size_t stale_frames_ = 0;
   size_t aligned_clouds_ = 0;
+  /// Frames noted by note_frame_without_gyro(); not under mutex_
+  std::atomic<size_t> frames_without_gyro_{0};
   // internal_odom anchor: T_odom_base = anchor * T_map_base, T_map_odom = inverse(anchor)
   bool has_odom_base_ = false;
   bool reanchor_ = false;

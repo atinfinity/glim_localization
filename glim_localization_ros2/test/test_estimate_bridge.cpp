@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "glim_localization_msgs/msg/localization_status.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -261,5 +263,81 @@ TEST_F(EstimateBridgeTest, AFrameBeyondTheGyroHorizonIsCountedAndNotPublished) {
   EXPECT_EQ(bridge->drop_counts().stale_frames, 0u);
   dispatch_frame(5.5, 2);
   EXPECT_EQ(bridge->drop_counts().stale_frames, 1u);
+  bridge->disconnect();
+}
+
+// Real publisher, observed: the refused frame is counted in the next ~/status and gets no pose;
+// the frame after it is published and the count stays. A new attach starts again from 0.
+TEST_F(EstimateBridgeTest, FramesWithoutGyroReachTheStatusAndAFreshAttachStartsAtZero) {
+  auto observer = std::make_shared<rclcpp::Node>("estimate_bridge_status_observer");
+  std::vector<glim_localization_msgs::msg::LocalizationStatus> statuses;
+  std::vector<geometry_msgs::msg::PoseWithCovarianceStamped> poses;
+  auto status_sub = observer->create_subscription<glim_localization_msgs::msg::LocalizationStatus>(
+    "/estimate_bridge_test/status", rclcpp::QoS(100),
+    [&](glim_localization_msgs::msg::LocalizationStatus::ConstSharedPtr msg) {
+      statuses.push_back(*msg);
+    });
+  auto pose_sub = observer->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+    "/estimate_bridge_test/pose", rclcpp::QoS(100),
+    [&](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr msg) {
+      poses.push_back(*msg);
+    });
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_);
+  executor.add_node(observer);
+  const auto spin_until = [&](const std::function<bool()> & done) {
+      const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+      while (!done() && std::chrono::steady_clock::now() < end) {
+        executor.spin_some(std::chrono::milliseconds(10));
+      }
+      return done();
+    };
+
+  auto bridge = make_attached_bridge();
+  EstimateBridge::connect(bridge, "bridge");
+  ASSERT_TRUE(spin_until([&] {
+      return node_->count_subscribers("/estimate_bridge_test/status") >= 1;
+    }));
+  ASSERT_TRUE(spin_until([&] {
+      return node_->count_subscribers("/estimate_bridge_test/pose") >= 1;
+    }));
+  for (int i = 0; i <= 3500; ++i) {  // 100 Hz, 0.0 to 35.0 s
+    bridge->add_imu(i / 100.0, Eigen::Vector3d::Zero());
+  }
+  const auto status_of = [](double stamp, int id) {
+      glim_localization::LocalizationStatus status;
+      status.stamp = stamp;
+      status.frame_id = id;
+      return status;
+    };
+  dispatch_frame(1.0, 0);  // 34 s behind the newest sample: refused
+  bridge->add_status(status_of(1.0, 0));
+  ASSERT_TRUE(spin_until([&] {return statuses.size() >= 1;}));
+  EXPECT_EQ(statuses[0].frames_without_gyro, 1);
+  executor.spin_some(std::chrono::milliseconds(100));
+  EXPECT_TRUE(poses.empty());
+
+  dispatch_frame(5.5, 1);
+  bridge->add_status(status_of(5.5, 1));
+  ASSERT_TRUE(spin_until([&] {return statuses.size() >= 2 && poses.size() >= 1;}));
+  EXPECT_EQ(statuses[1].frames_without_gyro, 1);
+  EXPECT_EQ(poses.size(), 1u);
+  EXPECT_EQ(bridge->frames_without_gyro(), 1u);
+
+  // Detach and attach again: a new publisher, a new count
+  bridge->disconnect();
+  bridge->detach();
+  const LocalizationPublisherParams params;
+  bridge->attach(std::make_unique<LocalizationPublisher>(*node_, params), params);
+  EstimateBridge::connect(bridge, "bridge");
+  ASSERT_TRUE(spin_until([&] {
+      return node_->count_subscribers("/estimate_bridge_test/status") >= 1;
+    }));
+  bridge->add_imu(40.0, Eigen::Vector3d::Zero());
+  bridge->add_status(status_of(40.0, 2));
+  ASSERT_TRUE(spin_until([&] {return statuses.size() >= 3;}));
+  EXPECT_EQ(statuses[2].frames_without_gyro, 0);
+  executor.remove_node(node_);
+  executor.remove_node(observer);
   bridge->disconnect();
 }

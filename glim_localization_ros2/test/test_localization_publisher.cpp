@@ -950,6 +950,110 @@ TEST(LocalizationPublisher, InputBacklogDropsAreZeroWithoutASource) {
   EXPECT_EQ(diagnostic_values(fixture.diagnostics[0]).at("input_backlog_drops"), "0");
 }
 
+/// A paired, an unpaired, a reset and a LOST status, in this order. Returns when all four and
+/// their /diagnostics are received.
+void feed_four_kinds(Fixture & fixture)
+{
+  using glim_localization::LocalizationState;
+  fixture.feed(make_frame(0, 0.0));  // paired
+  fixture.publisher->on_status(frame_status(7, LocalizationState::TRACKING));  // no frame: unpaired
+  fixture.reset(ResetReason::EXTERNAL);
+  fixture.publisher->on_status(frame_status(9, LocalizationState::LOST, 1));
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= 4 && fixture.diagnostics.size() >= 4;
+    }));
+}
+
+// Frames the bridge refused for lack of a gyro sample: with no note every status has 0, after k
+// notes the next status of any kind has k, in ~/status and in /diagnostics.
+TEST(LocalizationPublisher, FramesWithoutGyroAreZeroUntilNotedThenInEveryStatus) {
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  {
+    Fixture fixture(params, "publisher_no_gyro_none");
+    fixture.wait_for_discovery(1);
+    feed_four_kinds(fixture);
+    for (size_t i = 0; i < 4; ++i) {
+      EXPECT_EQ(fixture.statuses[i].frames_without_gyro, 0) << i;
+      EXPECT_EQ(diagnostic_values(fixture.diagnostics[i]).at("frames_without_gyro"), "0") << i;
+    }
+  }
+  Fixture fixture(params, "publisher_no_gyro_noted");
+  fixture.wait_for_discovery(1);
+  for (int i = 0; i < 3; ++i) {
+    fixture.publisher->note_frame_without_gyro();
+  }
+  feed_four_kinds(fixture);
+  for (size_t i = 0; i < 4; ++i) {
+    EXPECT_EQ(fixture.statuses[i].frames_without_gyro, 3) << i;
+    EXPECT_EQ(diagnostic_values(fixture.diagnostics[i]).at("frames_without_gyro"), "3") << i;
+  }
+  // The count keeps growing with the next notes
+  fixture.publisher->note_frame_without_gyro();
+  fixture.publisher->on_status(frame_status(11, glim_localization::LocalizationState::TRACKING));
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 5;}));
+  EXPECT_EQ(fixture.statuses[4].frames_without_gyro, 4);
+}
+
+// Like input_backlog_drops, the count saturates at INT32_MAX instead of wrapping to a negative
+// number.
+TEST(LocalizationPublisher, FramesWithoutGyroSaturateAtInt32Max) {
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  Fixture fixture(params, "publisher_no_gyro_saturate");
+  fixture.wait_for_discovery(1);
+  const int64_t limit = std::numeric_limits<int32_t>::max();
+  for (int64_t i = 0; i < limit - 1; ++i) {
+    fixture.publisher->note_frame_without_gyro();
+  }
+  fixture.publisher->on_status(frame_status(0, glim_localization::LocalizationState::TRACKING));
+  fixture.publisher->note_frame_without_gyro();  // INT32_MAX
+  fixture.publisher->on_status(frame_status(1, glim_localization::LocalizationState::TRACKING));
+  fixture.publisher->note_frame_without_gyro();  // one above
+  fixture.publisher->note_frame_without_gyro();
+  fixture.publisher->on_status(frame_status(2, glim_localization::LocalizationState::TRACKING));
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= 3 && fixture.diagnostics.size() >= 3;
+    }));
+  EXPECT_EQ(fixture.statuses[0].frames_without_gyro, std::numeric_limits<int32_t>::max() - 1);
+  EXPECT_EQ(fixture.statuses[1].frames_without_gyro, std::numeric_limits<int32_t>::max());
+  EXPECT_EQ(fixture.statuses[2].frames_without_gyro, std::numeric_limits<int32_t>::max());
+  EXPECT_EQ(diagnostic_values(fixture.diagnostics[2]).at("frames_without_gyro"),
+    std::to_string(std::numeric_limits<int32_t>::max()));
+}
+
+// The count has no level of its own: the level and the message are those of the state, with 0
+// notes and with 7.
+TEST(LocalizationPublisher, FramesWithoutGyroDoNotChangeTheDiagnosticsLevelOrMessage) {
+  using glim_localization::LocalizationState;
+  const auto run = [](int notes, const std::string & name) {
+      LocalizationPublisherParams params;
+      params.diagnostics_period = 0.0;
+      Fixture fixture(params, name);
+      fixture.wait_for_discovery(1);
+      for (int i = 0; i < notes; ++i) {
+        fixture.publisher->note_frame_without_gyro();
+      }
+      const std::vector<LocalizationState> states = {
+        LocalizationState::TRACKING, LocalizationState::DEGRADED, LocalizationState::LOST};
+      for (size_t k = 0; k < states.size(); ++k) {
+        fixture.publisher->on_status(frame_status(static_cast<int>(k), states[k]));
+      }
+      EXPECT_TRUE(fixture.spin_until([&] {return fixture.diagnostics.size() >= states.size();}));
+      std::vector<std::pair<uint8_t, std::string>> seen;
+      for (const auto & d : fixture.diagnostics) {
+        seen.emplace_back(d.status.at(0).level, d.status.at(0).message);
+      }
+      return seen;
+    };
+  const auto none = run(0, "publisher_gyro_level_0");
+  const auto seven = run(7, "publisher_gyro_level_7");
+  ASSERT_EQ(none.size(), 3u);
+  EXPECT_EQ(none, seven);
+  EXPECT_EQ(none[0].first, diagnostic_msgs::msg::DiagnosticStatus::OK);
+  EXPECT_EQ(none[2].first, diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+}
+
 // pose_age_warn: with a threshold, a pose age above it makes /diagnostics WARN (also when the age
 // is only in pose_age_max of a throttled period: see the test after this one); the level of the
 // state is never lowered. With 0 (the default) the age has no level.

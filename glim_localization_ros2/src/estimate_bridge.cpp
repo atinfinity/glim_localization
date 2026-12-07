@@ -223,6 +223,7 @@ void EstimateBridge::add_frame(const glim::EstimationFrame & frame)
   if (!gyro_.nearest(frame.stamp, gyro)) {
     // No sample near the stamp: the frame is older than the gyro buffer (30 s behind the newest IMU
     // sample) or the IMU has a gap there. Throttled: the first rejected frame, then every 100th
+    publisher_->note_frame_without_gyro();
     if (frames_without_gyro_++ % 100 == 0) {
       spdlog::warn(
         "[glim_localization] a frame has no IMU sample within {} s of its stamp (more than {} s "

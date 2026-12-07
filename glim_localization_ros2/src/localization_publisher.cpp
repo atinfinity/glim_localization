@@ -334,6 +334,11 @@ void LocalizationPublisher::suspend_imu_rate()
 
 LocalizationPublisher::~LocalizationPublisher() = default;
 
+void LocalizationPublisher::note_frame_without_gyro()
+{
+  frames_without_gyro_.fetch_add(1, std::memory_order_relaxed);
+}
+
 size_t LocalizationPublisher::tf_lookup_failures() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -602,6 +607,8 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
     static_cast<int32_t>(std::min<size_t>(
       params_.input_backlog_drops(), std::numeric_limits<int32_t>::max())) :
     0;
+  msg.frames_without_gyro = static_cast<int32_t>(std::min<size_t>(
+      frames_without_gyro_.load(), std::numeric_limits<int32_t>::max()));
 
   std::lock_guard<std::mutex> lock(mutex_);
   // A reset status is stamped with min_stamp, which may be 0 and is not a frame time: use the last
@@ -725,6 +732,8 @@ void LocalizationPublisher::publish_diagnostics(const LocalizationStatus & msg)
   status.values.push_back(key_value("pose_age_max", std::to_string(pose_age_max_)));
   status.values.push_back(key_value("input_backlog_drops",
       std::to_string(msg.input_backlog_drops)));
+  status.values.push_back(key_value("frames_without_gyro",
+      std::to_string(msg.frames_without_gyro)));
   pose_age_max_ = std::numeric_limits<double>::quiet_NaN();
 
   diagnostic_msgs::msg::DiagnosticArray array;
