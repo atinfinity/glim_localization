@@ -1,0 +1,23 @@
+# One OS1-128 map for two binaries ([#302](https://github.com/atinfinity/glim_localization/issues/302), item 1)
+
+- **Change**: `scripts/smoke_map_cache.py` has two new subcommands.
+  - `adopt --from <entry> --key <key file> --entry <new entry>`:
+    - copies a valid entry, seals the copy under another key (`notes.adopted_from` names the source key), checks that it equals the source, then installs it;
+    - never replaces an entry, and leaves nothing behind when a check fails;
+    - creates a new or empty cache directory with the marker of `smoke_os1_128.sh`, which refuses a non-empty cache directory without it.
+  - `same --entry A --entry B`: both entries are valid under their own keys, and their manifests are equal (every file except `cache_entry.json`, by size and SHA-256). It replaces the hand comparison of the [#270 entry](2026-12-07-map-quality-residual.md).
+  - The steps for an A/B are in the script's help:
+    - the second binary runs once to write its key files;
+    - `adopt` makes a third cache from the first one;
+    - the second binary's runs use that cache;
+    - `same` is run before and after the runs.
+- **Tests** (`scripts/tests/test_smoke_map_cache.py`, synthetic only):
+  - the copy answers to the new key only, and records the source key;
+  - an existing entry, an invalid source and a non-cache directory are refused;
+  - a copy that differs is not installed;
+  - `same` reports a changed file, a re-sealed different map, an extra file and an unsealed entry;
+  - the CLI exit codes;
+  - end-to-end on the fake dataset: binary A builds, binary B rebuilds, `adopt` makes cache B2, and a run of B on B2 calls no mapper and reports both maps as `reused`.
+  - 48 tests pass in the arm64 container (the script tests need `flock`, so they skip on macOS).
+  - Mutants: 9 killed. They removed the manifest comparison, the validity check of each entry, the source check, the refusal of an existing entry, the removal of a failed copy, the equality check of the copy, the refusal of a foreign directory, the marker write, and the error of an unsealed entry. A tenth removed the deletion of the copied `cache_entry.json`; it survived because the seal replaces that file, so the line was dropped.
+- **Open**: item 2 of #302 (`finest_residual` and the GPU odometry) needs a GPU host session and a rule first.

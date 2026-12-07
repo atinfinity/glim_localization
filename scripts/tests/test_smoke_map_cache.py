@@ -317,6 +317,101 @@ def test_cli_check_exit_codes(inputs, sealed):
     assert cache.main(["check", "--entry", entry, "--key", key_path]) == 1
 
 
+
+def other_key(inputs):
+    return key_for(inputs, values=["mapper_args=--end 80", "prior_end=80", "binary=candidate"])
+
+
+def test_adopt_gives_a_copy_the_new_key_and_same_sees_the_same_files(inputs, sealed):
+    entry, key = sealed
+    new_key = other_key(inputs)
+    target = str(inputs / "cache_b" / "map_full")
+    os.makedirs(os.path.dirname(target))
+    cache.adopt(entry, new_key, target)
+    assert cache.check(target, new_key) is None and cache.check(entry, key) is None
+    assert cache.check(target, key) is not None  # the copy answers to the new key only
+    with open(os.path.join(target, cache.ENTRY_FILE)) as handle:
+        assert json.load(handle)["notes"] == {"adopted_from": key["key"]}
+    assert cache.same(entry, target) == (None, 5)
+    assert sorted(os.listdir(os.path.dirname(target))) == [cache.CACHE_MARKER, "map_full"]  # no leftover build
+
+
+def test_adopt_refuses_an_existing_entry_and_an_invalid_source(inputs, sealed):
+    entry, _ = sealed
+    target = str(inputs / "cache_b" / "map_full")
+    fake_entry(target)
+    with pytest.raises(cache.CacheError, match="exists"):
+        cache.adopt(entry, other_key(inputs), target)
+    shutil.rmtree(target)
+    write(os.path.join(entry, "mapper.log"), "changed\n")
+    with pytest.raises(cache.CacheError, match="not a valid entry"):
+        cache.adopt(entry, other_key(inputs), target)
+    assert os.listdir(os.path.dirname(target)) == []  # an invalid source writes nothing
+    write(os.path.join(entry, "mapper.log"), "log\n")  # the source is valid again
+    write(str(inputs / "other" / "file"), "x")  # a directory that is not a cache
+    with pytest.raises(cache.CacheError, match="not a cache"):
+        cache.adopt(entry, other_key(inputs), str(inputs / "other" / "map_full"))
+
+
+def test_adopt_leaves_nothing_when_the_copy_differs(inputs, sealed, monkeypatch):
+    entry, _ = sealed
+    target = str(inputs / "cache_b" / "map_full")
+    os.makedirs(os.path.dirname(target))
+    real_seal = cache.seal
+
+    def damaging_seal(build, key, extra=None):  # the copy changes between the copy and the seal
+        write(os.path.join(build, "mapper.log"), "other\n")
+        real_seal(build, key, extra)
+
+    monkeypatch.setattr(cache, "seal", damaging_seal)
+    with pytest.raises(cache.CacheError, match="differs from the source"):
+        cache.adopt(entry, other_key(inputs), target)
+    assert os.listdir(os.path.dirname(target)) == [cache.CACHE_MARKER]
+
+
+@pytest.mark.parametrize("damage", ["contents", "resealed", "extra"])
+def test_same_reports_a_difference(inputs, sealed, damage):
+    entry, key = sealed
+    second = fake_entry(str(inputs / "cache_b" / "map_full"))
+    cache.seal(second, other_key(inputs))
+    assert cache.same(entry, second) == (None, 5)
+    if damage == "contents":  # the manifest no longer matches: invalid, not merely different
+        write(os.path.join(second, "mapper.log"), "lgo\n")  # same size
+        reason, _ = cache.same(entry, second)
+        assert reason.startswith(second) and "contents differ" in reason
+        return
+    if damage == "extra":
+        write(os.path.join(second, "compiled", "tiles", "1.bin"), "tile 1\n")
+    else:
+        write(os.path.join(second, "mapper.log"), "lgo\n")  # same size, other contents
+    cache.seal(second, other_key(inputs))  # valid under its own key, but not the same map
+    reason, _ = cache.same(entry, second)
+    assert reason.startswith("1 files differ")
+
+
+def test_same_refuses_an_entry_that_is_not_sealed(inputs, sealed):
+    entry, _ = sealed
+    unsealed = fake_entry(str(inputs / "cache_b" / "map_full"))
+    reason, count = cache.same(entry, unsealed)
+    assert reason.startswith(unsealed) and count == 0
+
+
+def test_cli_adopt_and_same(inputs, sealed, capsys):
+    entry, _ = sealed
+    key_path = str(inputs / "key_b.json")
+    write(key_path, json.dumps(other_key(inputs)))
+    target = str(inputs / "cache_b" / "map_full")
+    os.makedirs(os.path.dirname(target))
+    assert cache.main(["adopt", "--from", entry, "--key", key_path, "--entry", target]) == 0
+    assert cache.main(["same", "--entry", entry, "--entry", target]) == 0
+    assert "same 5 files" in capsys.readouterr().out
+    assert cache.main(["adopt", "--from", entry, "--key", key_path, "--entry", target]) == 1
+    os.remove(os.path.join(target, "mapper.log"))
+    assert cache.main(["same", "--entry", entry, "--entry", target]) == 1
+    with pytest.raises(SystemExit):
+        cache.main(["same", "--entry", entry])
+
+
 # ---------------------------------------------------------------------------------------------
 # The script on a fake dataset: fake mapper, map_compiler and replay tools write plausible files
 
@@ -474,6 +569,26 @@ def test_smoke_cold_warm_force_and_invalidation(smoke):
     output, calls = smoke()
     assert calls == ["full", "prefix"]
     assert "binary map_compiler" in maps(smoke)["full"]["reason"]
+
+
+def test_smoke_reuses_an_adopted_map_of_another_binary(smoke):
+    smoke()  # binary A builds both maps in smoke.cache
+    with open(smoke.tools / "map_compiler", "a") as handle:
+        handle.write("# v2\n")
+    cache_b, cache_b2 = smoke.tmp_path / "cache_b", smoke.tmp_path / "cache_b2"
+    output, calls = smoke(SMOKE_CACHE_DIR=str(cache_b))  # binary B rebuilds; its key files stay in the out dir
+    assert calls == ["full", "prefix"]
+    for label in ("full", "prefix"):
+        assert cache.main(["adopt", "--from", str(smoke.cache / f"map_{label}"),
+                           "--key", str(smoke.tmp_path / "run" / f"cache_key_{label}.json"),
+                           "--entry", str(cache_b2 / f"map_{label}")]) == 0
+    with open(cache_b2 / cache.CACHE_MARKER) as handle, open(smoke.cache / cache.CACHE_MARKER) as script_marker:
+        assert handle.read() == script_marker.read()
+    output, calls = smoke(SMOKE_CACHE_DIR=str(cache_b2))
+    assert calls == [] and "RESULT: PASS" in output
+    assert maps(smoke)["full"]["action"] == "reused" and maps(smoke)["prefix"]["action"] == "reused"
+    for label in ("full", "prefix"):
+        assert cache.main(["same", "--entry", str(smoke.cache / f"map_{label}"), "--entry", str(cache_b2 / f"map_{label}")]) == 0
 
 
 def test_smoke_rejects_a_corrupt_cached_map(smoke):

@@ -117,6 +117,7 @@ fi
 mkdir -p "${cache}"
 exec 9>> "${cache}/.lock"
 flock -n 9 || { echo "FAIL: another smoke_os1_128.sh run holds '${cache}/.lock'" >&2; exit 1; }
+# The same text as CACHE_MARKER_TEXT of smoke_map_cache.py, whose adopt makes new cache directories too
 [ -f "${cache_marker}" ] || echo "map cache of scripts/smoke_os1_128.sh; remove it to drop every cached map" > "${cache_marker}"
 mkdir -p "${out}"
 echo "created by scripts/smoke_os1_128.sh; its fixed output names are removed at the start of every run" > "${marker}"
