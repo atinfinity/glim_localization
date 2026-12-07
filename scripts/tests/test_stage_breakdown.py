@@ -235,7 +235,7 @@ def test_benchmark_latency_median_uses_all_answered_scans(tmp_path):
 def test_benchmark_latency_median_agrees_with_compare_methods(tmp_path):
     np = pytest.importorskip("numpy")
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "sim", "scripts"))
-    cm = pytest.importorskip("compare_methods")
+    import compare_methods as cm  # a broken dependency must fail here, not skip
     r = run(tmp_path, "a", mod=lambda k, d: dict(d, s5=d["s5"] + (k % 7)))
     clouds, poses = sb.read_recorder(str(tmp_path / "a"))
     lat, _, _ = cm.latency(clouds, poses, 1 * MS)
