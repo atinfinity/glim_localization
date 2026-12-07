@@ -54,8 +54,11 @@ def write_json(path, data):
         json.dump(data, f)
 
 
+QOS_R = {"profile": "sensor_data", "reliability": "reliable", "depth": 5}
+
+
 def yard(path, med=0.050, p95=0.060, drops=0, state="TRACKING", scans=N, played=None, reset=0, harness_failed=False, drain="last_stamp",
-         cell=None):
+         cell=None, qos=None):
     """N statuses 0.1 s apart; from 2 s on, 20 values: 18 at `med` and the last two at `p95` (nearest rank 19 of 20)."""
     rows = []
     for i in range(N):
@@ -66,6 +69,7 @@ def yard(path, med=0.050, p95=0.060, drops=0, state="TRACKING", scans=N, played=
     write_json(os.path.join(path, "run.json"), {"harness_failed": harness_failed, "scans_played": scans if played is None else played,
                                                  "drain": drain, "final_state": state,
                                                  "cell": cell or os.path.basename(path).split("_")[0]})
+    write_json(os.path.join(path, "config", "arm_ref.json"), {"arm": "R", "map_max_submaps": 5, "points_qos": QOS_R if qos is None else qos})
 
 
 def build(root, hwm=None, a=(0.050, 0.060), b=(0.050, 0.060), held=None, builds=None, local_bytes=1_000_000, pilot=None, label="M"):
@@ -232,6 +236,19 @@ def test_a_bad_yard_run_is_invalid_never_a_pass(tmp_path, kw):
     # reset=1: one status is that of a reset, so N - 1 frames have a status for N scans
     root = build(str(tmp_path))
     yard(os.path.join(root, "yard", "B_2"), **kw)
+    assert verdict(root)[0] == 3
+
+
+@pytest.mark.parametrize("qos", [{"profile": "sensor_data"}, dict(QOS_R, depth=1), dict(QOS_R, reliability="best_effort")])
+def test_a_yard_run_without_reliable_clouds_is_invalid(tmp_path, qos):
+    root = build(str(tmp_path))
+    yard(os.path.join(root, "yard", "A_1"), qos=qos)
+    assert verdict(root)[0] == 3
+    yard(os.path.join(root, "yard", "A_1"))
+    assert verdict(root)[0] == 0
+    write_json(os.path.join(root, "yard", "A_1", "config", "arm_ref.json"), {"arm": "S", "map_max_submaps": 5, "points_qos": QOS_R})
+    assert verdict(root)[0] == 3
+    os.remove(os.path.join(root, "yard", "A_1", "config", "arm_ref.json"))
     assert verdict(root)[0] == 3
 
 
