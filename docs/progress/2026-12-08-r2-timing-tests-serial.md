@@ -9,7 +9,7 @@
   | [47857356845](https://github.com/atinfinity/glim_localization/actions/runs/47857356845), 1 | release PR (versions and CHANGELOG) | **0.01277 m, fail** | pass |
   | [47857356845](https://github.com/atinfinity/glim_localization/actions/runs/47857356845), 2 | the same commit | **0.01528 m, fail** | max 0.39 s, lag > 0 in 26 %, **fail**; T3 filter ratio 0.915 < 0.95, **fail** |
 
-  In each failing attempt the failing test overlapped 8 or 9 other R2 and launch tests under `ctest -j`. The node of `test_r2_tf_consumer` logged an `input backlog` warning in both attempts where T2 failed; it logged none in the passing runs checked. The node of `test_r2_odometry_imu` logged none, failing or not. (`test_r2_input_report` logs one in every run by design, so it is not evidence.)
+  In each failing attempt the failing test overlapped 8 or 9 other R2 and launch tests under `ctest -j`. The node of `test_r2_tf_consumer` logged an `input backlog` warning in both attempts where T2 failed. The node of `test_r2_odometry_imu` logged none, failing or not. (`test_r2_input_report` logs one in every run by design, so it is not evidence.)
 - **History** (attempt 1 of the 23 CI runs on 2026-12-07 before these failures that have a `rest` job, `ODOMETRY_IMU` worst translation):
 
   | Runner | Runs | Min | Median | Max | Above 8 mm |
