@@ -70,11 +70,12 @@ class TestLaunchR2LocalMap(unittest.TestCase):
         # Deactivate: the worker stops. A subscriber that joins now would make a running worker
         # republish its last cloud; a stopped one sends nothing
         self.assertTrue(client.transition(Transition.TRANSITION_DEACTIVATE))
-        del received[:]
         late = launch_file_helpers.subscribe_local_map(client.node, TOPIC)
         client.spin_for(2.0)
         self.assertEqual(len(late), 0, '~/local_map published after deactivate')
-        self.assertEqual(len(received), 0, '~/local_map published after deactivate')
+        # A cloud sent just before the deactivate may still arrive on the first subscriber; clear
+        # it after the wait so that the check below needs a cloud of the new run
+        del received[:]
 
         # Activate again: a new run, and a cloud again
         self.assertTrue(client.transition(Transition.TRANSITION_ACTIVATE))
