@@ -36,6 +36,16 @@
   //                    40 bytes per voxel while building), in the node start (R1) or configure (R2). With 0, a map
   //                    above 10 million points gets a warning. A ~/map above 1 GiB (about 89 million points) is
   //                    not published (a warning says so)
+  // publish_local_map      : publish the tiles around the pose on ~/local_map (reliable, volatile, depth 1), in the map
+  //                          frame. Off by default. Nothing is built while the topic has no subscriber; a subscriber that
+  //                          joins gets the current cloud. Meant for a viewer that cannot hold the whole ~/map
+  // local_map_radius       : [m, > 0] the whole tiles within this distance of the pose (as the tile selection of the
+  //                          odometry; no per-point crop)
+  // local_map_voxel        : [m, >= 0] one point (the centroid) per voxel; 0 keeps every point
+  // local_map_max_tiles    : [>= 1] at most this many tiles, the nearest first
+  // local_map_update_distance : [m, > 0] query again after the pose moved this far since the last query (and when the
+  //                          set of tiles changes, or a subscriber joins, or after a reset)
+  // local_map_min_period   : [s, >= 0] at least this long between two queries
   // publish_aligned_points : publish the scan of each published frame on ~/aligned_points, in the map frame (sensor
   //                          data QoS; not in LOST). Built only while the topic has a subscriber
   // aligned_points_voxel   : ~/aligned_points keeps one point (the centroid) per voxel of this size [m]; 0 keeps every
@@ -94,6 +104,12 @@
     "pose_age_warn": 0.0,
     "publish_map": true,
     "map_cloud_voxel": 0.5,
+    "publish_local_map": false,
+    "local_map_radius": 50.0,
+    "local_map_voxel": 0.2,
+    "local_map_max_tiles": 32,
+    "local_map_update_distance": 5.0,
+    "local_map_min_period": 1.0,
     "publish_aligned_points": true,
     "aligned_points_voxel": 0.0,
     "pose_covariance_diagonal": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],

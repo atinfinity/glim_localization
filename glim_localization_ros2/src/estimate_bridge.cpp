@@ -170,14 +170,24 @@ void EstimateBridge::attach(
   T_base_imu_ = params.T_base_imu;
   gyro_ = GyroBuffer();
   frames_without_gyro_ = 0;
+  last_reset_count_.reset();
+  force_local_map_ = false;
+}
+
+void EstimateBridge::set_local_map(std::shared_ptr<LocalMapPublisher> local_map)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  local_map_ = std::move(local_map);
 }
 
 void EstimateBridge::detach()
 {
   std::unique_ptr<LocalizationPublisher> publisher;
+  std::shared_ptr<LocalMapPublisher> local_map;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     publisher = std::move(publisher_);
+    local_map = std::move(local_map_);
   }
   // Destroyed outside the lock: no callback can reach it any more
 }
@@ -236,6 +246,12 @@ void EstimateBridge::add_frame(const glim::EstimationFrame & frame)
   }
   estimate.w_imu = gyro - frame.imu_bias.tail<3>();  // bias-corrected, in the IMU frame
   publisher_->on_frame(estimate);
+  if (local_map_) {
+    // Lock, copy, notify: the query and the build run on the worker. force: the first pose after a
+    // reset (see add_status)
+    local_map_->set_pose(frame.T_world_imu, force_local_map_);
+    force_local_map_ = false;
+  }
 }
 
 void EstimateBridge::add_status(const glim_localization::LocalizationStatus & status)
@@ -244,6 +260,11 @@ void EstimateBridge::add_status(const glim_localization::LocalizationStatus & st
   if (!publisher_) {
     return;
   }
+  // A reset or a relocalization changes reset_count; the status of it comes before the next frame
+  if (last_reset_count_ && *last_reset_count_ != status.reset_count) {
+    force_local_map_ = true;
+  }
+  last_reset_count_ = status.reset_count;
   publisher_->on_status(status);
 }
 

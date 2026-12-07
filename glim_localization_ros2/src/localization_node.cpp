@@ -73,6 +73,7 @@
 #include "glim_localization_ros2/init_pose_delay.hpp"
 #include "glim_localization_ros2/input_report.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
+#include "glim_localization_ros2/local_map_publisher.hpp"
 #include "glim_localization_ros2/map_publisher.hpp"
 #include "glim_localization_ros2/missing_cloud_watch.hpp"
 #include "glim_localization_ros2/points_qos_watch.hpp"
@@ -396,6 +397,7 @@ private:
     publisher_params_.input_backlog_drops = [this] {return num_points_dropped_backlog_.load();};
     publisher_params_.receive_time_ns = [this](double stamp) {return receive_times_.take(stamp);};
     const MapPublisherParams map_publisher_params = read_map_publisher_params(config_ros);
+    const LocalMapSettings local_map_settings = read_local_map_settings(config_ros);
 
     // CPU or GPU, as selected by the so_name of the odometry config
     try {
@@ -445,6 +447,17 @@ private:
       } catch (const std::length_error & e) {
         RCLCPP_WARN(get_logger(), "~/map is not published: %s", e.what());
       }
+    }
+
+    if (local_map_settings.enabled) {
+      // Opt-in ~/local_map. The query lambda holds the map. Started at activate, stopped at
+      // deactivate; the poses come from the bridge
+      local_map_publisher_ = std::make_shared<LocalMapPublisher>(
+        get_node_topics_interface(), get_clock(),
+        [map](const Eigen::Isometry3d & pose, double radius, int max_tiles) {
+          return map->query(pose, radius, max_tiles);
+        },
+        publisher_params_.map_frame, local_map_settings.params);
     }
 
     initialize_srv_ = create_service<InitializeSrv>(
@@ -514,6 +527,10 @@ private:
       publisher_params_);
     imu_rate_ = publisher->imu_rate();  // null unless localization_ros.publish_odometry_imu
     bridge_->attach(std::move(publisher), publisher_params_);
+    if (local_map_publisher_) {
+      bridge_->set_local_map(local_map_publisher_);
+      local_map_publisher_->start();
+    }
     async_odometry_ = std::make_unique<glim::AsyncOdometryEstimation>(odometry_,
         odometry_->requires_imu());
 
@@ -718,6 +735,9 @@ private:
       }
     }
     bridge_->detach();
+    if (local_map_publisher_) {
+      local_map_publisher_->stop();
+    }
     imu_rate_.reset();
     preprocessor_.reset();
     time_keeper_.reset();
@@ -728,6 +748,8 @@ private:
   {
     initialize_srv_.reset();
     relocalize_srv_.reset();
+    // The worker first (stop() in its destructor): it reads the map
+    local_map_publisher_.reset();
     map_publisher_.reset();
     map_.reset();
     odometry_params_.reset();
@@ -1106,6 +1128,7 @@ private:
   rclcpp::Service<InitializeSrv>::SharedPtr initialize_srv_;
   rclcpp::Service<TriggerSrv>::SharedPtr relocalize_srv_;
   std::unique_ptr<MapPublisher> map_publisher_;
+  std::shared_ptr<LocalMapPublisher> local_map_publisher_;
 
   // Set by activate
   double acc_scale_ = 0.0;

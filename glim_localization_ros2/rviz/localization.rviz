@@ -38,6 +38,24 @@ Visualization Manager:
       Selectable: false
       Value: true
     - Class: rviz_default_plugins/PointCloud2
+      Name: Local Map
+      Enabled: false
+      Topic:
+        Value: /glim_localization/local_map
+        Depth: 1
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Style: Points
+      Size (Pixels): 2
+      Color Transformer: AxisColor
+      Axis: Z
+      Use Fixed Frame: true
+      Alpha: 0.6
+      Decay Time: 0
+      Selectable: false
+      Value: false
+    - Class: rviz_default_plugins/PointCloud2
       Name: Aligned Points
       Enabled: true
       Topic:

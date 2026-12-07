@@ -23,6 +23,7 @@
 #include "glim_localization/odometry/odometry_estimation_localization.hpp"
 #include "glim_localization/util/process_claim.hpp"
 #include "glim_localization_ros2/gyro_buffer.hpp"
+#include "glim_localization_ros2/local_map_publisher.hpp"
 #include "glim_localization_ros2/localization_publisher.hpp"
 
 namespace glim_localization_ros2
@@ -75,6 +76,11 @@ public:
   void detach();
   bool attached() const;
 
+  /// Also hand the pose of every frame to local_map (set_pose), with force on the first pose after
+  /// a change of the status reset_count (a reset or a relocalization). Null stops it. detach()
+  /// drops it too. The caller starts and stops the publisher.
+  void set_local_map(std::shared_ptr<LocalMapPublisher> local_map);
+
   /// Raw gyro of a sample given to the odometry (FrameEstimate::w_imu needs it; the core does not
   /// keep it on the frame)
   void add_imu(double stamp, const Eigen::Vector3d & angular_vel);
@@ -118,6 +124,9 @@ private:
 
   mutable std::mutex mutex_;
   std::unique_ptr<LocalizationPublisher> publisher_;
+  std::shared_ptr<LocalMapPublisher> local_map_;
+  std::optional<int> last_reset_count_;  ///< Of the newest status
+  bool force_local_map_ = false;         ///< A reset was seen since the last pose handed over
   std::string map_frame_;
   Eigen::Isometry3d T_base_imu_ = Eigen::Isometry3d::Identity();
   GyroBuffer gyro_;
