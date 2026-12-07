@@ -24,11 +24,12 @@ Mutants (each applied alone, then restored from a copy of the file on the host; 
 | 2 | the receipt recorded before the backlog check (also for dropped frames) | **survived**: unit tests 69/69 and the launch test passed |
 | 3 | a negative age not turned into NaN | killed by `PoseAgeIsTheNodeClockMinusTheReceiptOfTheCloud` |
 | 4 | a zero clock not turned into NaN | killed by `PoseAgeIsNanWhileTheSimClockReadsZero` |
+| 4b | a receipt of 0 not turned into NaN | killed by `PoseAgeIsNanForAReceiptWhileTheSimClockReadZero` |
 | 5 | the cap removed | killed by `ReceiveTimes.IsBoundedAndDropsTheOldestFirst` and `TheOldestEntryOfAFullMapIsTheOneErased` |
 | 6 | `take` does not erase | killed by `ReceiveTimes.TakeReturnsTheRecordedTimeOfExactlyThatStamp` and `TakeErasesEveryEntryUpToTheStampAndKeepsTheNewer` |
 | 7 | `pose_age_max` fed the stamp-based value | killed by `PoseAgeMax...`, `PoseAgeIsTheNodeClock...` and `PoseAgeWarn...` |
 | 8 | the receipt taken after `preprocess` | **survived**: unit tests 69/69 and the launch test passed |
 
-The two survivors have no observable effect with the tools of this change. In 2, the entry of a dropped frame stays in the table until the `take` of a later frame erases it, so only the size of a table that is bounded anyway differs. In 8, a sim clock does not move while `preprocess` runs, so the age is the same; only on a live system would it be shorter by the preprocessing time. Killing them needs a node-level test of `on_points` (or a counter of the table size and a timed fake clock), which this change does not add.
+The two survivors have no observable effect with the tools of this change. In 2, the entry of a dropped frame stays in the table until the `take` of a later frame erases it, so only the size of a table that is bounded anyway differs. In 8, the two ages differ by the preprocessing time (milliseconds), below the resolution of any bound tested here. Killing them needs a node-level test of `on_points` (or a counter of the table size and a timed fake clock), which this change does not add.
 
 - **Open**: CI on amd64 and arm64. The next real-data session needs its own rule, posted on [#260](https://github.com/atinfinity/glim_localization/issues/260) before any run.

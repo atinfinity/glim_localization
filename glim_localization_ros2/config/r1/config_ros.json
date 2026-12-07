@@ -53,7 +53,8 @@
   // pose_age_warn             : [s, >= 0] /diagnostics is WARN while pose_age_max (the largest pose age since the
   //                             previous /diagnostics message, see ~/status pose_age) is above it; it never lowers the
   //                             level of the state. Default 0: no level from the age, nothing changes. Not set by a
-  //                             value that fits one machine: take it from the latency you can accept (docs/ros2.md)
+  //                             value that fits one machine: take it from the latency you can accept (docs/ros2.md).
+  //                             No effect in R1: its pose_age is always NaN, so the level never rises
   // map_odom_transform_tolerance : [s, >= 0] added to the stamp of the map->odom transform only (tf_mode internal_odom
   //                             and external_odom); odom->base, ~/pose, ~/odometry and ~/status keep the frame stamp.
   //                             Default 0: stamped with the frame. A consumer that looks the transform up at the
