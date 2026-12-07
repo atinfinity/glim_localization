@@ -16,6 +16,7 @@ Not checked here (they need other files): compare_methods outcome, load, foreign
 import argparse
 import bisect
 import csv
+import hashlib
 import json
 import os
 import sys
@@ -60,15 +61,15 @@ def nearest(stamps, value, tol):
     return best if best is not None and abs(best - value) <= tol else None
 
 
-def scans_with_pose(clouds, poses):
-    """(cloud stamp, t0, t10) of the clouds in the window that have a pose: the first pose per cloud, within 1 ms."""
+def scans_with_pose(clouds, poses, windowed=True):
+    """(cloud stamp, t0, t10) of the clouds that have a pose (first pose per cloud, within 1 ms); windowed: from 2 s on."""
     if not clouds:
         return []
     stamps = [s for s, _ in clouds]
     t0 = {}
     for s, r in clouds:
         t0.setdefault(s, r)
-    start = stamps[0] + int(WINDOW_S * 1e9) - 1000
+    start = stamps[0] + int(WINDOW_S * 1e9) - 1000 if windowed else stamps[0]
     t10 = {}
     for s, r in poses:
         c = nearest(stamps, s, STAMP_TOL_NS)
@@ -128,7 +129,12 @@ def analyse_run(run, traced):
     clouds, poses = read_recorder(run)
     scans = scans_with_pose(clouds, poses)
     lat = [(r - t0) for _, t0, r in scans]
-    out.update(clouds=len(clouds), window_poses=len(scans),
+    # compare_methods.py latency_median_ms: all answered scans, no window. Shown beside, not used in any check
+    # (mirrored, as compare_methods needs numpy; tests/test_stage_breakdown.py compares the two).
+    every = [r - t0 for _, t0, r in scans_with_pose(clouds, poses, windowed=False)]
+    out.update(clouds=len(clouds), window_poses=len(scans), clouds_sha=hashlib.sha256(
+        repr(sorted({c for c, _ in clouds})).encode()).hexdigest(),
+               benchmark_latency_median_ms=percentile(every, 0.5) / 1e6 if every else None,
                latency_median_ms=percentile(lat, 0.5) / 1e6 if lat else None,
                latency_mean_ms=mean(lat) / 1e6 if lat else None)
     if not os.path.exists(os.path.join(run, "resources.json")):
@@ -140,6 +146,7 @@ def analyse_run(run, traced):
     path = os.path.join(run, "stages.csv")
     if not os.path.exists(path):
         out["void"].append("no stages.csv in a run given as --trace")
+        out.update(counted=0, coverage=0.0, closure_failures=0, counted_latency_median_ms=None)
         return out
     trace = read_trace(path)
     keys = sorted(trace)
@@ -159,6 +166,7 @@ def analyse_run(run, traced):
     if out["coverage"] < COVERAGE_MIN:
         out["void"].append(f"coverage {100 * out['coverage']:.1f} % < 99 %")
     mean_lat = mean([latency for latency, _ in counted])
+    out["counted_latency_median_ms"] = percentile([x for x, _ in counted], 0.5) / 1e6 if counted else None
     out["counted_mean_latency_ms"] = mean_lat / 1e6 if counted else None
     table = {}
     out["scans_without_t5"] = sum(1 for _, st in counted if st["no_t5"])
@@ -180,26 +188,41 @@ def analyse_run(run, traced):
     return out
 
 
+def cell(runs):
+    """Per stage over the runs with the trace: median of the per-run means and of the per-run shares, with min..max."""
+    out = {}
+    for name in STAGES + ("after",):
+        rows = [r["stages"][name] for r in runs if r["trace"] and r.get("stages", {}).get(name)]
+        if not rows:
+            continue
+        out[name] = {"runs": len(rows)}
+        for key in ("mean_ms", "share"):
+            v = [x[key] for x in rows if x[key] is not None]
+            if v:
+                out[name][key] = {"median": percentile(v, 0.5), "min": min(v), "max": max(v)}
+    return out
+
+
 def session_verdict(runs):
-    """The four checks of the rule over a session (runs with and without the trace)."""
-    traced = [r for r in runs if r["trace"] and r.get("counted")]
+    """The four checks of the rule over a session. Every --trace run takes part; one that cannot be evaluated fails."""
+    traced = [r for r in runs if r["trace"]]
     plain = [r for r in runs if not r["trace"] and r["latency_median_ms"] is not None]
-    v = {"coverage": bool(traced) and all(r["coverage"] >= COVERAGE_MIN for r in traced),
-         "closure": bool(traced) and all(r["closure_failures"] == 0 for r in traced),
-         "resolved": bool(traced) and all(r.get("resolved") for r in traced)}
-    if traced and plain:
-        a = percentile([r["latency_median_ms"] for r in traced], 0.5)
-        b = percentile([r["latency_median_ms"] for r in plain], 0.5)
+    v = {"coverage": bool(traced) and all(r.get("counted") and r["coverage"] >= COVERAGE_MIN for r in traced),
+         "closure": bool(traced) and all(r.get("counted") and r["closure_failures"] == 0 for r in traced),
+         "resolved": bool(traced) and all(r.get("resolved") is True for r in traced)}
+    if traced and plain and all(r.get("counted_latency_median_ms") is not None for r in traced):
+        a = percentile([r["counted_latency_median_ms"] for r in traced], 0.5)  # the counted scans
+        b = percentile([r["latency_median_ms"] for r in plain], 0.5)  # the scans of the window
         v["trace_median_ms"], v["no_trace_median_ms"] = a, b
         v["limit_ms"] = max(1.0, 0.03 * b)
         v["undisturbed"] = abs(a - b) <= v["limit_ms"]
     else:
         v["undisturbed"] = None  # needs runs with and without the trace
-    v["accounted_for"] = all(v[k] is True for k in ("coverage", "closure", "undisturbed", "resolved"))
-    counts = {r["clouds"] for r in runs}
-    v["same_clouds"] = len(counts) <= 1
+    v["same_clouds"] = len({r["clouds_sha"] for r in runs}) <= 1
     v["void"] = [f"{r['run']}: {x}" for r in runs for x in r["void"]] + ([] if v["same_clouds"] else ["runs have different clouds"])
+    v["accounted_for"] = not v["void"] and all(v[k] is True for k in ("coverage", "closure", "undisturbed", "resolved"))
     v["perturbed"] = v["undisturbed"] is False
+    v["cell"] = cell(runs)
     return v
 
 
@@ -212,13 +235,15 @@ def markdown(runs, v):
          "Rule: https://github.com/atinfinity/glim_localization/issues/272#issuecomment-7474070114. Latency = recorder receives the pose "
          "minus recorder receives the cloud. Share = mean of the stage over the counted scans / mean latency over the same scans "
          "(means add up, medians do not). S1 is signed. Scans counted: every scan with a pose from 2 s after the first cloud "
-         "that has a complete trace row; none is removed for its value.", ""]
+         "that has a complete trace row; none is removed for its value (the window governs: "
+         "https://github.com/atinfinity/glim_localization/issues/272#issuecomment-7475560426).", ""]
     if v["void"]:
         L += ["**Void, nothing concluded from the run or session:**"] + [f"- {x}" for x in v["void"]] + [""]
     for r in runs:
         label = "with trace" if r["trace"] else "without trace"
         L += [f"## {r['run']} ({label})", "",
-              f"Scans with a pose in the window: {r['window_poses']}; median latency {f(r['latency_median_ms'])} ms."]
+              f"Scans with a pose in the window: {r['window_poses']}; median latency {f(r['latency_median_ms'])} ms; "
+              f"benchmark latency_median_ms (all answered scans; not used in any check) {f(r['benchmark_latency_median_ms'])} ms."]
         if r["trace"] and "stages" in r:
             L += [f"Counted: {r['counted']} (coverage {100 * r['coverage']:.1f} %); mean latency {f(r['counted_mean_latency_ms'])} ms; "
                   f"scans without t5 (all of S4 in S4b): {r['scans_without_t5']}.", "",
@@ -233,9 +258,17 @@ def markdown(runs, v):
             a = r["stages"].get("after")
             if a:
                 L.append(f"| after-pose publishing (beside, not in the latency) | {a['mean_ms']:.2f} | | {a['median_ms']:.2f} | {a['p95_ms']:.2f} |")
-            L += ["", f"S1 + S4b + S7 = {100 * r.get('bound_share', 0):.1f} % of the mean latency (limit 25 %)."]
+            L += ["", f"S1 + S4b + S7 = {f(100 * r['bound_share'], '{:.1f} %') if r.get('bound_share') is not None else 'n/a'} of the mean latency (limit 25 %)."]
             if r.get("not_accounted"):
                 L.append(f"**{r['not_accounted']}**")
+        L.append("")
+    if v["cell"]:
+        L += ["## Cell (runs with the trace): median of the runs, range min..max", "",
+              "| Stage | Mean [ms] | Share |", "| --- | --- | --- |"]
+        for k, c in v["cell"].items():
+            sh = f"{100 * c['share']['median']:.1f} % ({100 * c['share']['min']:.1f}..{100 * c['share']['max']:.1f})" if "share" in c else ""
+            m = c["mean_ms"]
+            L.append(f"| {k} | {m['median']:.2f} ({m['min']:.2f}..{m['max']:.2f}) | {sh} |")
         L.append("")
     L += ["## Accounted for", "",
           f"1. coverage (>= 99 % with a complete monotone row): {'yes' if v['coverage'] else 'NO'}",
@@ -260,6 +293,11 @@ def main(argv=None):
     args = p.parse_args(argv)
     if not args.trace and not args.no_trace:
         p.error("give at least one run directory")
+    methods = {os.path.basename(os.path.dirname(os.path.abspath(d))) for d in args.trace + args.no_trace
+               if os.path.basename(os.path.abspath(d)).startswith("run")}
+    if len(methods) > 1:  # bench/<method>/run<k>: one cell per call
+        print(f"stage_breakdown: the run dirs mix methods ({', '.join(sorted(methods))}): one cell per call", file=sys.stderr)
+        return 2
     try:
         runs = [analyse_run(d, True) for d in args.trace] + [analyse_run(d, False) for d in args.no_trace]
     except (OSError, ValueError, KeyError) as error:

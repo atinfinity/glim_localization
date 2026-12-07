@@ -2,6 +2,8 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import stage_breakdown as sb  # noqa: E402
 
@@ -197,3 +199,84 @@ def test_no_trace_run_with_stages_csv_is_void(tmp_path):
     r = sb.analyse_run(write_run(tmp_path / "n", trace=True), False)
     assert r["void"] == ["no-trace run was traced (GLIM_LOCALIZATION_STAGE_TRACE set?)"]
     assert sb.session_verdict([r])["void"]
+
+
+def test_zero_coverage_traced_run_fails_check_1_and_the_session(tmp_path):
+    runs = [run(tmp_path, "t1"), run(tmp_path, "t2", stamp_shift_ns=2 * MS), run(tmp_path, "n1", trace=False)]
+    v = sb.session_verdict(runs)
+    assert v["coverage"] is False and v["accounted_for"] is False
+    assert "Accounted for: yes" not in sb.markdown(runs, v)
+
+
+def test_trace_run_without_stages_csv_fails_the_checks(tmp_path):
+    runs = [run(tmp_path, "t1"), sb.analyse_run(write_run(tmp_path / "t2", trace=False), True), run(tmp_path, "n1", trace=False)]
+    v = sb.session_verdict(runs)
+    assert v["coverage"] is False and v["closure"] is False and v["resolved"] is False and v["accounted_for"] is False
+    assert any("no stages.csv" in x for x in v["void"])
+    assert "Accounted for: yes" not in sb.markdown(runs, v)
+
+
+def test_void_session_is_never_accounted_for(tmp_path):
+    runs = [run(tmp_path, "t1"), run(tmp_path, "n1", trace=False, resources=False)]
+    v = sb.session_verdict(runs)
+    assert v["void"] and v["accounted_for"] is False and "Accounted for: no" in sb.markdown(runs, v)
+
+
+def test_benchmark_latency_median_uses_all_answered_scans(tmp_path):
+    # latency 134 ms before the window (20 scans), 34 ms and 54 ms in it (20 each)
+    r = run(tmp_path, "a", mod=lambda k, d: dict(d, s5=d["s5"] + (100 if k < 20 else 20 if k >= 40 else 0)))
+    assert abs(r["benchmark_latency_median_ms"] - 54) < 1e-6 and abs(r["latency_median_ms"] - 44) < 1e-6
+    assert r["window_poses"] == 40
+    clouds, poses = sb.read_recorder(str(tmp_path / "a"))
+    assert len(sb.scans_with_pose(clouds, poses, windowed=False)) == N
+    assert "benchmark latency_median_ms (all answered scans; not used in any check)" in sb.markdown([r], sb.session_verdict([r]))
+
+
+def test_benchmark_latency_median_agrees_with_compare_methods(tmp_path):
+    np = pytest.importorskip("numpy")
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "sim", "scripts"))
+    cm = pytest.importorskip("compare_methods")
+    r = run(tmp_path, "a", mod=lambda k, d: dict(d, s5=d["s5"] + (k % 7)))
+    clouds, poses = sb.read_recorder(str(tmp_path / "a"))
+    lat, _, _ = cm.latency(clouds, poses, 1 * MS)
+    assert abs(r["benchmark_latency_median_ms"] - float(np.median(lat))) < 1e-9
+
+
+def test_cell_is_median_of_runs_with_range(tmp_path):
+    runs = [run(tmp_path, f"t{i}", offset_ms=x) for i, x in enumerate((0, 2, 10))]  # S5 20, 22, 30
+    c = sb.session_verdict(runs)["cell"]["S5"]
+    assert abs(c["mean_ms"]["median"] - 22) < 1e-6 and abs(c["mean_ms"]["min"] - 20) < 1e-6 and abs(c["mean_ms"]["max"] - 30) < 1e-6
+    assert abs(c["share"]["median"] - 22 / 36) < 1e-9 and abs(c["share"]["max"] - 30 / 44) < 1e-9
+    assert "| S5 | 22.00 (20.00..30.00) |" in sb.markdown(runs, sb.session_verdict(runs))
+
+
+def test_two_poses_for_one_cloud_first_counts_and_far_pose_is_ignored(tmp_path):
+    path = write_run(tmp_path / "a", trace=False)
+    with open(path + "/poses.csv", "a") as h:
+        h.write(f"{100 * 10**9 + 30 * 100 * MS},1,0,0,0,0,0,0,1\n")  # a second, much earlier pose for scan 30
+        h.write(f"{100 * 10**9 + 30 * 100 * MS + 5 * MS},2,0,0,0,0,0,0,1\n")  # 5 ms from every cloud
+    clouds, poses = sb.read_recorder(path)
+    scans = {s: (t0, t10) for s, t0, t10 in sb.scans_with_pose(clouds, poses)}
+    s30 = 100 * 10**9 + 30 * 100 * MS
+    assert scans[s30][1] == 5000 * MS + 30 * 100 * MS + 34 * MS and len(scans) == 40  # the first pose
+
+
+def test_bound_share_absent_prints_na(tmp_path):
+    r = run(tmp_path, "a", stamp_shift_ns=2 * MS)
+    assert r["counted"] == 0 and "bound_share" not in r
+    assert "S1 + S4b + S7 = n/a of the mean" in sb.markdown([r], sb.session_verdict([r]))
+    r["stages"], r["bound_share"] = {"S1": None}, None  # the report of a run that has a table but no share
+    assert "S1 + S4b + S7 = n/a of the mean" in sb.markdown([r], sb.session_verdict([r]))
+
+
+def test_different_cloud_stamps_with_the_same_count_are_void(tmp_path):
+    a = run(tmp_path, "t1")
+    b = run(tmp_path, "t2")
+    b["clouds_sha"] = "other"
+    assert "runs have different clouds" in sb.session_verdict([a, b])["void"]
+
+
+def test_mixed_methods_are_refused(tmp_path, capsys):
+    a = write_run(tmp_path / "glim" / "run1")
+    b = write_run(tmp_path / "glim_gpu" / "run1")
+    assert sb.main(["--trace", a, b]) == 2 and "mix methods" in capsys.readouterr().err
