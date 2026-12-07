@@ -328,7 +328,9 @@ case "$1" in
   launch) echo "active: waiting for"; echo "${STUB_BACKEND:-}"; 
           # as the real one: TERM ends the launch and orphans the node, which handles TERM itself; the launch ends with it
           (exec -a "${STUB_NODE_NAME:-/x/lib/glim_localization_ros2/glim_localization_node}" bash -c '
-            if [[ -n "$STUB_IGNORE_TERM" ]]; then trap "" TERM; else trap "exit 0" TERM; fi
+            # the real node writes the stage trace in stop(), on TERM
+            stop() { [[ -z "$GLIM_LOCALIZATION_STAGE_TRACE" || -n "$STUB_NO_TRACE" ]] || echo stamp > "$GLIM_LOCALIZATION_STAGE_TRACE"; exit 0; }
+            if [[ -n "$STUB_IGNORE_TERM" ]]; then trap "" TERM; else trap stop TERM; fi
             echo $$ > "$STUB_DIR/node.pid"; for _ in $(seq 1200); do /bin/sleep 0.05; done') &
           p=$!; trap 'exit 0' TERM; wait $p; exit 0 ;;
   bag) lines() { cat "$STUB_SAMPLES" | wc -l; }
@@ -933,9 +935,32 @@ def test_a_failed_gpu_run_stops_the_sampler(rec, harness):
     assert json.loads((base / "gpu_samples.jsonl").read_text().splitlines()[-1])["kind"] == "after"
 
 
-def test_a_cpu_run_still_stops_the_launch_only(rec, harness):
+def test_a_glim_run_stops_the_node_itself(rec, harness):
     done, _ = harness("glim")
+    assert done.returncode == 0 and not harness.node_left
+
+
+def test_another_method_still_stops_the_launch_only(rec, harness):
+    done, _ = harness("lidarloc")
     assert done.returncode == 0 and harness.node_left
+
+
+def test_a_glim_node_that_ignores_term_is_killed_and_fails_the_run(rec, harness):
+    done, base = harness("glim", STUB_IGNORE_TERM="1")
+    assert done.returncode == 1 and "did not stop" in done.stderr
+    assert not (base / "resources.json").exists() and not harness.node_left
+
+
+def test_a_traced_run_has_its_stage_trace(rec, harness):
+    done, base = harness("glim", SIM_BENCH_STAGE_TRACE="1")
+    assert done.returncode == 0, done.stderr
+    assert (base / "stages.csv").read_text() == "stamp\n" and (base / "resources.json").exists()
+
+
+def test_a_traced_run_without_its_stage_trace_does_not_exist(rec, harness):
+    done, base = harness("glim", SIM_BENCH_STAGE_TRACE="1", STUB_NO_TRACE="1")
+    assert done.returncode == 1 and "did not write the stage trace" in done.stderr
+    assert not (base / "resources.json").exists()
 
 
 def test_a_cpu_run_has_no_gpu_file_and_the_same_config(rec, harness):
@@ -1451,3 +1476,15 @@ def test_a_prepared_session_gives_every_run_its_reference_and_skips_ndt_on_the_d
 def test_a_session_on_world_variants_has_no_reference(session):
     done, log, _ = session("t", "1", "walls")
     assert done.returncode == 0 and not any("bench_run.sh" in line and "--gt" in line for line in log)
+
+
+def test_a_traced_run_whose_node_died_is_kept_as_such(rec, harness):
+    done, base = harness("glim", SIM_BENCH_STAGE_TRACE="1", STUB_KILL_NODE="1", STUB_NO_TRACE="1")
+    assert done.returncode == 0, done.stderr
+    assert json.loads((base / "resources.json").read_text())["node_exited"] is True
+
+
+def test_a_glim_run_whose_pid_is_not_the_node_does_not_exist(rec, harness):
+    done, base = harness("glim", STUB_NODE_NAME="/usr/bin/python3")
+    assert done.returncode == 1 and "/glim_localization_node" in done.stderr and "is not" in done.stderr
+    assert not (base / "resources.json").exists()

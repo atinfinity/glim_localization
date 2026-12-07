@@ -1,0 +1,24 @@
+# Benchmark runs stop the node itself ([#272](https://github.com/atinfinity/glim_localization/issues/272))
+
+- **Problem**: the first Mac CPU session under the [rule](https://github.com/atinfinity/glim_localization/issues/272#issuecomment-7474070114) (6 runs of `glim`, trace off and on in turn, at `ff6191c`) produced no `stages.csv` in any traced run.
+  - `bench_run.sh` stopped a `glim` run with SIGTERM to `ros2 launch`. On Jazzy the launch exits about 5 ms later (rc 143) and does not forward the signal to the node.
+  - The script (PID 1 of the container) then exits, so the node is killed without running `stop()`, which is where the stage trace is written.
+  - No `node.log` had a shutdown line. Only `glim_gpu` already stopped the node itself, to free its GPU memory.
+- **Change**: every `glim*` run now stops the node itself with SIGTERM.
+  - It waits up to 20 s, then kills the node and fails the run, as `glim_gpu` did. Only then does it stop the launch.
+  - A traced run whose node did not write its trace fails and leaves no `resources.json`.
+  - A run whose node died during the run is kept as before, with `node_exited`.
+  - `lidarloc` runs are unchanged.
+- **Verification**:
+  - In a debug container (not a measurement, no data played), the node got SIGTERM first. It logged `stage trace: wrote 0 frames ...` about 5 ms later and left a `stages.csv` with the header. This shows the write path in `stop()` only; rows of real frames are shown by the repeat session.
+  - `scripts/tests/test_bench_maps.py`: 7 new or changed cases (the node is stopped; `lidarloc` stops the launch only; a node that ignores TERM fails the run; a traced run has its trace; a missing trace fails the run; a node that died keeps its run; a pid that is not the node fails a `glim` run). All 193 pass in the dev image.
+  - 6 mutants on the new lines are all killed: stopping only `glim_gpu`, no trace check, no `node_exited` guard, no TERM to the node, no exit after a missing trace, and checking the node pid for `glim_gpu` only (found in review).
+- **The void session, reported as the rule requires.** arm64, Docker, shared Mac, image built 2026-12-05.
+  - Load: the 1-minute load was 1.29 to 1.65 before and after every run, against the limit of 4.0. No other container was running.
+  - All 6 runs were `pass` in `compare_methods.py`, and the recorder got all 601 clouds in every run.
+  - Benchmark `latency_median_ms` (all answered scans; not used in any check): 18.33, 18.36, 18.31, 18.44, 18.34 and 18.39 ms for runs 1 to 6. Runs 2, 4 and 6 were the traced ones.
+  - `stage_breakdown.py`: coverage NO and closure NO (no `stages.csv`), "the trace does not disturb" NOT CHECKED, resolved NO. **Void; nothing is concluded.** The repeat the rule allows is made after this fix.
+  - Deviations:
+    - `docker compose` could not create a network on the shared host, so both services ran as plain `docker run` with the same environment (`ROS_DOMAIN_ID=42`, discovery on localhost).
+    - `sim_eval.sh` and `sim_benchmark.sh` would build images, so their steps were run by hand. There is therefore no `host.json`.
+    - The dev image differs from the current image inputs by one test-only dependency layer.
