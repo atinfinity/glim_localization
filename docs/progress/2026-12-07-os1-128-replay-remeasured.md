@@ -11,7 +11,7 @@
 - **Commit**: `87efbdd` (origin/main at the time), `scripts/smoke_os1_128.sh` with the shipped config. Run in Docker (arm64 image, no network) on a shared Mac host.
 - **Data**: GLIM's public `os1_128_01_downsampled` (the bag of the [2026-12-04 entry](2026-12-04-os1-128-real-signals.md)), converted with `bag_to_replay.py`. The mapper log of run 1 reports `mapped 1153 frames into 74 submaps ... 1122 trajectory poses`; the held-out replay estimated 302 of 302 frames. These counts match the 2026-11-24 run ([PROGRESS](../PROGRESS.md), "Real-data smoke test"): 1153 frames, 74 submaps, 1122 poses, 302 held-out frames. The 2026-12-04 entry also lists 11525 IMU samples for this bag.
 - **Config and threads**: the shipped configs that the script copies into each output directory: `num_threads` 2 in the preprocessing and in the localization odometry, `init_yaw_search_num_threads` 0.
-- **Runs**: run 1 used a new map cache, so both maps were rebuilt (`rebuilt (no cached map)`); runs 2 and 3 used the same cache and the log of each says `reused` for both maps, so all three replay on one map (map from the first 80 s, held-out tail of 302 frames). Runs were serialized; no other container run was active.
+- **Runs**: run 1 used a new map cache, so both maps were rebuilt (`rebuilt (no cached map)`); runs 2 and 3 used the same cache and the log of each says `reused` for both maps, so all three replay on one map (map from the first 80 s, held-out tail of 302 frames). The runs were serialized with this project's other container runs; the Mac is shared, and other work on it was not controlled (the load is in the table).
 - **Load**: `uptime` just before and after each run (1-minute load average). It was not controlled.
 
 ## Result
@@ -37,7 +37,7 @@ The 2026-12-04 run (`559d8bf`) is a single run, 307 commits behind `87efbdd`; od
 
 ## What this cannot show
 
-- Real-time capability. It is one sequence of 30 s on one shared host, replayed offline, with the odometry only (no ROS node, no transport, no other load on the machine). Real-time capability remains not established.
+- Real-time capability. It is one sequence of 30 s on one shared host, replayed offline, with the odometry only (no ROS node, no transport). Real-time capability remains not established.
 - Which change removed the spikes. The old commit was not rerun, and the code, the load and possibly the bag differ.
 - That the 2026-11-24 recording and `os1_128_01_downsampled` are the same bag. The frame, submap and pose counts match, but the 2026-11-24 data is called private in PROGRESS and no first stamp was recorded then.
 - A spread under load. The load stayed between 1.35 and 3.66 and was not varied. Three runs give a range, not a distribution.
