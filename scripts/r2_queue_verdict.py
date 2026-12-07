@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """Verdict of the queue bound run (max_queued_frames 5) on real data: per-run files to a verdict JSON.
 
-The rule (cells, void runs, guards, pass lines P1 to P3) is fixed before the run; the lines are the named
-constants below and must not move afterwards. Pure Python, no ROS and no numpy.
+The rule (cells, void runs, guards, pass lines P1 to P4, the judged statuses) is fixed before the run
+(the second queue-bound rule of the issue on the queue bound); the lines are the named constants below and must
+not move afterwards. Pure Python, no ROS and no numpy.
 
 Input: ROOT holds one directory per run (any name), each with these three files.
-  status.csv  header: stamp,state,pose_age,input_backlog_drops,processing_time,reset_count,first_pose_wait_drops
+  status.csv  header: stamp,state,pose_age,input_backlog_drops,processing_time,reset_count,first_pose_wait_drops,
+              clock_seen
               one row per ~/status message; stamp in seconds; state is TRACKING, LOST, ...;
               pose_age in sim seconds; input_backlog_drops is the node's running count; reset_count is the
               node's running count of resets; first_pose_wait_drops (int) is above 0 on the status of a frame
-              dropped while waiting for the first pose.
+              dropped while waiting for the first pose; clock_seen [s] is the last /clock value the recorder had seen
+              when it received the status (NaN before the first /clock message).
   pose.csv    header: stamp,x,y,z,qx,qy,qz,qw   one row per ~/pose message
   run.json    cell (U1, B1, UL, BL, UL8 or BL8), rate, bound, run_index (1 to 3), attempt (1 or 2),
               scans_played, scans_received, scans_with_pose, final_state (last status),
               scans_received_source (stopping_line, diagnostics or none), harness_failed (optional bool),
+              clock_end (the last /clock value of the run, null if none was received),
+              stopping_summary (the numbers of the node's stopping line, among them without_gyro; null without it),
               active_before_play (bool), stopping_summary_status_count (clouds minus backlog drops),
               pose_age_max (/diagnostics), load1 (1-min load)
               Keys a failed run may lack are read with safe defaults (never a KeyError).
@@ -28,12 +33,22 @@ Choices the rule text must state:
     and by a cloud the TimeKeeper rejected (it has no status).
   - Void runs also include: scans_received_source "none" or scans_received null (scans_received_unknown), and
     harness_failed true.
-  - Only finite pose_age values are judged (P2, G-load, reported ages, predictions). A P2 window without a
-    finite age fails P2. G-load takes the median of the finite ages among the last 10 statuses (fewer if there
-    are fewer); with none it fails.
+  - Only finite pose_age values of judged statuses are read (P2, G-load, reported ages, predictions). A status is
+    judged for its age iff its clock_seen is finite and at most clock_end - JUDGED_MARGIN_S (exactly the limit is
+    judged; NaN is not). After the player ends /clock stops and a later status reads the stopped clock: its age is
+    too small. The ages of the frames the node works off after the player ends are not judged in any cell.
+  - A P2 window without a finite judged age fails P2, and so does a run with fewer than P2_MIN_AGES judged finite
+    ages in the whole run (counted over all judged statuses, not only the window). G-load takes the maximum
+    finite age over the judged statuses of each UL run; with none it fails.
   - Clock guard: a finite pose_age below 0 or above AGE_CLOCK_MAX_S (exactly 0 and exactly the limit pass) in any
     valid run means the age mixes two time bases (header stamp against the node clock). The result is
-    undetermined with the reason clock_mismatch, decided before P2 and G-load read an age. NaN is ignored.
+    undetermined with the reason clock_mismatch, decided first, over all rows, before any age is read. NaN is
+    ignored.
+  - A valid run without a clock_seen column or with a null clock_end makes the result undetermined with the
+    reason clock_unobserved (after the clock guard).
+  - P4 (separate from "5 is a sound starting value", which is P1, P2 and P3): in every valid run of every cell
+    the stopping summary has without_gyro 0. 1 fails; a missing summary or a missing without_gyro fails. Neither
+    voids the run. P1, P3, P4 and the drop and status counts of P2 read the whole run, not the judged statuses.
   - A run with no status or no pose is a valid run; it fails the lines it cannot meet (no status:
     no drop count and no final state). It is not void.
   - P2 "from 3 s on" counts from the first pose stamp of the run, as the reference comparison does. No pose: P2 fails.
@@ -48,7 +63,6 @@ import glob
 import json
 import math
 import os
-import statistics
 import sys
 
 # ---- the lines of the rule ---------------------------------------------------------------------------
@@ -59,8 +73,10 @@ RUNS_PER_CELL = 3
 COMPARE_FROM_S = 3.0            # poses compared from this long after the first pose
 NOISE_TRANS_M = 0.05            # G-noise, and P1
 NOISE_ROT_DEG = 0.5
-LOAD_AGE_MIN_S = 2.0            # G-load: median pose_age of the last LOAD_LAST statuses, at least
-LOAD_LAST = 10
+LOAD_AGE_MIN_S = 2.0            # G-load: the maximum finite pose_age over the judged statuses of each UL run, at least
+JUDGED_MARGIN_S = 1.0           # a status is judged for its age iff clock_seen <= clock_end - this
+P2_MIN_AGES = 50                # a BL run with fewer judged finite ages fails P2
+P4_WITHOUT_GYRO = 0             # without_gyro of the stopping summary of every valid run
 FALLBACK_RATE = 8.0             # the single fallback, decided from UL alone
 P1_POSE_SLACK = 1               # scans with a pose at least received minus this
 P2_AGE_MAX_S = 2.0              # at 4x; from COMPARE_FROM_S on. Scaled by rate / P2_RATE at the fallback rate
@@ -71,9 +87,11 @@ CELLS = {"U1": (0, 1.0), "B1": (5, 1.0), "UL": (0, 4.0), "BL": (5, 4.0),
          "UL8": (0, FALLBACK_RATE), "BL8": (5, FALLBACK_RATE)}
 AGE_CLOCK_MAX_S = 1e6           # a finite pose_age of a valid run outside [0, this] means two time bases: undetermined
 # reported only (the predictions), never judged
-PRED_B1_AGE_MAX_S = 0.2
-PRED_UL_FINAL_AGE_S = (5.0, 25.0)
-PRED_BL_AGE_MAX_S = (0.8, 1.3)
+PRED_B1_AGE_MAX_S = 0.2         # all ages: judged statuses only
+PRED_UL_AGE_MAX_S = (5.0, 25.0)
+PRED_UL_POSE_SLACK = 2          # scans with a pose at least received minus this
+PRED_BL_AGE_MAX_S = (0.5, 1.3)
+PRED_BL_MIN_AGES = 100
 PRED_BL_DROPPED = (0.15, 0.50)
 
 
@@ -89,8 +107,14 @@ def load_run(d):
                  ("scans_received", None), ("scans_received_source", None), ("scans_with_pose", 0),
                  ("final_state", None), ("stopping_summary_status_count", None), ("harness_failed", False)):
         run.setdefault(k, v)
-    st = read_csv(os.path.join(d, "status.csv"))
+    with open(os.path.join(d, "status.csv"), newline="") as f:
+        reader = csv.DictReader(f)
+        st = list(reader)
+        run["clock_column"] = "clock_seen" in (reader.fieldnames or [])
+    run.setdefault("clock_end", None)
+    run.setdefault("stopping_summary", None)
     run["status"] = [dict(stamp=float(r["stamp"]), state=r["state"], age=float(r["pose_age"]),
+                          clock_seen=float(r["clock_seen"]) if r.get("clock_seen") not in (None, "") else math.nan,
                           drops=int(float(r["input_backlog_drops"])),
                           reset=int(float(r["reset_count"])) if r.get("reset_count") not in (None, "") else None,
                           wait=int(float(r["first_pose_wait_drops"])) if r.get("first_pose_wait_drops") not in (None, "") else None)
@@ -154,18 +178,35 @@ def finite(x):
     return [a for a in x if math.isfinite(a)]
 
 
+def judged(run, s):
+    """Whether the status s is judged for its age: clock_seen finite and at most clock_end - JUDGED_MARGIN_S."""
+    end = run["clock_end"]
+    return end is not None and math.isfinite(s["clock_seen"]) and s["clock_seen"] <= end - JUDGED_MARGIN_S
+
+
+def judged_ages(run):
+    """Finite ages of the judged statuses of the whole run."""
+    return finite(s["age"] for s in run["status"] if judged(run, s))
+
+
 def late_ages(run):
-    """Finite ages of the statuses from COMPARE_FROM_S after the first pose; empty without a pose."""
+    """Finite ages of the judged statuses from COMPARE_FROM_S after the first pose; empty without a pose."""
     if not run["pose"]:
         return []
     t0 = (min(run["pose"]) + COMPARE_FROM_S * 1e6) / 1e6
-    return finite(s["age"] for s in run["status"] if s["stamp"] >= t0)
+    return finite(s["age"] for s in run["status"] if s["stamp"] >= t0 and judged(run, s))
 
 
 def load_age(run):
-    """Median of the finite ages among the last LOAD_LAST statuses; -inf (fails G-load) with none."""
-    a = finite(s["age"] for s in run["status"][-LOAD_LAST:])
-    return statistics.median(a) if a else -math.inf
+    """Maximum finite age over the judged statuses; -inf (fails G-load) with none."""
+    a = judged_ages(run)
+    return max(a) if a else -math.inf
+
+
+def gyro_ok(run):
+    """P4 for one run: the stopping summary counts P4_WITHOUT_GYRO frames without gyro. A missing summary fails."""
+    summary = run.get("stopping_summary")
+    return isinstance(summary, dict) and summary.get("without_gyro") == P4_WITHOUT_GYRO
 
 
 def select_valid(runs):
@@ -212,6 +253,7 @@ def check_p2(run, limit):
     ages = late_ages(run)
     c = {"drops_above_zero": bool(run["status"]) and final_drops(run) > 0,
          "age_bounded": bool(ages) and max(ages) <= limit,
+         "ages_enough": len(judged_ages(run)) >= P2_MIN_AGES,
          "status_count_matches": run["stopping_summary_status_count"] is not None
          and frame_status_count(run) == run["stopping_summary_status_count"]}
     return {"checks": c, "pass": all(c.values()), "age_max_from_3s": max(ages) if ages else None}
@@ -224,9 +266,10 @@ def check_p3(run, ref):
 
 
 def reported(cell, run):
-    ages = finite(s["age"] for s in run["status"])
+    ages = judged_ages(run)
     rec = {"scans_received": run["scans_received"], "scans_with_pose": run["scans_with_pose"],
            "drops": final_drops(run), "age_max": max(ages) if ages else None, "age_final": ages[-1] if ages else None,
+           "judged_ages": len(ages), "without_gyro": (run.get("stopping_summary") or {}).get("without_gyro"),
            "pose_age_max_diag": run.get("pose_age_max"), "load1": run.get("load1")}
     n = run["scans_received"] or 1
     rec["processed_share"] = run["scans_with_pose"] / n
@@ -236,9 +279,12 @@ def reported(cell, run):
     elif cell == "B1":
         rec["prediction_ok"] = rec["drops"] == 0 and rec["age_max"] < PRED_B1_AGE_MAX_S
     elif cell.startswith("UL"):
-        rec["prediction_ok"] = PRED_UL_FINAL_AGE_S[0] <= rec["age_final"] <= PRED_UL_FINAL_AGE_S[1]
+        rec["prediction_ok"] = (PRED_UL_AGE_MAX_S[0] <= rec["age_max"] <= PRED_UL_AGE_MAX_S[1]
+                                and rec["without_gyro"] == P4_WITHOUT_GYRO
+                                and run["scans_with_pose"] >= (run["scans_received"] or 0) - PRED_UL_POSE_SLACK)
     elif cell.startswith("BL"):
         rec["prediction_ok"] = (PRED_BL_AGE_MAX_S[0] <= rec["age_max"] <= PRED_BL_AGE_MAX_S[1]
+                                and rec["judged_ages"] >= PRED_BL_MIN_AGES
                                 and PRED_BL_DROPPED[0] <= rec["dropped_share"] <= PRED_BL_DROPPED[1])
     return rec
 
@@ -254,12 +300,18 @@ def build_verdict(runs):
             reasons.append(f"cell_{name}_without_{RUNS_PER_CELL}_valid_runs")
         return cells[name]["complete"]
 
-    # clock guard: before any age is read by G-load or P2
-    if any(not 0.0 <= a <= AGE_CLOCK_MAX_S for c in cells.values() for r in c["valid"].values() for a in finite(s["age"] for s in r["status"])):
+    # clock guard, then the clock observation: before any age is read by G-load or P2
+    valid_runs = [r for c in cells.values() for r in c["valid"].values()]
+    early = None
+    if any(not 0.0 <= a <= AGE_CLOCK_MAX_S for r in valid_runs for a in finite(s["age"] for s in r["status"])):
+        early = "clock_mismatch"
+    elif any(not r["clock_column"] or r["clock_end"] is None for r in valid_runs):
+        early = "clock_unobserved"
+    if early:
         for c in cells.values():
             c["valid"] = sorted(c["valid"])
-        return {"overall": "undetermined", "undetermined_reasons": ["clock_mismatch"], "guards": {}, "lines": {},
-                "cells": cells, "bl_cell": "BL", "reported": {}}
+        return {"overall": "undetermined", "undetermined_reasons": [early], "guards": {}, "lines": {},
+                "cells": cells, "bl_cell": "BL", "reported": {}, "p4": {}, "statements": {}}
 
     # guards; G-load and its fallback are decided from UL alone
     guards = {}
@@ -304,6 +356,8 @@ def build_verdict(runs):
         res = {i: check_p2(r, p2_limit(rate)) for i, r in cells[bl]["valid"].items()}
         lines["P2"] = {"runs": res, "pass": all(x["pass"] for x in res.values()), "age_limit_s": p2_limit(rate)}
 
+    p4_runs = {n: {i: gyro_ok(r) for i, r in c["valid"].items()} for n, c in cells.items() if c["valid"]}
+    p4 = {"runs": p4_runs, "pass": bool(p4_runs) and all(all(v.values()) for v in p4_runs.values())}
     rep = {n: {i: reported(n, r) for i, r in c["valid"].items()} for n, c in cells.items() if c["valid"]}
     if reasons or len(lines) < 3:
         overall = "undetermined"
@@ -311,8 +365,11 @@ def build_verdict(runs):
         overall = "pass" if all(v["pass"] for v in lines.values()) else "fail"
     for c in cells.values():
         c["valid"] = sorted(c["valid"])
+    # two statements, never merged: P1 to P3 for "5 is a sound starting value", P4 for the 30 s gyro horizon
+    statements = {"starting_value_5_is_sound": overall,
+                  "gyro_horizon_keeps_the_poses": ("pass" if p4["pass"] else "fail") if p4_runs else "undetermined"}
     return {"overall": overall, "undetermined_reasons": reasons, "guards": guards, "lines": lines,
-            "cells": cells, "bl_cell": bl, "reported": rep}
+            "cells": cells, "bl_cell": bl, "reported": rep, "p4": p4, "statements": statements}
 
 
 def strict(x):
