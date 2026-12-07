@@ -2,14 +2,15 @@
 
 - **Change**: the CPU module computes the per-frame map residual with `calc_delta()`, `update_correspondences()` and `evaluate()` without Hessians, instead of `linearize()` followed by `error()`. The loop is `map_residual_sums` in `map_factor_builder.cpp`, and a unit test compares it with the old path. The inlier ratio, the states and the GPU module are not touched.
   - **Why the values are identical.** At the pinned gtsam_points 1.2.2:
-    - `error()` is `evaluate(calc_delta(values))`. It does not update the correspondences.
-    - `linearize()` calls `update_correspondences()` and then `evaluate()` with the Hessian outputs. Inside the VGICP `evaluate`, the correspondences are updated lazily, so the first call after a pose change does the correspondence pass and later calls reuse it.
+    - `error()` is `evaluate(calc_delta(values))`, and makes no correspondence update of its own.
+    - `linearize()` calls `update_correspondences()` and then `evaluate()` with the Hessian outputs.
+    - The VGICP `evaluate` updates the correspondences itself only when the factor has none (`correspondences.size()` differs from the source size). A pose change alone does not trigger it.
     - The old code therefore read `error()` on the correspondences that `linearize()` had just left. The new code makes the same two calls with the same `delta`, and skips only the evaluation that fills the Jacobians and the `HessianFactor`. That evaluation writes only its outputs, so the later `evaluate()` reads the same state.
   - The calls go through the public `IntegratedMatchingCostFactor` interface. The VGICP overrides are private. If a library bump hides these methods, the build fails. If a bump makes `error()` update the correspondences, the code stays correct.
 - **Decisions**:
   - **Rejected: reuse the smoother's linearization.** The map factors in the smoother are linearized elsewhere, at every level and behind `CachedFactor`. Reading their error would change what the residual means (finest level, estimate pose).
   - **Rejected: evaluate only every N-th frame.** The other frames would show a stale residual in `frames.csv`, the status message and the offline scripts.
-  - **Rejected during the work: "drop `linearize()`, keep `error()`".** `error()` does not update the correspondences, so this would read old ones. The replacement above keeps the correspondence pass.
+  - **Rejected during the work: "drop `linearize()`, keep `error()`".** On the fresh factors built here every frame, this gives the same values, because the first `evaluate()` updates the correspondences itself. It was dropped because it relies on that internal check. The replacement calls `update_correspondences()` explicitly, as `linearize()` does. The unit test cannot tell the two apart on fresh factors.
   - The residual feeds status, `frames.csv`, the ROS message and the offline scripts. The states read only the inlier ratio, so no state can change.
 - **Verification** (profile: [comment](https://github.com/atinfinity/glim_localization/issues/270#issuecomment-7473114408)): Docker, arm64, on a shared Mac, one container run at a time. Base `9315d80`, candidate `53534f9`. All numbers are from the issue comments.
   - **Profile** (base with a local timer patch, shipped CPU config, one run per data set; `t_odometry_ms` of the rows with `result=estimated`, first frame left out). The patch put `std::chrono` around the parts of `OdometryEstimationLocalizationCPU::evaluate_map_quality` and printed one line per frame to stderr, joined to `frames.csv` by stamp. It is not committed.
