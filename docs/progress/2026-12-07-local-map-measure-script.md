@@ -9,16 +9,27 @@
   - Line 1 counts the points held as the `~/map` message plus the largest `~/local_map` message of the run, whatever order they arrived in. A running sum of the newest of each would miss local clouds that arrive before the map.
   - node-static: the viewer beside the node (`node_static/<arm>_<i>/view/messages.csv`) must hold exactly one `~/map` message in the `today` and `opt1` runs and none in `false`; otherwise the run is invalid.
   - Yard: run.json `cell` must be the arm of the directory, and a B run whose viewer got no `~/local_map` message is invalid (no subscriber is proven, no local cloud was built).
-  - node-static measures only after the node logged `active: waiting for ...` (the line of `on_activate`); `published ~/map` comes at configure, before an activation that may fail. Without it within 10 minutes the run fails and writes no `result.json`. On any failure the script stops the viewer, the node and its launch by pid: TERM, up to 30 s, then KILL, so it never waits for ever. Before the node pid is known, the node is found as a child of the launch (`pgrep -P`, which works because `ros2 launch` starts the node directly), so no node is left behind. A node that needed KILL gives no result.
+  - node-static measures only after the node logged `active: waiting for ...` (the line of `on_activate`); `published ~/map` comes at configure, before an activation that may fail. Without it within 10 minutes the run fails and writes no `result.json`. On any failure the script stops the viewer, the node and its launch by pid: TERM, up to 30 s, then KILL, so it never waits for ever. Before the node pid is known, the node is found as a child of the launch (`pgrep -P`, which works because `ros2 launch` starts the node directly), so no node is left behind. A node that needed KILL gives no result: its `result.json` is removed and the run exits 1.
   - Each route and node-static run gets a copy of the whole shipped config tree and uses its `r2`, since the R2 `config.json` reads its odometry and sensor files from `../r1`; a copy of `r2` alone would not load.
-  - The restamped yard bag is kept per recording name (`<root>/yard_bags/<name>`), so a new recording is never replaced by an old one. A repeated run: move the bad directory to `<arm>_<i>.invalid-<k>`; the verdict lists it and does not read it.
+  - The restamped yard bag is kept per recording name (`<root>/yard_bags/<name>`), so a new recording is never replaced by an old one. A result is never overwritten. To repeat a run, move the bad directory to `<arm>_<i>.invalid-<k>` and call the same subcommand again. The verdict lists the moved directory and does not read it.
+    - The host skips every run directory that holds a `host_check.json` with `ok` true and run exit 0, so only the missing run runs again.
+    - It stops with exit 2, before any check and without touching anything, at a directory that has files but no such check.
+    - It writes `host_check.json` only into a directory that was empty or absent when that run started.
   - The 5 GB switch is `pilot.json`: either VmHWM above 5 000 000 000 bytes (kB times 1024) means the 5 M / 700 m map; the verdict recomputes it and takes a run on another map as invalid.
   - `r2_queue_run.sh` does not work on the sim bag as is: its defaults are `/points`, `/imu` and `/initialpose`, and the recording's log time is wall time, not the header stamp. `yard` restamps the bag with `sim/scripts/restamp_bag.py`, then passes the sim topics, the benchmark's `bench_play_qos.yaml`, `--bound 0` (the shipped `max_queued_frames`) and the config of `ros_config.py`, which holds the initial pose. `bench_run.sh` is not changed.
   - The script is a host driver. On the host, `map`, `pilot`, `route`, `node-static` and `yard <name>` start every single run in its own container: each map, each pilot run, each arm and repetition, and the yard bag restamp. They use `LOCAL_MAP_DOCKER_RUN`, a command prefix that defaults to `scripts/docker_run.sh`, and call `local_map_measure.sh one ...` inside. `LOCAL_MAP_ROOT` is a path relative to the repository, since the container sees only the repository.
   - Around each container the host runs the benchmark's own session checks from `scripts/bench_session.sh`, sourced and not copied:
     - before the run: `bench_foreign`, `bench_wait_load` and `bench_foreign` again;
     - after the run: `bench_foreign` and `bench_wait_load`.
-  - The defaults are no expected container (`LOCAL_MAP_EXPECTED_CONTAINERS`), a load limit of 1.0 and a wait of 300 s. A load that cannot be read is never a quiet host. On a host without `/proc/loadavg`, `BENCH_LOADAVG` names the file.
+  - `LOCAL_MAP_EXPECTED_CONTAINERS` stays empty. The run's own container (`compose run --rm`, a generated name) exists neither before nor after the run, so listing it would fail every before check with "missing".
+  - The host load is read live:
+    - On Linux it is `/proc/loadavg`, with a default limit of 1.0.
+    - On the Mac, which has no `/proc/loadavg`, it is the Mac's own 1-minute load from `sysctl -n vm.loadavg`, with a default limit of 4.0. That is the limit of the earlier Mac sessions (the #270 rule).
+    - `LOCAL_MAP_HOST_LOAD_LIMIT` overrides the limit, and the source and limit are logged at the start.
+    - `bench_session.sh` gained this fallback in a backward-compatible way: `bench_loadavg` still reads `BENCH_LOADAVG` or `/proc/loadavg` first, and the new `bench_load_source` says which source it reads.
+    - The host driver refuses `BENCH_LOADAVG` (exit 2), so a static file can never stand in for the load.
+    - The wait is 300 s by default. A load that cannot be read is never a quiet host.
+  - Inside the container, the load check reads the Docker VM's `/proc/loadavg`, with `LOCAL_MAP_LOAD_LIMIT` defaulting to 1.0.
   - The load and the containers are logged before and after each run. Each run directory gets `host_check.json`, with the before and after readings, `ok` and the run's exit code.
   - When a check fails:
     - foreign or missing containers, or a high load, before a run: the run is not started and the session stops (exit 6 or 8);
@@ -28,8 +39,17 @@
   - Inside the container, `one` refuses to start (exit 2) unless the host driver set `LOCAL_MAP_HOST_CHECKED=1`, and it reads the load once more right before the measured part. The host subcommands refuse to run inside the container. `yard record` runs on the host as before.
 - **Verification**:
   - `scripts/tests/test_local_map_verdict.py` on synthetic run directories, including two local clouds before the map, the node-static `~/map` count, and a missing or failed host check.
-  - `shellcheck -x` on the script.
-  - The host driver, with a stub `docker` and a stub `LOCAL_MAP_DOCKER_RUN`. These cases were checked:
+  - `shellcheck -x` on the script and on `bench_session.sh`.
+  - `scripts/tests/test_local_map_measure.py` runs the host driver with a stub `docker`, a stub `LOCAL_MAP_DOCKER_RUN` and the live load. It covers:
+    - one container per run, with `host_check.json`;
+    - a repeat after one run was moved away, where only that run is repeated and every other file is unchanged byte for byte;
+    - a directory with files but no ok check, where the driver stops before any run;
+    - a foreign container before and after a run;
+    - a load above the limit;
+    - a refused `BENCH_LOADAVG`;
+    - `one` without the host driver;
+    - the sysctl fallback of `bench_loadavg` with a stub `sysctl`, including the Mac limit of 4.0 at 3.99 and 4.0.
+  - Earlier, by hand, with the same stubs, these cases were checked:
     - one container call per run, with the logged lines and `host_check.json`;
     - a foreign container before a run (exit 6, not started) and after a run (exit 6, `ok` false);
     - a high load and an unreadable load (exit 8, not started);
