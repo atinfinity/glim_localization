@@ -20,7 +20,7 @@ earlier check of 2026-11-24 used the arm64 image.
 | ROS base image | `ros:jazzy-ros-base@sha256:5147d3ae…` in all four Dockerfiles | Docker Hub official image | multi-platform index, created 2026-11-20 | ROS packages under their own licenses (mostly Apache-2.0 and BSD), Ubuntu packages under theirs |
 | robot_localization (test only) | apt `ros-jazzy-robot-localization` (3.8.4 in the public ROS index when written), unpinned, with its ROS and Ubuntu dependencies (`angles`, `diagnostic-updater`, `geographic-msgs`, GeographicLib) | ROS apt repository, in the CPU and CUDA images | upstream cra-ros-pkg/robot_localization, Jazzy release; not compared with the source | BSD-3-Clause per upstream `LICENSE` (Charles River Analytics), with parts under a modified BSD license (University of Texas at Austin); upstream `package.xml` declares Apache-2.0; the installed copyright file is not checked |
 | nav2_costmap_2d (test only) | apt `ros-jazzy-nav2-costmap-2d` (1.3.14 in the public ROS index when written), unpinned, with its ROS dependencies (`nav2_util`, `nav2_msgs`, `nav2_common`, `nav2_voxel_grid`, `bond`, `bondcpp`, `smclib`, `laser_geometry`, `map_msgs`), not `navigation2` | ROS apt repository, in the CPU and CUDA images | upstream ros-navigation/navigation2, Jazzy release; not compared with the source | Apache-2.0 per upstream `package.xml`; the installed copyright files are not checked |
-| GLIM | source, `GLIM_COMMIT` | `https://github.com/koide3/glim.git` | `1a197c999e4865f5cab7c9cd25474128413ebbca` | MIT, Copyright (c) 2024 koide3 |
+| GLIM | source, `GLIM_COMMIT`, with `third_party/patches/glim/` | `https://github.com/koide3/glim.git` | `1a197c999e4865f5cab7c9cd25474128413ebbca` | MIT, Copyright (c) 2024 koide3 |
 | glim_ros2 | source, `GLIM_ROS2_COMMIT`, with `third_party/patches/glim_ros2/` | `https://github.com/koide3/glim_ros2.git` | `4d4ec524ccf1b02aa09b0af2af767ecc54343798` | MIT, Copyright (c) 2024 koide3 |
 
 GLIM and glim_ros2 are cloned at a fixed commit and `check_deps.sh` compares `git rev-parse HEAD`,
@@ -147,11 +147,29 @@ the one-thread output of the installed library at any thread count. It calls
 the order inside a voxel, and with it the last bits of each average, stays that of upstream.
 `glim_localization/test/test_voxel_grid.cpp` compares the two with `memcmp` at 1, 2 and 8 threads.
 
-On a gtsam_points version bump: run `test_voxel_grid` against the new package, and diff
-`voxelgrid_sampling` in `point_cloud_cpu_funcs.cpp` and `include/gtsam_points/util/sort_omp.hpp`
-(and `fast_floor.hpp`) between the old and the new commit. If upstream changed, decide which bytes to
+`include/glim/preprocess/deterministic_randomgrid_sampling.hpp`, added to GLIM by
+`third_party/patches/glim/0001-deterministic-randomgrid-sampling.patch` (applied in every image), is
+derived from `gtsam_points::randomgrid_sampling` in the same file at `9d32e7d`
+([#349](https://github.com/atinfinity/glim_localization/issues/349)). The patch makes GLIM's
+`CloudPreprocessor` call it instead of the library function, so that a scan gives the same frame at any
+`preprocess.num_threads`: the points are sorted by (voxel, index), packed into one 64-bit key when the
+voxel range of the frame and the index fit (sorted pairs otherwise, in the same order), each block of
+1024 sorted points samples with its own SplitMix64 seeded from one draw of the preprocessor's RNG and the
+block number, the blocks are joined in block order, and the cap of 1.2x the target samples the sorted
+indices. The number of
+points per voxel and per frame is upstream's, except when all points fall in one voxel: upstream then
+converts rate x N / 0 to `size_t`, undefined behavior that gives an empty frame with the amd64 image's
+library (aarch64 not checked yet), while this keeps ceil(rate x N) per voxel and block, capped. Which points are kept is not upstream's, so its frames
+differ from those of the library function at every thread count. It uses `quick_sort_omp`, `fast_floor` and
+`sample` from the installed headers. `glim_localization/test/test_deterministic_sampling.cpp` checks it
+at 1, 2 and 4 threads, with and without the cap, with invalid points, with keys that do not fit (and
+the packed and pair orders against each other), with one voxel, and the frames of `CloudPreprocessor`.
+
+On a gtsam_points version bump: run `test_voxel_grid` and `test_deterministic_sampling` against the
+new package, and diff `voxelgrid_sampling` and `randomgrid_sampling` in `point_cloud_cpu_funcs.cpp` and
+`include/gtsam_points/util/sort_omp.hpp` (and `fast_floor.hpp`) between the old and the new commit. If upstream changed, decide which bytes to
 keep (existing maps argue for the current ones), and update the commit in the derived-file header
-(`CLAUDE.md`, `CONTRIBUTING.md` and the two files).
+(`CLAUDE.md`, `CONTRIBUTING.md`, the two files and the header in the GLIM patch).
 
 ## Result
 
@@ -185,7 +203,7 @@ pins as the CPU image (a Python test checks that the shared arguments are equal)
 |---|---|---|---|
 | gtsam_points | deb `libgtsam-points-cuda13.1-dev=1.2.2` (instead of `libgtsam-points-dev`) | koide3 PPA, `ubuntu2404` | Same upstream tag `v1.2.2` built with CUDA 13.1 by the same `koide3/ppa` workflows. Links `libcudart.so.13`, SASS for sm_75/80/90/100/110/120 and PTX for sm_120, `GTSAM_POINTS_CUDA_VERSION 13.1.80`. Installs the same paths as `libgtsam-points-dev` and declares no `Conflicts`, so the two must never be installed together (`check_deps.sh` fails if both are). It declares no CUDA runtime dependency; the image provides cudart. |
 | CUDA toolkit | debs `cuda-nvcc-13-1=13.1.115-1`, `cuda-cudart-dev-13-1=13.1.80-1`, `cuda-cccl-13-1=13.1.115-1` | NVIDIA apt repository `https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64` | Their unversioned dependencies (for example `cuda-toolkit-config-common`) come at whatever version the repository has at build time. `check_deps.sh` checks that `nvcc` reports 13.1. |
-| GLIM | same commit, `BUILD_WITH_CUDA=ON`, plus `third_party/patches/glim_cuda/` | | GLIM `1a197c9` calls `IndexedSlidingWindow::has_index`, which gtsam_points added after v1.2.2 (commit `8f50081`, 2026-08-02). The CUDA-only patch replaces the one call with the same range test (docs/PROGRESS.md). |
+| GLIM | same commit and `third_party/patches/glim/`, `BUILD_WITH_CUDA=ON`, plus `third_party/patches/glim_cuda/` | | GLIM `1a197c9` calls `IndexedSlidingWindow::has_index`, which gtsam_points added after v1.2.2 (commit `8f50081`, 2026-08-02). The CUDA-only patch replaces the one call with the same range test (docs/PROGRESS.md). |
 
 The CUDA build of gtsam_points is checked against its own SHA256 (`GTSAM_POINTS_CUDA_SHA256_AMD64`,
 in the table of "The koide3 PPA" above), and the GTSAM deb against the same value as in the CPU
@@ -220,7 +238,7 @@ arguments are equal, and that the base digest is the same in all four Dockerfile
 | GTSAM | deb `libgtsam-notbb-dev=4.3.0`, SHA256 `GTSAM_SHA256_ARM64` | koide3 PPA, `ubuntu2404` | The deb the CPU image installs on arm64. |
 | CUDA toolkit | debs `cuda-nvcc-13-2=13.2.86-1`, `cuda-cudart-dev-13-2=13.2.86-1`, `cuda-cccl-13-2=13.2.86-1` | NVIDIA Jetson apt repository `https://repo.download.nvidia.com/jetson/common`, suite `r39.2`, component `main` | The same three packages as the amd64 image. Checked on 2026-12-08 in an arm64 `ros:jazzy-ros-base` container: all three have candidate `13.2.86-1`, and `apt-get install --dry-run --no-install-recommends` pulls only `cuda-*`, `libnvvm` and `libnvptxcompiler` at `13.2.86-1`, no `nvidia-l4t-*`. |
 | CUDA library headers | debs `libcurand-dev-13-2=10.4.2.66-1`, `libcusolver-dev-13-2=12.2.0.11-1`, `libcusparse-dev-13-2=12.7.10.12-1` | The same Jetson repository | Needed only to build gtsam_points from source: its error-string helpers include `curand.h`, `cusolver*.h` and `cusparse.h`. The library links `CUDA::cudart` alone. The amd64 image gets gtsam_points prebuilt and does not need them. No `nvidia-l4t-*` in the dry run either. |
-| GLIM | same commit, `BUILD_WITH_CUDA=ON`, `CUDA_ARCHITECTURES=87`, plus `third_party/patches/glim_cuda/` | | As in the CUDA image. |
+| GLIM | same commit and `third_party/patches/glim/`, `BUILD_WITH_CUDA=ON`, `CUDA_ARCHITECTURES=87`, plus `third_party/patches/glim_cuda/` | | As in the CUDA image. |
 
 Repository signing key: `https://repo.download.nvidia.com/jetson/jetson-ota-public.asc`, fetched over
 HTTPS at image build time. The file holds one primary key (`E6543461A9996195`) with two subkeys

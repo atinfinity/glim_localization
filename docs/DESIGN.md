@@ -435,6 +435,8 @@ flowchart LR
 3. With wheel odometry fed (the setting `wheel_odom_enabled` and a non-empty `wheel_odom.csv`), insert the wheel samples up to the frame stamp, plus one extra sample, with `insert_wheel_odom`. The first frame starts 1 s before its stamp, so a long lead-in of samples is not buffered. A sample the odometry refuses (non-finite or not newer than the last one) is counted as `rejected`.
 4. Estimate with `insert_frame`.
 
+The preprocessing of step 1 gives the same frame at any `preprocess.num_threads`: GLIM's random grid sampling picks points with per-thread RNGs, so `third_party/patches/glim/0001-deterministic-randomgrid-sampling.patch` replaces it in `CloudPreprocessor` with a sampler whose result depends only on the scan, the parameters and the RNG state ([#349](https://github.com/atinfinity/glim_localization/issues/349); "Derived code" in `docs/DEPENDENCIES.md`). This holds for R1 and R2 as well, which use the same preprocessor.
+
 Upstream IMU integration integrates from the previously inserted frame to the current frame, needs at least 2 samples, and holds one sample across a gap. So missing IMU data directly becomes estimation error, and skipping cannot recover from it. `ReplayRunner` handles it as follows (`max_imu_gap` defaults to 0.05 s and is changed with `--max-imu-gap`. Measured to meet the Phase 3 accuracy criteria with a 25 Hz IMU: translation max 0.0104 m, rotation max 0.073 deg).
 
 - Before the first pose: a frame after the IMU has ended, a frame with no IMU at its start, and a frame with a large gap in its interval are `skipped_no_imu`.

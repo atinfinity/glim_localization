@@ -259,3 +259,14 @@ gtest_discover_tests(test_pose_covariance)
 add_executable(test_map_observability test_map_observability.cpp)
 target_link_libraries(test_map_observability PRIVATE glim_localization GTest::gtest_main)
 gtest_discover_tests(test_map_observability)
+
+# The deterministic random grid sampling of third_party/patches/glim/0001 (#349). OpenMP for the pragmas of the
+# header, which the test compiles itself.
+add_executable(test_deterministic_sampling test_deterministic_sampling.cpp)
+target_link_libraries(test_deterministic_sampling PRIVATE glim_localization OpenMP::OpenMP_CXX GTest::gtest_main)
+gtest_discover_tests(test_deterministic_sampling PROPERTIES TIMEOUT 120)
+
+# Its time per call against gtsam_points::randomgrid_sampling. A tool, run by hand
+# (docs/progress/2026-12-08-deterministic-randomgrid.md); not a ctest.
+add_executable(randomgrid_sampling_bench randomgrid_sampling_bench.cpp)
+target_link_libraries(randomgrid_sampling_bench PRIVATE glim_localization OpenMP::OpenMP_CXX)
