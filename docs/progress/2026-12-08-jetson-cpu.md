@@ -38,10 +38,10 @@
   - Latency: median 24.3 to 26.9 ms, p95 26.5 to 29.5 ms.
   - Peak RSS: 800 to 818 MiB.
   - Scans not received: 1 to 5.
-  - Temperature: the hottest zone in T was 53.3 C (`cpu-thermal`), the same as at the session start. The session peak, 56.4 C (`tj-thermal`), was in J1 run 1, which also built the maps.
-  - Run time: 73 to 75 s for 18 runs; runs 3 and 6 took 104 and 99 s. Their latency was not out of line (medians 26.9 ms), and this session does not say where the time went.
+  - Temperature: the hottest zone in T was 53.3 C (`cpu-thermal`), the same as at the session start. The session peak, 56.4 C (`cpu-thermal` and `tj-thermal`), was in J1 run 1, which also built the maps.
+  - Run time: 73 to 74 s for 18 runs; runs 3 and 6 took 104 and 99 s. Their latency was not out of line (medians 26.9 ms), and this session does not say where the time went.
   - Load: the runs of T follow each other without the load wait, as "back to back" in the rule; only run 1 waits. Runs 2, 15 and 17 started at a 1 minute load of 1.11 to 1.16, the tail of the run before. The void rule on the load applies to a wait of 300 s and was not applied inside T. This reading was in the runner before the session.
-  - The 1 Hz log has 27 gaps of 2 s and one of 7 s (sampling jitter of the logger). None of the samples it has shows a clock below 1984 MHz or a pwm other than 255.
+  - The 1 Hz log has 27 gaps of 2 s (about every 84 s, the drift of the logger's `sleep 1`) and one of 7 s, 13 s into J2 run 1, whose cause is not known. None of the samples it has shows a clock below 1984 MHz or a pwm other than 255.
 - **Predictions** (fixed in the rule): 3 of 4 hit.
   - Hit P1: J1 3 of 3 `RESULT: PASS`, ATE 0.0247 m.
   - Hit P2: J1 mean 110.8 to 113.2 ms and ratio 1.242 to 1.267, within the predicted ranges. C1 is not `keeps up`.
