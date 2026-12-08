@@ -119,6 +119,27 @@ TEST(DeterministicSampling, SameAtAnyThreadCountWhenTheKeysDoNotFit) {
   check_case({resolution, 0.3, true});
 }
 
+TEST(DeterministicSampling, OneVoxelIsNotEmptyAndSameAtAnyThreadCount) {
+  // 1 km voxels put the whole scan in one voxel, so no voxel change is counted. Upstream then converts rate * N / 0
+  // to size_t (undefined behavior, which may give an empty frame); this keeps ceil(rate * N) per voxel and block,
+  // capped.
+  const auto cloud = make_cloud();
+  const double rate = 0.3;
+  const size_t max_num_points = cloud->size() * rate * 1.2;
+  std::mt19937 mt_ref(42);
+  const auto ref = glim::deterministic_randomgrid_sampling(cloud, 1000.0, rate, mt_ref, 1);
+  EXPECT_EQ(ref->size(), max_num_points);
+  for (const int threads : kThreads) {
+    for (int k = 0; k < kRepeats; ++k) {
+      SCOPED_TRACE(testing::Message() << "threads " << threads << ", repeat " << k);
+      std::mt19937 mt(42);
+      const auto sampled = glim::deterministic_randomgrid_sampling(cloud, 1000.0, rate, mt, threads);
+      expect_same_points(*ref, *sampled);
+      EXPECT_TRUE(mt == mt_ref) << "the RNG state after the call";
+    }
+  }
+}
+
 TEST(DeterministicSampling, ConsecutiveCallsDiffer) {
   // The sampling stays random: the second call from the same RNG picks other points
   const auto cloud = make_cloud();

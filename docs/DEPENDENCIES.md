@@ -157,11 +157,14 @@ voxel range of the frame and the index fit (sorted pairs otherwise, in the same 
 1024 sorted points samples with its own SplitMix64 seeded from one draw of the preprocessor's RNG and the
 block number, the blocks are joined in block order, and the cap of 1.2x the target samples the sorted
 indices. The number of
-points per voxel and per frame is upstream's; which points are kept is not, so its frames differ from
-those of the library function at every thread count. It uses `quick_sort_omp`, `fast_floor` and
+points per voxel and per frame is upstream's, except possibly when all points fall in one voxel: upstream
+then converts rate x N / 0 to `size_t`, undefined behavior whose result depends on the build (an empty
+frame, or every point before the cap as with the images' library), while this keeps ceil(rate x N) per
+voxel and block, capped. Which points are kept is not upstream's, so its frames
+differ from those of the library function at every thread count. It uses `quick_sort_omp`, `fast_floor` and
 `sample` from the installed headers. `glim_localization/test/test_deterministic_sampling.cpp` checks it
 at 1, 2 and 4 threads, with and without the cap, with invalid points, with keys that do not fit (and
-the packed and pair orders against each other), and the frames of `CloudPreprocessor`.
+the packed and pair orders against each other), with one voxel, and the frames of `CloudPreprocessor`.
 
 On a gtsam_points version bump: run `test_voxel_grid` and `test_deterministic_sampling` against the
 new package, and diff `voxelgrid_sampling` and `randomgrid_sampling` in `point_cloud_cpu_funcs.cpp` and

@@ -1,9 +1,9 @@
 diff --git a/include/glim/preprocess/deterministic_randomgrid_sampling.hpp b/include/glim/preprocess/deterministic_randomgrid_sampling.hpp
 new file mode 100644
-index 0000000..68ddfc9
+index 0000000..8851d1f
 --- /dev/null
 +++ b/include/glim/preprocess/deterministic_randomgrid_sampling.hpp
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,294 @@
 +// Derived from koide3/gtsam_points src/gtsam_points/types/point_cloud_cpu_funcs.cpp at commit 9d32e7dbecf6015560d84b4901d6b0a6f483ec46 (MIT License, Copyright (c) 2021 Kenji Koide; repository LICENSE: Copyright (c) 2024 koide3)
 +#pragma once
 +
@@ -282,8 +282,11 @@ index 0000000..68ddfc9
 + *        - each block of 1024 sorted points samples with its own SplitMix64, seeded by (one draw of mt, block);
 + *        - the blocks are concatenated in block order, and the cap of 1.2x the target samples the
 + *          sorted indices with mt.
-+ *        The output has as many points as upstream's, in index order. OpenMP only (the TBB branch of
-+ *        gtsam_points is not reproduced).
++ *        The output is in index order and has as many points as upstream's, except possibly when all points
++ *        fall in one voxel: upstream then converts rate * N / 0 to size_t, which is undefined behavior and may
++ *        give 0 points per voxel (an empty frame) or keep every point before the cap, depending on the build;
++ *        this divides by 1 and keeps ceil(rate * N) points per voxel and block, capped.
++ *        OpenMP only (the TBB branch of gtsam_points is not reproduced).
 + */
 +inline gtsam_points::PointCloudCPU::Ptr deterministic_randomgrid_sampling(
 +  const gtsam_points::PointCloud::ConstPtr& frame,
