@@ -222,15 +222,13 @@ arguments are equal, and that the base digest is the same in all four Dockerfile
 | GLIM | same commit, `BUILD_WITH_CUDA=ON`, `CUDA_ARCHITECTURES=87`, plus `third_party/patches/glim_cuda/` | | As in the CUDA image. |
 
 Repository signing key: `https://repo.download.nvidia.com/jetson/jetson-ota-public.asc`, fetched over
-HTTPS at image build time. The file holds three keys, the same set as the board's
-`/etc/apt/trusted.gpg.d/jetson-ota-public.asc` (the bytes of the files differ, so the file hash is not
-pinned). `CUDA_REPO_KEY_FPRS` holds the fingerprints of the three primary keys, sorted and comma
-separated; the Dockerfile fails the build unless the file holds exactly this set, and exports only
-these keys into `/etc/apt/keyrings/cuda_repo.gpg`:
-
-- `3C6D1FF3100C8C3ABB0869C0E6543461A9996195`
-- `13ADEA72CD3B449D4C77CA7A84F3CEB8E58DF1E8`
-- `13804AEEB181616F3B4964270D296FFB880FB004`
+HTTPS at image build time. The file holds one primary key (`E6543461A9996195`) with two subkeys
+(`13ADEA72CD3B449D4C77CA7A84F3CEB8E58DF1E8` for encryption, `13804AEEB181616F3B4964270D296FFB880FB004`
+for signing); it is the same key as the board's `/etc/apt/trusted.gpg.d/jetson-ota-public.asc` (the
+bytes of the files differ, so the file hash is not pinned). The Dockerfile pins the primary key
+(`CUDA_REPO_KEY_FPR=3C6D1FF3100C8C3ABB0869C0E6543461A9996195`) and fails the build unless the file holds
+exactly this primary key. It exports only that key into `/etc/apt/keyrings/cuda_repo.gpg`; exporting
+the primary exports its subkeys.
 
 The CUDA toolkit is distributed under the NVIDIA CUDA Toolkit End User License Agreement. This
 repository does not redistribute it or the image.

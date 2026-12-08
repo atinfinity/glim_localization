@@ -103,14 +103,13 @@ def test_jetson_cuda_packages_and_repository_are_pinned():
         assert f'"{package}-${{CUDA_PKG_SUFFIX}}=' in JETSON, package
     # Only these three, no metapackage and no cuDNN.
     assert len(re.findall(r'^\s+"cuda-\w', JETSON, re.M)) == 3 and "cuda-toolkit" not in JETSON and "cudnn" not in JETSON
-    # The repository key file holds several keys: all fingerprints are pinned, sorted, and compared as a set.
-    fprs = jetson["CUDA_REPO_KEY_FPRS"].split(",")
-    assert len(fprs) == 3 and fprs == sorted(fprs), fprs
-    assert all(re.fullmatch(r"[0-9A-F]{40}", fpr) for fpr in fprs), fprs
-    assert 'sort | paste -sd, -' in JETSON
-    assert 'if [ "${fprs}" != "${CUDA_REPO_KEY_FPRS}" ]' in JETSON
-    # Only the pinned keys are exported into the apt keyring.
-    assert 'gpg --batch --export ${CUDA_REPO_KEY_FPRS//,/ } > /etc/apt/keyrings/cuda_repo.gpg' in JETSON
+    # The key file holds one primary key (with two subkeys): the primary fingerprint is pinned, as for the PPA.
+    assert re.fullmatch(r"[0-9A-F]{40}", jetson["CUDA_REPO_KEY_FPR"]), jetson["CUDA_REPO_KEY_FPR"]
+    assert jetson["CUDA_REPO_KEY_FPR"] == "3C6D1FF3100C8C3ABB0869C0E6543461A9996195"
+    assert "CUDA_REPO_KEY_FPRS" not in JETSON
+    assert 'if [ "${fprs}" != "${CUDA_REPO_KEY_FPR}" ]' in JETSON
+    # Only the pinned key (and its subkeys) is exported into the apt keyring.
+    assert 'gpg --batch --export "${CUDA_REPO_KEY_FPR}" > /etc/apt/keyrings/cuda_repo.gpg' in JETSON
     assert "[signed-by=/etc/apt/keyrings/cuda_repo.gpg] ${CUDA_REPO} ${CUDA_REPO_SUITE} main" in JETSON
     assert 'if [ "${fprs}" != "${KOIDE3_PPA_KEY_FPR}" ]' in JETSON
 

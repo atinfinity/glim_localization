@@ -26,13 +26,13 @@ ARG GTSAM_POINTS_SHA256_ARM64=246d03b234bf7904cc755e62ed506e5097d4845ce38241e9bd
 # sm_87), so gtsam_points is built from source at the commit of the tag v1.2.2 (docs/DEPENDENCIES.md).
 # GTSAM_POINTS_VERSION above is the tag; the commit is checked with git rev-parse like GLIM.
 ARG GTSAM_POINTS_COMMIT=9d32e7dbecf6015560d84b4901d6b0a6f483ec46
-# JETSON: NVIDIA's apt repository for Jetson (L4T R39.2), the fingerprints of the primary keys that its
-# jetson-ota-public.asc holds (docs/DEPENDENCIES.md; sorted, comma separated, compared as a set), and the
-# pinned toolkit packages: the same three as the amd64 image.
+# JETSON: NVIDIA's apt repository for Jetson (L4T R39.2), the fingerprint of the primary key that its
+# jetson-ota-public.asc holds (one primary key with two subkeys; docs/DEPENDENCIES.md), and the pinned
+# toolkit packages: the same three as the amd64 image.
 ARG CUDA_REPO=https://repo.download.nvidia.com/jetson/common
 ARG CUDA_REPO_KEY_URL=https://repo.download.nvidia.com/jetson/jetson-ota-public.asc
 ARG CUDA_REPO_SUITE=r39.2
-ARG CUDA_REPO_KEY_FPRS=13804AEEB181616F3B4964270D296FFB880FB004,13ADEA72CD3B449D4C77CA7A84F3CEB8E58DF1E8,3C6D1FF3100C8C3ABB0869C0E6543461A9996195
+ARG CUDA_REPO_KEY_FPR=3C6D1FF3100C8C3ABB0869C0E6543461A9996195
 ARG CUDA_VERSION=13.2
 ARG CUDA_PKG_SUFFIX=13-2
 ARG CUDA_NVCC_VERSION=13.2.86-1
@@ -89,12 +89,12 @@ RUN if [ "$(dpkg --print-architecture)" != arm64 ]; then \
     && curl -fsSL "${CUDA_REPO_KEY_URL}" -o /tmp/cuda_repo.asc \
     && export GNUPGHOME="$(mktemp -d)" \
     && { fprs="$(gpg --batch --show-keys --with-colons /tmp/cuda_repo.asc \
-         | awk -F: '$1 == "pub" { p = 1; next } $1 == "fpr" && p { print $10; p = 0 }' | sort | paste -sd, -)" || fprs=""; } \
-    && if [ "${fprs}" != "${CUDA_REPO_KEY_FPRS}" ]; then \
-         echo "Jetson repository key mismatch: expected ${CUDA_REPO_KEY_FPRS}, got: ${fprs:-none}" >&2; exit 1; \
+         | awk -F: '$1 == "pub" { p = 1; next } $1 == "fpr" && p { print $10; p = 0 }')" || fprs=""; } \
+    && if [ "${fprs}" != "${CUDA_REPO_KEY_FPR}" ]; then \
+         echo "Jetson repository key mismatch: expected ${CUDA_REPO_KEY_FPR}, got: ${fprs:-none}" >&2; exit 1; \
        fi \
     && gpg --batch --quiet --import /tmp/cuda_repo.asc \
-    && gpg --batch --export ${CUDA_REPO_KEY_FPRS//,/ } > /etc/apt/keyrings/cuda_repo.gpg \
+    && gpg --batch --export "${CUDA_REPO_KEY_FPR}" > /etc/apt/keyrings/cuda_repo.gpg \
     && test -s /etc/apt/keyrings/cuda_repo.gpg \
     && rm -rf /tmp/cuda_repo.asc "${GNUPGHOME}" && unset GNUPGHOME \
     && echo "deb [signed-by=/etc/apt/keyrings/cuda_repo.gpg] ${CUDA_REPO} ${CUDA_REPO_SUITE} main" \
