@@ -4,11 +4,13 @@
 // license that can be found in the LICENSE file or at
 // https://opensource.org/licenses/MIT.
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -97,16 +99,25 @@ TEST(GpuFrameTrace, NullTraceScopeDoesNothing) {
 }
 
 TEST(GpuFrameTrace, ScopeAddsItsTimeToItsSection) {
-  GpuFrameTrace trace("unused.csv");
-  trace.begin_frame({});
+  const fs::path path = temp_dir() / "scope.csv";
   {
-    GpuFrameTrace::Scope scope(&trace, GpuFrameTrace::Section::CLONE);
+    GpuFrameTrace trace(path.string());
+    trace.begin_frame({});
+    {
+      GpuFrameTrace::Scope scope(&trace, GpuFrameTrace::Section::CLONE);
+      // sleep_for waits at least this long, so the lower bound below cannot flake.
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    trace.end_frame(0, 10.0, {});
+    ASSERT_EQ(trace.rows().size(), 1u);
+    const auto& row = trace.rows()[0];
+    EXPECT_GE(row.clone_ms, 2.0);
+    EXPECT_DOUBLE_EQ(row.select_ms, 0.0);
+    EXPECT_DOUBLE_EQ(row.acquire_ms, 0.0);
+    EXPECT_DOUBLE_EQ(row.factors_ms, 0.0);
+    EXPECT_DOUBLE_EQ(row.quality_ms, 0.0);
   }
-  trace.end_frame(0, 1.0, {});
-  ASSERT_EQ(trace.rows().size(), 1u);
-  EXPECT_GE(trace.rows()[0].clone_ms, 0.0);
-  EXPECT_DOUBLE_EQ(trace.rows()[0].select_ms, 0.0);
-  EXPECT_DOUBLE_EQ(trace.rows()[0].factors_ms, 0.0);
+  fs::remove(path);
 }
 
 TEST(GpuFrameTrace, RowsStopAtTheLimitAndTheRestIsCounted) {
