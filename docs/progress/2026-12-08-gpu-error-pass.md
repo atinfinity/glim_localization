@@ -69,5 +69,5 @@ So the second error pass costs about 3 % of the GPU odometry time on the synthet
 
 - Dense real data: the GPU module has no OS1-128 run yet. That is its own task, and the error pass may take another share there.
 - arm64 and the Jetson.
-- The numbers are also posted on [#302](https://github.com/atinfinity/glim_localization/issues/302), as the rule asks for a fail.
+- The numbers are [posted on #302](https://github.com/atinfinity/glim_localization/issues/302#issuecomment-7506640088), as the rule asks for a fail.
 - Item 1 of [#302](https://github.com/atinfinity/glim_localization/issues/302) is not part of this entry.
