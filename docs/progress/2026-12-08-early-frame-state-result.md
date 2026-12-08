@@ -47,8 +47,8 @@
   | The evaluation after the pose | 1.95 | 0.70 |
   | S4b | 0.55 | 0.55 |
 
-  - The inlier ratio, which the state needs, is the larger part of the evaluation on the GPU. It runs on the CPU in both backends (`map_inlier_ratio`). The residual and the conditioning, which the GPU computes, are the smaller part. That is why the GPU gains less.
-  - The drop is a little smaller than the evaluation moved behind the pose: 1.71 against 1.95 ms on the CPU, and 0.76 against 0.70 ms on the GPU, within the spread of the runs.
+  - The inlier ratio, which the state needs, is the larger part of the evaluation on the GPU. It runs on the CPU in both backends (`map_inlier_ratio`). The residual, which the GPU computes, is the smaller part; the conditioning is off in the shipped CPU config and not computed on the GPU. That is why the GPU gains less.
+  - The drop is close to the evaluation moved behind the pose: 1.71 against 1.95 ms on the CPU, and 0.76 against 0.70 ms on the GPU.
 - **The predictions stated before the data**:
 
   | | Prediction `glim` | Measured | Held | Prediction `glim_gpu` | Measured | Held |
