@@ -123,7 +123,7 @@ def jetson(monkeypatch, tmp_path):
     return root
 
 
-def test_tegra_is_chosen_only_for_na_memory_and_a_load_node(monkeypatch, tmp_path, jetson):
+def test_tegra_is_chosen_only_for_na_memory_and_a_load_node(monkeypatch, tmp_path, jetson, capsys):
     sample = bench_gpu.take_sample("run")
     assert sample == {"kind": "run", "source": "tegra", "system_memory_mib": 1953, "gpu_load_permille": 0, "utilization": 0.0,
                       "gpu_clock_hz": 1173000000, "gpu_temp_c": 45.0}
@@ -132,6 +132,7 @@ def test_tegra_is_chosen_only_for_na_memory_and_a_load_node(monkeypatch, tmp_pat
     # N/A memory without a load node: the nvidia-smi path and its error
     monkeypatch.setattr(bench_gpu, "SYSROOT", str(fake_sysroot(tmp_path / "other", load_node=False)))
     assert bench_gpu.main(["sample", str(tmp_path / "samples")]) == 1
+    assert "invalid literal for int()" in capsys.readouterr().err  # the int() of the memory, as before
     # A number for the memory: nvidia-smi, even when a load node exists
     monkeypatch.setattr(bench_gpu, "SYSROOT", str(jetson))
     stub_smi(monkeypatch, tmp_path, "500, 3\\n")
