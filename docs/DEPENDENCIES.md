@@ -16,7 +16,8 @@ earlier check of 2026-11-24 used the arm64 image.
 | GTSAM | deb `libgtsam-notbb-dev=4.3.0`, SHA256 per architecture | koide3 PPA, `ubuntu2404` | borglab/gtsam tag `4.3a1`, commit `2f3e56c0ddbd3a1aa54ed043643b553d26a069f6` | BSD-3-Clause (`LICENSE`, `LICENSE.BSD`), with bundled third-party code under its own licenses |
 | gtsam_points | deb `libgtsam-points-dev=1.2.2`, SHA256 per architecture | koide3 PPA, `ubuntu2404` | koide3/gtsam_points tag `v1.2.2`, commit `9d32e7dbecf6015560d84b4901d6b0a6f483ec46` | MIT, Copyright (c) 2024 koide3; some headers carry GTSAM's BSD notice or nanoflann's BSD license |
 | gtsam_points (CUDA image) | deb `libgtsam-points-cuda13.1-dev=1.2.2`, SHA256 (amd64) | koide3 PPA, `ubuntu2404` | same as `libgtsam-points-dev` | same as `libgtsam-points-dev` |
-| ROS base image | `ros:jazzy-ros-base@sha256:5147d3ae…` in all three Dockerfiles | Docker Hub official image | multi-platform index, created 2026-11-20 | ROS packages under their own licenses (mostly Apache-2.0 and BSD), Ubuntu packages under theirs |
+| gtsam_points (Jetson image) | source, `GTSAM_POINTS_COMMIT`, built with CUDA for sm_87 | `https://github.com/koide3/gtsam_points.git` | tag `v1.2.2`, commit `9d32e7dbecf6015560d84b4901d6b0a6f483ec46` | MIT, as above |
+| ROS base image | `ros:jazzy-ros-base@sha256:5147d3ae…` in all four Dockerfiles | Docker Hub official image | multi-platform index, created 2026-11-20 | ROS packages under their own licenses (mostly Apache-2.0 and BSD), Ubuntu packages under theirs |
 | robot_localization (test only) | apt `ros-jazzy-robot-localization` (3.8.4 in the public ROS index when written), unpinned, with its ROS and Ubuntu dependencies (`angles`, `diagnostic-updater`, `geographic-msgs`, GeographicLib) | ROS apt repository, in the CPU and CUDA images | upstream cra-ros-pkg/robot_localization, Jazzy release; not compared with the source | BSD-3-Clause per upstream `LICENSE` (Charles River Analytics), with parts under a modified BSD license (University of Texas at Austin); upstream `package.xml` declares Apache-2.0; the installed copyright file is not checked |
 | nav2_costmap_2d (test only) | apt `ros-jazzy-nav2-costmap-2d` (1.3.14 in the public ROS index when written), unpinned, with its ROS dependencies (`nav2_util`, `nav2_msgs`, `nav2_common`, `nav2_voxel_grid`, `bond`, `bondcpp`, `smclib`, `laser_geometry`, `map_msgs`), not `navigation2` | ROS apt repository, in the CPU and CUDA images | upstream ros-navigation/navigation2, Jazzy release; not compared with the source | Apache-2.0 per upstream `package.xml`; the installed copyright files are not checked |
 | GLIM | source, `GLIM_COMMIT` | `https://github.com/koide3/glim.git` | `1a197c999e4865f5cab7c9cd25474128413ebbca` | MIT, Copyright (c) 2024 koide3 |
@@ -206,6 +207,34 @@ The CUDA toolkit is distributed under the NVIDIA CUDA Toolkit End User License A
 repository does not redistribute it or the image; anyone who publishes a built CUDA image must comply
 with that license.
 
+## Jetson image (`docker/Dockerfile.jetson`)
+
+The optional Jetson image (arm64 only, L4T R39.2, Orin GPU sm_87; built on the board, not in CI and not
+published) is a copy of the CUDA image with the changes below. It uses the same GTSAM, GLIM and
+glim_ros2 pins as the CPU image (`scripts/tests/test_dockerfile_jetson.py` checks that the shared
+arguments are equal, and that the base digest is the same in all four Dockerfiles).
+
+| Dependency | Pinned as | Source | Notes |
+|---|---|---|---|
+| gtsam_points | source at `GTSAM_POINTS_COMMIT=9d32e7dbecf6015560d84b4901d6b0a6f483ec46`, checked with `git rev-parse` | `https://github.com/koide3/gtsam_points.git`, tag `v1.2.2` | The PPA has no arm64 CUDA build. Built with `BUILD_WITH_CUDA=ON`, `CMAKE_CUDA_ARCHITECTURES=87` (never `native`), `-march=native` and TBB off, OpenMP as in the CPU deb, prefix `/usr/local`. No deb is installed for it, so `check_deps.sh` cannot read a package version for it. |
+| GTSAM | deb `libgtsam-notbb-dev=4.3.0`, SHA256 `GTSAM_SHA256_ARM64` | koide3 PPA, `ubuntu2404` | The deb the CPU image installs on arm64. |
+| CUDA toolkit | debs `cuda-nvcc-13-2=13.2.86-1`, `cuda-cudart-dev-13-2=13.2.86-1`, `cuda-cccl-13-2=13.2.86-1` | NVIDIA Jetson apt repository `https://repo.download.nvidia.com/jetson/common`, suite `r39.2`, component `main` | The same three packages as the amd64 image, nothing else. Checked on 2026-12-08 in an arm64 `ros:jazzy-ros-base` container: all three have candidate `13.2.86-1`, and `apt-get install --dry-run --no-install-recommends` pulls only `cuda-*`, `libnvvm` and `libnvptxcompiler` at `13.2.86-1`, no `nvidia-l4t-*`. |
+| GLIM | same commit, `BUILD_WITH_CUDA=ON`, `CUDA_ARCHITECTURES=87`, plus `third_party/patches/glim_cuda/` | | As in the CUDA image. |
+
+Repository signing key: `https://repo.download.nvidia.com/jetson/jetson-ota-public.asc`, fetched over
+HTTPS at image build time. The file holds three keys, the same set as the board's
+`/etc/apt/trusted.gpg.d/jetson-ota-public.asc` (the bytes of the files differ, so the file hash is not
+pinned). `CUDA_REPO_KEY_FPRS` holds the fingerprints of the three primary keys, sorted and comma
+separated; the Dockerfile fails the build unless the file holds exactly this set, and exports only
+these keys into `/etc/apt/keyrings/cuda_repo.gpg`:
+
+- `3C6D1FF3100C8C3ABB0869C0E6543461A9996195`
+- `13ADEA72CD3B449D4C77CA7A84F3CEB8E58DF1E8`
+- `13804AEEB181616F3B4964270D296FFB880FB004`
+
+The CUDA toolkit is distributed under the NVIDIA CUDA Toolkit End User License Agreement. This
+repository does not redistribute it or the image.
+
 ## Licenses and redistribution
 
 - GTSAM: BSD-3-Clause text in `LICENSE.BSD` ("simplified BSD" in its `LICENSE`). The installed headers
@@ -294,18 +323,18 @@ copy the new hash:
    and every file, and repeat steps 3 and 4 of "How to repeat the check" for the headers. A changed
    header or generated config header, or a library with different exported symbols, needs a decision
    (and a progress entry) before the pin moves.
-4. Update the build argument the message names in every Dockerfile that declares it (`docker/Dockerfile`
-   and `docker/Dockerfile.cuda`; `GTSAM_POINTS_CUDA_SHA256_AMD64` is only in the latter; the shared arguments must be equal; `scripts/tests/test_dockerfile_cuda.py` checks it) and the
+4. Update the build argument the message names in every Dockerfile that declares it (`docker/Dockerfile`,
+   `docker/Dockerfile.cuda` and `docker/Dockerfile.jetson`; `GTSAM_POINTS_CUDA_SHA256_AMD64` is only in the CUDA one; the shared arguments must be equal; `scripts/tests/test_dockerfile_cuda.py` checks it) and the
    table above, and record the comparison on this page.
 
-**A new package version.** Change `GTSAM_VERSION` or `GTSAM_POINTS_VERSION` (both Dockerfiles and
+**A new package version.** Change `GTSAM_VERSION` or `GTSAM_POINTS_VERSION` (all three Dockerfiles, plus `GTSAM_POINTS_COMMIT` in the Jetson one, and
 `scripts/check_deps.sh`), the expected `*_VERSION_STRING` in `scripts/check_deps.sh`, and the SHA256
 arguments, after repeating the full check above.
 
 **The base image.** Dependabot (`.github/dependabot.yml`, monthly) opens one grouped pull request that
-moves `ros:jazzy-ros-base@sha256:…` in all three Dockerfiles; its CI run rebuilds the image and so
+moves `ros:jazzy-ros-base@sha256:…` in all four Dockerfiles; its CI run rebuilds the image and so
 also checks the deb hashes. To update by hand, read the digest of the multi-platform index and replace
-it in `docker/Dockerfile`, `docker/Dockerfile.cuda` and `docker/sim/Dockerfile`:
+it in `docker/Dockerfile`, `docker/Dockerfile.cuda`, `docker/Dockerfile.jetson` and `docker/sim/Dockerfile`:
 
 ```bash
 docker buildx imagetools inspect ros:jazzy-ros-base   # the "Digest:" line of the index
