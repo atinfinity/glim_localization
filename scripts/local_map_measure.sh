@@ -256,6 +256,12 @@ and the load before and after it. Run scripts/local_map_measure.sh <subcommand> 
   fi
   local what="${1:-}"
   shift || true
+  # On a native Linux host the container user (root) owns what the run writes, and the host driver could not write
+  # host_check.json next to it. Hand the output root back to the owner of the repository on exit (Docker Desktop on the
+  # Mac maps the owner itself, and this is a no-op there)
+  if ! ((print_only)) && ((EUID == 0)); then
+    trap 'chown -R "$(stat -c %u:%g "${repo_root}")" "${root}" 2> /dev/null || true' EXIT
+  fi
   case "${what}" in
     map) map_build "$1" ;;
     harness) ros_env; harness_run "$1" "$2" "${root}/$3" ;;
