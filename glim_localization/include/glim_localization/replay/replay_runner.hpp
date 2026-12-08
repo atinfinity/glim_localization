@@ -221,7 +221,8 @@ public:
   void write(const ReplayFrameRecord& record);
 
   /// @throw std::runtime_error on a write failure
-  void write_summary(const ReplaySummary& summary, double map_load_seconds);
+  /// odometry_setup_seconds: time to construct the odometry module (summary.json key odometry_setup_seconds; absent if null)
+  void write_summary(const ReplaySummary& summary, double map_load_seconds, std::optional<double> odometry_setup_seconds = std::nullopt);
 
   int num_poses() const { return num_poses_; }
 

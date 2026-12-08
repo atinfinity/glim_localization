@@ -418,13 +418,16 @@ void ReplayOutputWriter::write(const ReplayFrameRecord& r) {
   }
 }
 
-void ReplayOutputWriter::write_summary(const ReplaySummary& summary, double map_load_seconds) {
+void ReplayOutputWriter::write_summary(const ReplaySummary& summary, double map_load_seconds, std::optional<double> odometry_setup_seconds) {
   nlohmann::json json;
   json["num_frames"] = summary.num_frames;
   json["frames_by_result"] = summary.frames_by_result;
   json["estimated_by_state"] = summary.estimated_by_state;
   json["num_poses"] = num_poses_;
   json["map_load_seconds"] = map_load_seconds;
+  if (odometry_setup_seconds) {
+    json["odometry_setup_seconds"] = *odometry_setup_seconds;
+  }
   json["wall_seconds"] = summary.wall_seconds;
   json["imu_gap_resets"] = summary.imu_gap_resets;
   json["hold_check_trips"] = summary.hold_check_trips;

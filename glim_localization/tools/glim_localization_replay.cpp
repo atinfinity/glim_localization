@@ -316,7 +316,9 @@ int main(int argc, char** argv) {
     const double map_load_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - map_begin).count();
 
     glim::CloudPreprocessor preprocessor;
+    const auto odometry_begin = std::chrono::steady_clock::now();
     const auto odometry_ptr = make_localization_odometry(params, map);
+    const double odometry_setup_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - odometry_begin).count();
     auto& odometry = *odometry_ptr;
 
     options.start = args.start;
@@ -378,14 +380,14 @@ int main(int argc, char** argv) {
     });
     summary.tracking_ratio = tracking.ratio();
     summary.min_tracking_ratio = args.min_tracking_ratio;
-    writer.write_summary(summary, map_load_seconds);
+    writer.write_summary(summary, map_load_seconds, odometry_setup_seconds);
 
     std::cout << "frames: " << summary.num_frames;
     for (const auto& [result, count] : summary.frames_by_result) {
       std::cout << ", " << result << ": " << count;
     }
     std::cout << "\nposes written: " << writer.num_poses() << " (" << args.out << "/traj_localization.txt)\n"
-              << "wall time: " << summary.wall_seconds << " s (map load " << map_load_seconds << " s)" << std::endl;
+              << "wall time: " << summary.wall_seconds << " s (map load " << map_load_seconds << " s, odometry setup " << odometry_setup_seconds << " s)" << std::endl;
     if (writer.num_poses() == 0) {
       std::cerr << "error: finished without any pose" << std::endl;
       return kNoPoses;

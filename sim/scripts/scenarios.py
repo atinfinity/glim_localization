@@ -372,7 +372,7 @@ def make_search_config(base, out, max_translation):
 
 THREAD_KEY = re.compile(r'("[^"\n]*num_threads"\s*:\s*)(-?\d+)')
 TIMING_COLUMNS = ("t_load_ms", "t_preprocess_ms", "t_odometry_ms")  # frames.csv columns that are wall-clock times
-TIMING_SUMMARY = ("map_load_seconds", "wall_seconds")  # summary.json keys that are wall-clock times (init_search.seconds too)
+TIMING_SUMMARY = ("map_load_seconds", "odometry_setup_seconds", "wall_seconds")  # summary.json keys that are wall-clock times (init_search.seconds too)
 
 
 def one_thread_config(base, dest):
