@@ -19,4 +19,6 @@
   - The first `tools` run failed on the two tests named above, then passed after the fix.
   - `tegrastats` ran during the `tools` part, one sample a second. GR3D (the GPU load) was above 0 % in 4 of 1313 samples, all between 13:40:19 and 13:40:25 near the end of the part, where the replay e2e runs the GPU. The highest was 39 %.
   - A standalone `scripts/test_replay_e2e.sh` without `GLIM_LOC_REQUIRE_GPU=1` skips the GPU replay (`SKIPPED: GPU replay`). `ci.sh` sets that variable when `nvidia-smi` lists a GPU, so the `tools` part is the run to use.
-- **Open**: the GPU rows of the Jetson benchmark (J1 and J2) follow under [#319](https://github.com/atinfinity/glim_localization/issues/319). Its measurement prerequisite is [#328](https://github.com/atinfinity/glim_localization/pull/328).
+- **Open**:
+  - The comment above the gtsam_points layer of `docker/Dockerfile.jetson` still says that `check_deps.sh` fails on the source build "until then". That is out of date now. The Dockerfile is an image input, so the comment is fixed with the next change that rebuilds the image anyway, not on its own.
+  - The GPU rows of the Jetson benchmark (J1 and J2) follow under [#319](https://github.com/atinfinity/glim_localization/issues/319). Its measurement prerequisite is [#328](https://github.com/atinfinity/glim_localization/pull/328).
