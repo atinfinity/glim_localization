@@ -2,7 +2,7 @@
 
 - **Change**: [What to load at run time](../getting_started.md#what-to-load-at-run-time) keeps its recommendation. Its "not benchmarked" and "not attributed" statements are replaced by the numbers below, the "use 9 with 50 m tiles" sentence gets the note that these maps did not exercise it, and the yaw search finding is stated. No default changes (`--grid-size` 20, `map_max_submaps` 5). Documentation only.
 - **Measured**: 99 offline replays (`glim_localization_replay`, CPU odometry, 2 threads, `--k-neighbors` 10), commit `bb9a852` (clean tree, the build of the [#5](https://github.com/atinfinity/glim_localization/issues/5) InnerCity runs), image id `sha256:d0b6b75a91ad9f830520a524da375320ed0b46c7eb6e28ca7f2cf5c676d6b448`, arm64 Docker on a shared Mac, one container at a time, three rounds in fixed arm orders, 37.9 min. The rule was fixed before the first run ([rule](https://github.com/atinfinity/glim_localization/issues/223#issuecomment-7500226214), [inputs](https://github.com/atinfinity/glim_localization/issues/223#issuecomment-7500692727), [result](https://github.com/atinfinity/glim_localization/issues/223#issuecomment-7501530324)).
-  - Arms: A1 dump as written, A2 compiled dump, A3 dump with `map_max_submaps` 2, A4 export compiled with `--grid-size 20`, A5 export with `--grid-size 50`, A6 the A5 map with `map_max_submaps` 9 (all `--voxel-size 0.1`, `map_max_submaps` 5 unless stated).
+  - Arms: A1 dump as written, A2 compiled dump, A3 dump with `map_max_submaps` 2, A4 export compiled with `--grid-size 20`, A5 export with `--grid-size 50`, A6 the A5 map with `map_max_submaps` 9 (the exports with `--voxel-size 0.1`; `map_max_submaps` 5 unless stated).
   - Maps: the synthetic corridor of [#61](https://github.com/atinfinity/glim_localization/issues/61) (seeds 42 to 44, four cases each, 12 runs per arm), the Gazebo yard of [#147](https://github.com/atinfinity/glim_localization/issues/147) (3 runs per arm, hashes checked), InnerCity3 on the InnerCity1 map (A1, A2, A5, 3 runs each, gate E of #5).
 - **Results** (corridor ATE: mean over passing tracking runs; yard: median of 3; T is the median time per frame, relative within this session only):
 
@@ -24,17 +24,17 @@
   | | A2 | gate E 3/3 | 0.2426 m | 64.41 | 6776 | 5.00 |
   | | A5 | gate E 3/3 | 0.2441 m | 19.64 | 3482 | 3.32 |
 
-  Yaw search margin on the corridor (3 searches per arm): A1 and A2 0.106, A3 0.101, A4 0.066, A5 and A6 -0.012 (2 of 3 accepted).
+  Minimum yaw search margin on the corridor (3 searches per arm): A1 and A2 0.106, A3 0.101, A4 0.066, A5 and A6 -0.012 (2 of 3 accepted).
 - **Verdicts**:
-  - **R1 (the PCD export as the recommended form): not met**, on the corridor only. A5 against A1: passes 11 against 12, yaw searches accepted 2 against 3, margin -0.012 against 0.106. Everything else was met: yard passes, ATE (corridor +0.05 mm, yard -2.26 mm), T ratio 0.471 and 0.357, InnerCity3 gate E. The failing run is `search_yaw60` on seed 44: scores 0.905 at a 119.9 deg correction and 0.893 at the true -60 deg, rejected as ambiguous, the replay stopped LOST. The guidance stays.
+  - **R1 (the PCD export as the recommended form): not met**, on the corridor only. A5 against A1: passes 11 against 12, yaw searches accepted 2 against 3, minimum margin -0.012 against 0.106. Everything else was met: yard passes, ATE (corridor +0.06 mm, yard -2.27 mm, from the unrounded values), T ratio 0.471 and 0.357, InnerCity3 gate E. The failing run is `search_yaw60` on seed 44: scores 0.905 at a 119.9 deg correction and 0.893 at the true -60 deg, rejected as ambiguous, the replay stopped LOST. The guidance stays.
   - **R2 (`--grid-size` default 50): not met**, by the same run (11 against 12, 2 against 3, margin -0.012 against 0.066). ATE was met (corridor 6.9 mm and yard 2.3 mm better than A4) and yard T was met (0.945); corridor A4 has no T, which counts as not met. 20 stays.
-  - **"Use 9 with 50 m tiles": outcome 4, not exercised by these maps.** A6 used the same tiles as A5 in every frame on the corridor and the yard (corridor trajectories byte-equal, yard ATE within 0.003 mm). The sentence stays with that note.
+  - **"Use 9 with 50 m tiles": outcome 4, not exercised by these maps.** A6 used the same number of tiles as A5 in every frame on the corridor and the yard (corridor trajectories byte-equal, yard ATE within 0.003 mm). The sentence stays with that note.
 - **Predictions**: 2 of 6 hit (3 and 6).
   - Miss 1: R1 failed, but not by the margin alone: one search was rejected outright, which also cost a pass. The yard half held.
   - Miss 2: A1 and A2 agree in passes and ATE, but yard T differs by 6.7 % (18.38 against 17.23 ms), above 5 %.
   - Hit 3: A3 on the yard 19.01 mm, T 8.68 against 17.23 ms.
   - Miss 4: R2 failed by the yaw search, not by time (A5 was not slower than A4).
-  - Miss 5: same tiles and byte-equal corridor trajectories, but the yard trajectories of A6 and A5 differ (ATE within 0.003 mm).
+  - Miss 5: the same number of tiles in every frame and byte-equal corridor trajectories, but the yard trajectories of A6 and A5 differ (ATE within 0.003 mm).
   - Hit 6: A2 1411 of 1411 at 0.2426 m.
 - **Deviations**:
   - The rule's "exact" tracking start on the corridor was clarified before the first run: the four #61 cases are used as they are, and "exact" means `e2e` (0.3, -0.2, 0.1 m and 3 deg off). No count or pass line changed.
