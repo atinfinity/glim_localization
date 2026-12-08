@@ -494,6 +494,46 @@ TEST_F(LocalizationOdometryTest, ResetCallbackAndStatusNotification) {
   EXPECT_EQ(statuses.front().frame_id, -1);
   EXPECT_EQ(statuses.back().frame_id, 2);
   EXPECT_EQ(statuses.back().reset_count, 1);
+  EXPECT_EQ(statuses.front().processing_time, 0.0);
+  EXPECT_EQ(statuses.front().finish_time, 0.0);
+  for (size_t i = 1; i < statuses.size(); i++) {
+    EXPECT_GT(statuses[i].processing_time, 0.0) << i;
+    EXPECT_GE(statuses[i].finish_time, statuses[i].processing_time) << i;
+  }
+}
+
+// Sleeps in the map quality step, which runs after processing_time is taken and before the status is handed out
+class SlowQuality : public OdometryEstimationLocalizationCPU {
+public:
+  using OdometryEstimationLocalizationCPU::OdometryEstimationLocalizationCPU;
+  static constexpr double kSleep = 0.02;
+
+protected:
+  MapQuality evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) override {
+    std::this_thread::sleep_for(std::chrono::duration<double>(kSleep));
+    return OdometryEstimationLocalizationCPU::evaluate_map_quality(frame);
+  }
+};
+
+TEST_F(LocalizationOdometryTest, FinishTimeCoversTheStatusEvaluationAndProcessingTimeDoesNot) {
+  SlowQuality odometry(reset_test_params(), *map_);
+  std::vector<LocalizationStatus> statuses;
+  const int callback_id = LocalizationCallbacks::on_status.add([&](const LocalizationStatus& status) { statuses.push_back(status); });
+
+  size_t imu_cursor = 0;
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  LocalizationCallbacks::request_reset(synthetic_T_world_imu(0.0), Eigen::Vector3d::Zero(), 0.0);
+  for (size_t i = 0; i < 3; i++) {
+    feed_imu(odometry, *imu_, imu_cursor, (*frames_)[i]->stamp);
+    EXPECT_TRUE(odometry.insert_frame((*frames_)[i], marginalized));
+  }
+  LocalizationCallbacks::on_status.remove(callback_id);
+
+  ASSERT_EQ(statuses.size(), 4u);
+  for (size_t i = 1; i < statuses.size(); i++) {
+    // The whole sleep lies between the two marks: it is in finish_time and not in processing_time
+    EXPECT_GE(statuses[i].finish_time - statuses[i].processing_time, SlowQuality::kSleep) << i;
+  }
 }
 
 TEST_F(LocalizationOdometryTest, LoadedMapIsTheMapOfTheOldestLiveInstance) {
