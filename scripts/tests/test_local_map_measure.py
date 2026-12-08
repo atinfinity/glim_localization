@@ -205,7 +205,7 @@ def test_a_run_as_root_hands_the_output_back_to_the_owner_of_the_repository(host
     repo = root.parent.parent
     os.chown(repo, 1234, 2345)
     (root / "maps" / "M" / "tile").write_text("x")
-    p, _ = go("one", "nothing", LOCAL_MAP_HOST_CHECKED="1")  # dies after the hand-back is set
+    p, _ = go("one", "nothing", LOCAL_MAP_HOST_CHECKED="1")  # dies after the hand-back is set; only on_exit chowns, so it ran
     assert p.returncode == 2 and "unknown run" in p.stderr
     owners = {(q.stat().st_uid, q.stat().st_gid) for q in [root, *root.rglob("*")]}
     assert owners == {(1234, 2345)}
