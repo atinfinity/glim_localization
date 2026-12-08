@@ -20,7 +20,6 @@ namespace glim_localization_ros2
 enum class StageMark
 {
   PREPROCESSED,  ///< t3: after the preprocessing, before the frame enters GLIM's queue
-  STATE,         ///< t7: the state of the frame reaches the publisher, before its pose (#325)
   STATUS,        ///< t8: the status of the frame reaches the publisher (the odometry has finished)
   POSE,          ///< t9: ~/pose has been published (after t7; since #325 before t8)
   LAST           ///< t11: the last publish of the frame (up to ~/status, /diagnostics) returned

@@ -144,9 +144,6 @@ void StageTrace::mark(double stamp, StageMark which, int64_t ns)
     case StageMark::PREPROCESSED:
       row->t3_pre = ns;
       break;
-    case StageMark::STATE:
-      row->t7_state = ns;
-      break;
     case StageMark::STATUS:
       row->t8_status = ns;
       break;
