@@ -249,8 +249,8 @@ jobs:
     steps: *result-steps
 
   # The CUDA image needs an NVIDIA GPU machine to build and test (docs/build.md, "CUDA variant").
-  # Here only docker/Dockerfile.cuda is parsed and linted (its check directive turns warnings into
-  # errors).
+  # Here only docker/Dockerfile.cuda and docker/Dockerfile.jetson (built on the board) are parsed and
+  # linted (their check directive turns warnings into errors).
   cuda-dockerfile:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
@@ -259,6 +259,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Check the CUDA Dockerfile
         run: docker build --check -f docker/Dockerfile.cuda .
+      - name: Check the Jetson Dockerfile
+        run: docker build --check -f docker/Dockerfile.jetson .
 
   # Pushes the image only after the checks passed on main, and only when the tag is not on GHCR yet.
   # Never runs for PRs or forks, so only the publish jobs get packages: write. publish-image-arm64
