@@ -10,6 +10,13 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def script_env(**extra):
+    """The environment for a check script: the image's own GLIM_LOC_* settings (CUDA, a gtsam_points source build,
+    the Dockerfile name) are dropped, so a test sees only what it sets, in any image. GLIM_LOC_PYTHON stays."""
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GLIM_LOC_") or k == "GLIM_LOC_PYTHON"}
+    return {**base, **extra}
 CPU = (ROOT / "docker" / "Dockerfile").read_text()
 CUDA = (ROOT / "docker" / "Dockerfile.cuda").read_text()
 JETSON = (ROOT / "docker" / "Dockerfile.jetson").read_text()
@@ -241,7 +248,7 @@ def run_check_deps(tmp_path, installed, **env):
     stub.chmod(0o755)
     return subprocess.run(
         [str(SCRIPTS / "check_deps.sh")], capture_output=True, text=True,
-        env={**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}", **env})
+        env=script_env(PATH=f"{stub.parent}:{os.environ['PATH']}", **env))
 
 
 def test_check_deps_source_build_rejects_a_gtsam_points_deb(tmp_path):
@@ -301,9 +308,8 @@ def populate_inputs(root, dockerfile):
 
 
 def run_inputs_check(inputs_dir, **env):
-    full = {**os.environ, "GLIM_LOC_IMAGE_INPUTS_DIR": str(inputs_dir)}
-    full.pop("GLIM_LOC_IMAGE_DOCKERFILE", None)
-    return subprocess.run([str(SCRIPTS / "check_cuda_image_inputs.sh")], capture_output=True, text=True, env={**full, **env})
+    return subprocess.run([str(SCRIPTS / "check_cuda_image_inputs.sh")], capture_output=True, text=True,
+                          env=script_env(GLIM_LOC_IMAGE_INPUTS_DIR=str(inputs_dir), **env))
 
 
 def test_check_inputs_uses_the_dockerfile_from_the_environment(tmp_path):
