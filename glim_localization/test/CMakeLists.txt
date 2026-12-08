@@ -265,3 +265,8 @@ gtest_discover_tests(test_map_observability)
 add_executable(test_deterministic_sampling test_deterministic_sampling.cpp)
 target_link_libraries(test_deterministic_sampling PRIVATE glim_localization OpenMP::OpenMP_CXX GTest::gtest_main)
 gtest_discover_tests(test_deterministic_sampling PROPERTIES TIMEOUT 120)
+
+# Its time per call against gtsam_points::randomgrid_sampling. A tool, run by hand
+# (docs/progress/2026-12-08-deterministic-randomgrid.md); not a ctest.
+add_executable(randomgrid_sampling_bench randomgrid_sampling_bench.cpp)
+target_link_libraries(randomgrid_sampling_bench PRIVATE glim_localization OpenMP::OpenMP_CXX)
