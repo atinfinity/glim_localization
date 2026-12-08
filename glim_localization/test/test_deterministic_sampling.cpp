@@ -1,6 +1,8 @@
 // The random grid sampling of GLIM's preprocessing with third_party/patches/glim/0001 (#349): the same scan, seed
 // and parameters give the same points and the same RNG state after the call at 1, 2 and 4 threads.
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <random>
 #include <vector>
@@ -21,8 +23,14 @@ namespace {
 const std::vector<int> kThreads = {1, 2, 4};
 constexpr int kRepeats = 5;
 
-gtsam_points::PointCloudCPU::Ptr make_cloud() {
+/// The scan, with every 97th point NaN when with_invalid
+gtsam_points::PointCloudCPU::Ptr make_cloud(bool with_invalid = false) {
   const auto raw = make_spinning_scan();
+  if (with_invalid) {
+    for (size_t i = 0; i < raw->points.size(); i += 97) {
+      raw->points[i].x() = std::numeric_limits<double>::quiet_NaN();
+    }
+  }
   auto cloud = std::make_shared<gtsam_points::PointCloudCPU>(raw->points);
   cloud->add_times(raw->times);
   cloud->add_intensities(raw->intensities);
@@ -44,9 +52,10 @@ struct Case {
   bool capped;  ///< Whether the voxels give more than 1.2x the target, so that the cap samples the result
 };
 
-/// Samples at every thread count, several times each, from the same seed: one result and one RNG state.
-void check_case(const Case& c) {
-  const auto cloud = make_cloud();
+/// Samples at every thread count, several times each, from the same seed: one result and one RNG state, with the
+/// (voxel, index) pairs packed into one integer or not.
+void check_case(const Case& c, bool with_invalid = false) {
+  const auto cloud = make_cloud(with_invalid);
   const size_t max_num_points = cloud->size() * c.rate * 1.2;
 
   std::mt19937 mt_ref(42);
@@ -70,6 +79,11 @@ void check_case(const Case& c) {
       const auto sampled = glim::deterministic_randomgrid_sampling(cloud, c.resolution, c.rate, mt, threads);
       expect_same_points(*ref, *sampled);
       EXPECT_TRUE(mt == mt_ref) << "the RNG state after the call";
+
+      std::mt19937 mt_pairs(42);
+      const auto pairs = glim::deterministic_randomgrid_detail::randomgrid_sampling(cloud, c.resolution, c.rate, mt_pairs, threads, false);
+      expect_same_points(*ref, *pairs);
+      EXPECT_TRUE(mt_pairs == mt_ref) << "the RNG state after the call, pairs";
     }
   }
 }
@@ -84,6 +98,25 @@ TEST(DeterministicSampling, SameAtAnyThreadCountWithoutTheCap) {
 TEST(DeterministicSampling, SameAtAnyThreadCountWithTheCap) {
   // Voxels of 5 cm hold about one point each, so every voxel keeps one: far more than 1.2x a rate of 0.3
   check_case({0.05, 0.3, true});
+}
+
+TEST(DeterministicSampling, SameAtAnyThreadCountWithInvalidPoints) {
+  check_case({1.0, 10000.0 / 32768.0, false}, true);
+}
+
+TEST(DeterministicSampling, SameAtAnyThreadCountWhenTheKeysDoNotFit) {
+  // Voxels of 0.2 mm over the 40 x 30 x 8 m scan: the voxel range needs 52 bits, which with 15 bits of index and the
+  // invalid bit does not fit in 64, so the sampler sorts (voxel, index) pairs
+  const double resolution = 0.0002;
+  const auto cloud = make_cloud();
+  Eigen::Array4d lo = cloud->points[0], hi = cloud->points[0];
+  for (size_t i = 0; i < cloud->size(); ++i) {
+    lo = lo.min(cloud->points[i].array()), hi = hi.max(cloud->points[i].array());
+  }
+  const Eigen::Array3d extent = (hi - lo).head<3>() / resolution;
+  const double bits = std::ceil(std::log2(extent.x() + 1)) + std::ceil(std::log2(extent.y() + 1)) + std::ceil(std::log2(extent.z() + 1));
+  ASSERT_GT(1 + bits + 15, 64);
+  check_case({resolution, 0.3, true});
 }
 
 TEST(DeterministicSampling, ConsecutiveCallsDiffer) {
