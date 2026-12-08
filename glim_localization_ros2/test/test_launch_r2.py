@@ -91,7 +91,10 @@ class TestLaunchR2Shutdown(unittest.TestCase):
                 't1_in_ns', 't2_convert_ns', 't3_pre_ns', 't8_status_ns', 't9_pose_ns',
                 't11_last_ns')]
             self.assertEqual(marks, sorted(marks), r)
-            # The odometry started processing_time before the status, not before the queueing
-            self.assertGreater(float(r['processing_time_s']), 0.0, r)
-            started = int(r['t8_status_ns']) - float(r['processing_time_s']) * 1e9
+            # The odometry started finish_time before the status, not before the queueing;
+            # finish_time adds the status evaluation to processing_time (#325)
+            processing, finish = float(r['processing_time_s']), float(r['finish_time_s'])
+            self.assertGreater(processing, 0.0, r)
+            self.assertGreaterEqual(finish, processing, r)
+            started = int(r['t8_status_ns']) - float(r['finish_time_s']) * 1e9
             self.assertGreaterEqual(started, marks[2] - 1e6, r)

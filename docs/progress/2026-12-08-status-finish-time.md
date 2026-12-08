@@ -1,0 +1,24 @@
+# Status finish time in the stage trace ([#325](https://github.com/atinfinity/glim_localization/issues/325))
+
+- **Change**: `LocalizationStatus` has a new field, `finish_time`: the seconds from the start of `insert_frame` to just before the status is handed to the callbacks. The R2 stage trace writes it as a new last column, `finish_time_s`. `scripts/stage_breakdown.py` uses it when the column is present:
+  - S5 starts at the real start of the frame: `t6 = t8 - finish_time`.
+  - S5 is split into S5a, the estimate (`processing_time`), and S5b, the status evaluation.
+  - Without the column, the Markdown output is unchanged; the JSON gains `"finish_time": false` per traced run.
+- **Why**: `processing_time` is taken before `update_status` runs (`odometry_estimation_localization.cpp`). `update_status` evaluates the map quality, and the covariance when it is on, before `on_status` reaches the publisher, where t8 is taken. So the stage breakdown of [#272](https://github.com/atinfinity/glim_localization/issues/272) placed the start of the frame too late by that evaluation, and counted it in S4b, the pickup by the odometry thread. Reading the code, this is the likely main part of the S4b of the [host breakdown](2026-12-08-node-stage-breakdown-host.md): 3.5 ms on the CPU and 2.6 ms on the GPU. This change is the probe; the measurement and its rule are posted on #325.
+- **Decisions**:
+  - The field is always set, at the cost of one more clock read per frame. It is not a field of the ROS status message, so the interface does not change.
+  - The CSV column stays behind `GLIM_LOCALIZATION_STAGE_TRACE`, which is off by default.
+  - `finish_time` is 0 on a reset and a dropped-frame status, as `processing_time` is. A LOST status from `publish_lost` copies the last status, so it keeps the `processing_time` and `finish_time` of the last estimated frame, as it already did for `processing_time`.
+  - The comment of `processing_time` said "spent in insert_frame". It now says the field stops before the status evaluation.
+  - The script refuses a row with `finish_time < processing_time`: the row is not counted, which lowers the coverage.
+  - S1, S4b and S7 stay the bounded stages of the 25 % check. With the column S4b is the real pickup, but the #272 rule is not moved.
+  - `StageTrace::status` takes `finish_time` before the clock argument. Every caller in the tests passes it. The old three-argument form with an `int64_t` clock is deleted, so a call written for it no longer compiles instead of binding its `ns` to `finish_time`.
+  - `stage_breakdown.py` voids a session whose traced runs mix CSVs with and without `finish_time_s`: S4b means different things in the two.
+- **Verification** (Docker, amd64, image of the [#310](https://github.com/atinfinity/glim_localization/issues/310) runs): see the pull request.
+  - A new core test, with a CPU module whose map quality step sleeps 20 ms, checks that the sleep is in `finish_time` and not in `processing_time`. The status test checks that `finish_time >= processing_time > 0` on every frame and that both are 0 on the reset status.
+  - `test_stage_trace` checks the new column.
+  - `test_launch_r2.py` checks `finish_time_s >= processing_time_s`, and that the frame started after preprocessing when `finish_time` is used.
+  - `test_stage_breakdown.py` checks that a 2 ms status evaluation moves from S4b to S5b, so the stages still sum to the latency, and that without the column there is no S5a or S5b.
+- **Open**:
+  - A LOST status after an estimated frame has `frame_id >= 0`, so the publisher passes it to the stage trace, which moves the t8 of that frame's row to a later time. This is older than this change and happens only on IMU faults; such a row has a later t8 and a larger S4b.
+  - The measurement of [#325](https://github.com/atinfinity/glim_localization/issues/325) on the benchmark host, under a rule posted before the runs.

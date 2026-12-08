@@ -39,6 +39,8 @@ struct StageRow
   int64_t t9_pose = kUnset;
   int64_t t11_last = kUnset;
   double processing_time = -1.0;  ///< [s] from the status; negative when not taken
+  /// [s] from the status: processing_time plus the status evaluation; negative when not taken
+  double finish_time = -1.0;
 };
 
 /// Opt-in per-frame timestamps of the R2 node (env GLIM_LOCALIZATION_STAGE_TRACE=<csv path>), to
@@ -79,8 +81,10 @@ public:
   /// An IMU sample with this stamp has been inserted into GLIM's queue at ns: it is t5 of every
   /// open row whose scan end is not after the stamp.
   void on_imu(double imu_stamp, int64_t ns = now_ns());
-  /// t8 with the processing time [s] of the status of the frame
-  void status(double stamp, double processing_time, int64_t ns = now_ns());
+  /// t8 with the processing time and the finish time [s] of the status of the frame
+  void status(double stamp, double processing_time, double finish_time, int64_t ns = now_ns());
+  /// The signature before finish_time: a call written for it must not bind its ns to finish_time
+  void status(double stamp, double processing_time, int64_t ns) = delete;
   /// t9 or t11 of the frame
   void mark(double stamp, StageMark which, int64_t ns = now_ns());
 

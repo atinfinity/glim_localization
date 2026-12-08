@@ -2,6 +2,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -84,7 +85,13 @@ struct LocalizationStatus {
   int num_map_factors = 0;
   double inlier_ratio = 0.0;  ///< Fraction of points in the voxels of the used tiles (map_inlier_ratio)
   double residual = 0.0;      ///< Finest-level error per inlier point. Reported only
-  double processing_time = 0.0;  ///< Wall-clock seconds spent in insert_frame for this frame; 0 on a reset
+  /// Wall-clock seconds from the start of insert_frame to the end of the estimate, before the status of the frame
+  /// (map quality, covariance) is evaluated; 0 on a reset
+  double processing_time = 0.0;
+  /// Wall-clock seconds from the start of insert_frame to just before this status is handed to the callbacks: the
+  /// estimate and the status evaluation (finish_time - processing_time). Not in the ROS message (StageTrace only); 0 on
+  /// a reset
+  double finish_time = 0.0;
   /// map_conditioning_ratio at the estimate (record_map_conditioning, CPU module only). NaN when it is not recorded or
   /// there is no map factor. Reported only
   double map_conditioning = std::numeric_limits<double>::quiet_NaN();
@@ -410,7 +417,7 @@ private:
   void trim_while_waiting(double stamp);  ///< After a frame dropped while there is no pose
   void publish_lost();
   void trim_imu_queue(double stamp);
-  void update_status(const glim::EstimationFrame::ConstPtr& frame, double processing_time);
+  void update_status(const glim::EstimationFrame::ConstPtr& frame, double processing_time, std::chrono::steady_clock::time_point begin);
   /// Fill the covariance fields of status from the smoother after the update of frame, and the observability
   void record_covariance(const glim::EstimationFrame::ConstPtr& frame, LocalizationStatus& status);
   /// Run the initial pose search on the first frame and set the initial state to the best candidate.

@@ -408,7 +408,7 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalization::insert_frame(
       spdlog::info("first pose at {:.3f} s after {} frames dropped for an IMU gap ({:.3f} s to {:.3f} s)", result->stamp, wait_drops_, *wait_first_drop_stamp_, *wait_last_drop_stamp_);
       clear_first_pose_wait();
     }
-    update_status(result, std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
+    update_status(result, std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count(), begin);
     trim_imu_stamps(result->stamp);
     trim_gyro_history(result->stamp);
   } else if (frames.empty()) {
@@ -693,6 +693,7 @@ OdometryEstimationLocalization::GapVerdict OdometryEstimationLocalization::first
   snapshot.inlier_ratio = 0.0;
   snapshot.residual = 0.0;
   snapshot.processing_time = 0.0;
+  snapshot.finish_time = 0.0;
   LocalizationCallbacks::on_status(snapshot);
   return GapVerdict::DROP;
 }
@@ -1202,7 +1203,10 @@ void OdometryEstimationLocalization::record_covariance(const glim::EstimationFra
     twist_linear_covariance(frame->T_world_imu.linear(), T_base_imu.linear(), frame->v_world_imu, 0.5 * (sigma_v + sigma_v.transpose()), sigma_theta);
 }
 
-void OdometryEstimationLocalization::update_status(const glim::EstimationFrame::ConstPtr& frame, const double processing_time) {
+void OdometryEstimationLocalization::update_status(
+  const glim::EstimationFrame::ConstPtr& frame,
+  const double processing_time,
+  const std::chrono::steady_clock::time_point begin) {
   const MapQuality quality = evaluate_map_quality(frame);
   const LocalizationState state = quality_.update(quality.inlier_ratio);
 
@@ -1227,6 +1231,8 @@ void OdometryEstimationLocalization::update_status(const glim::EstimationFrame::
     status_.effective_points = covariance.effective_points;
     status_.degenerate_axis = covariance.degenerate_axis;
     status_.processing_time = processing_time;
+    // Taken last, so the gap to on_status is only this lock (StageTrace splits the latency here, #325)
+    status_.finish_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     snapshot = status_;
   }
   LocalizationCallbacks::on_status(snapshot);

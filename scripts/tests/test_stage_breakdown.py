@@ -280,3 +280,54 @@ def test_mixed_methods_are_refused(tmp_path, capsys):
     a = write_run(tmp_path / "glim" / "run1")
     b = write_run(tmp_path / "glim_gpu" / "run1")
     assert sb.main(["--trace", a, b]) == 2 and "mix methods" in capsys.readouterr().err
+
+
+def with_finish_time(run_dir, status_ms=2.0, finish=None):
+    """Rewrite stages.csv as the trace with finish_time_s writes it: of the old S5 (t8 - processing_time), the last
+    status_ms are the status evaluation, so processing_time shrinks by it and finish_time is the old processing_time.
+    finish(k, finish_s, processing_s) may change finish_time_s of row k."""
+    path = os.path.join(run_dir, "stages.csv")
+    with open(path) as h:
+        header, *lines = h.read().splitlines()
+    out = [header + ",finish_time_s"]
+    for k, line in enumerate(lines):
+        *head, pt = line.split(",")
+        ft, new_pt = float(pt), float(pt) - status_ms * 1e-3
+        if finish:
+            ft = finish(k, ft, new_pt)
+        out.append(",".join(head + [f"{new_pt:.9f}", f"{ft:.9f}"]))
+    with open(path, "w") as h:
+        h.write("\n".join(out) + "\n")
+    return run_dir
+
+
+def test_finish_time_moves_the_status_evaluation_from_s4b_to_s5b(tmp_path):
+    # Without the column a 2 ms status evaluation looks like pickup: S4b 3, S5 18. With it: S4b 1, S5 20 = 18 + 2
+    old = run(tmp_path, "old", mod=lambda k, d: dict(d, s4b=3, s5=18))
+    new = sb.analyse_run(with_finish_time(write_run(tmp_path / "new")), True)
+    o, n = old["stages"], new["stages"]
+    assert abs(o["S4b"]["mean_ms"] - 3) < 1e-6 and "S5a" not in o and "S5b" not in o
+    assert abs(n["S4b"]["mean_ms"] - 1) < 1e-6 and abs(n["S5"]["mean_ms"] - 20) < 1e-6
+    assert abs(n["S5a"]["mean_ms"] - 18) < 1e-6 and abs(n["S5b"]["mean_ms"] - 2) < 1e-6
+    assert abs(n["S4b"]["mean_ms"] + n["S5b"]["mean_ms"] - o["S4b"]["mean_ms"]) < 1e-6
+    assert new["closure_failures"] == 0 and new["void"] == []
+    assert abs(sum(n[k]["share"] for k in sb.SUM_STAGES) - 1) < 1e-9  # S5a and S5b are not added twice
+    v = sb.session_verdict([new])
+    assert abs(v["cell"]["S5b"]["mean_ms"]["median"] - 2) < 1e-6
+    md = sb.markdown([new], v)
+    assert "| - S5b status evaluation | 2.00 |" in md
+    assert "S5a" not in sb.markdown([old], sb.session_verdict([old]))
+
+
+def test_a_finish_time_below_the_processing_time_is_not_counted(tmp_path):
+    r = sb.analyse_run(with_finish_time(write_run(tmp_path / "a"), finish=lambda k, ft, pt: pt - 1e-6 if k == 30 else ft), True)
+    assert r["counted"] == 39 and any("coverage" in x for x in r["void"])
+
+
+def test_a_session_that_mixes_traces_with_and_without_finish_time_is_void(tmp_path):
+    old = run(tmp_path, "old")
+    new = sb.analyse_run(with_finish_time(write_run(tmp_path / "new")), True)
+    assert old["finish_time"] is False and new["finish_time"] is True
+    v = sb.session_verdict([old, new])
+    assert "traced runs mix stages.csv with and without finish_time_s" in v["void"] and not v["accounted_for"]
+    assert sb.session_verdict([new, new])["same_trace_columns"]

@@ -18,7 +18,7 @@ namespace glim_localization_ros2
 const char * StageTrace::header()
 {
   return "stamp,scan_end,t1_in_ns,t2_convert_ns,t3_pre_ns,t5_imu_ns,t8_status_ns,t9_pose_ns,"
-         "t11_last_ns,processing_time_s";
+         "t11_last_ns,processing_time_s,finish_time_s";
 }
 
 int64_t StageTrace::now_ns()
@@ -113,12 +113,13 @@ void StageTrace::on_imu(double imu_stamp, int64_t ns)
   }
 }
 
-void StageTrace::status(double stamp, double processing_time, int64_t ns)
+void StageTrace::status(double stamp, double processing_time, double finish_time, int64_t ns)
 {
   std::lock_guard<std::mutex> lock(mutex_);
   if (StageRow * row = find(stamp)) {
     row->t8_status = ns;
     row->processing_time = processing_time;
+    row->finish_time = finish_time;
   }
 }
 
@@ -197,6 +198,10 @@ bool StageTrace::write(std::string * error) const
     field(row.t11_last, ',');
     if (row.processing_time >= 0.0) {
       std::fprintf(file, "%.9f", row.processing_time);
+    }
+    std::fputc(',', file);
+    if (row.finish_time >= 0.0) {
+      std::fprintf(file, "%.9f", row.finish_time);
     }
     std::fputc('\n', file);
   }

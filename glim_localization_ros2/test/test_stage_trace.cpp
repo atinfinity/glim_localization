@@ -63,7 +63,7 @@ TEST(StageTrace, OffWithoutTheVariable) {
   EXPECT_EQ(on->path(), path);
   on->begin(1.0, 1, 2);
   on->preprocessed(1.0, 1.1);
-  on->status(1.0, 0.01);
+  on->status(1.0, 0.01, 0.012);
   on->mark(1.0, StageMark::LAST);
   EXPECT_FALSE(std::filesystem::exists(path));
   ASSERT_TRUE(on->write());
@@ -94,7 +94,7 @@ TEST(StageTrace, OneFrameJoinsTheMarksOfBothThreads) {
   StageTrace trace("unused");
   trace.begin(10.0, 100, 150);
   trace.preprocessed(10.0, 10.1, 400);
-  trace.status(10.0, 0.012, 900);
+  trace.status(10.0, 0.012, 0.015, 900);
   trace.mark(10.0, StageMark::POSE, 950);
   trace.mark(10.0, StageMark::LAST, 990);
   const auto rows = trace.rows();
@@ -108,6 +108,7 @@ TEST(StageTrace, OneFrameJoinsTheMarksOfBothThreads) {
   EXPECT_EQ(rows[0].t9_pose, 950);
   EXPECT_EQ(rows[0].t11_last, 990);
   EXPECT_DOUBLE_EQ(rows[0].processing_time, 0.012);
+  EXPECT_DOUBLE_EQ(rows[0].finish_time, 0.015);
   EXPECT_EQ(rows[0].t5_imu, StageRow::kUnset) << "no IMU sample yet";
 }
 
@@ -147,7 +148,7 @@ TEST(StageTrace, EachFrameTakesItsOwnImuSample) {
 TEST(StageTrace, AMarkWithoutItsRowIsCountedNotInvented) {
   StageTrace trace("unused");
   trace.begin(1.0, 1, 2);
-  trace.status(2.0, 0.01, 10);
+  trace.status(2.0, 0.01, 0.01, 10);
   trace.mark(2.0, StageMark::POSE, 11);
   EXPECT_EQ(trace.rows().size(), 1u);
   EXPECT_EQ(trace.rows()[0].t8_status, StageRow::kUnset);
@@ -160,9 +161,9 @@ TEST(StageTrace, MarksFindTheirFrameOnlyAmongTheNewestRows) {
     trace.begin(static_cast<double>(k), 1, 2);
   }
   // The newest kSearchDepth rows are searched: the oldest of the kSearchDepth + 1 is out of reach
-  trace.status(0.0, 0.01, 10);
+  trace.status(0.0, 0.01, 0.01, 10);
   EXPECT_EQ(trace.missed(), 1u);
-  trace.status(1.0, 0.01, 10);
+  trace.status(1.0, 0.01, 0.01, 10);
   EXPECT_EQ(trace.rows()[1].t8_status, 10);
 }
 
@@ -174,11 +175,11 @@ TEST(StageTrace, PastTheCapacityFramesAreCountedAndNotTraced) {
   EXPECT_EQ(trace.rows().size(), 2u);
   EXPECT_EQ(trace.dropped(), 1u);
   // The marks of the dropped frame are not real misses; a stamp that was never begun is
-  trace.status(3.0, 0.01, 10);
+  trace.status(3.0, 0.01, 0.01, 10);
   trace.mark(3.0, StageMark::POSE, 11);
   EXPECT_EQ(trace.capped_marks(), 2u);
   EXPECT_EQ(trace.missed(), 0u);
-  trace.status(0.5, 0.01, 10);
+  trace.status(0.5, 0.01, 0.01, 10);
   EXPECT_EQ(trace.missed(), 1u);
 }
 
@@ -187,7 +188,7 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   StageTrace trace(path);
   trace.begin(10.5, 100, 150);
   trace.preprocessed(10.5, 10.6, 400);
-  trace.status(10.5, 0.02, 900);
+  trace.status(10.5, 0.02, 0.025, 900);
   trace.mark(10.5, StageMark::POSE, 950);  // no t11, no t5
   std::string error;
   ASSERT_TRUE(trace.write(&error)) << error;
@@ -197,7 +198,8 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   ASSERT_TRUE(std::getline(in, line));
   EXPECT_EQ(line, StageTrace::header());
   const auto columns = split(line);
-  ASSERT_EQ(columns.size(), 10u);
+  ASSERT_EQ(columns.size(), 11u);
+  EXPECT_EQ(columns[10], "finish_time_s");
   ASSERT_TRUE(std::getline(in, line));
   const auto f = split(line);
   ASSERT_EQ(f.size(), columns.size());
@@ -211,6 +213,7 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   EXPECT_EQ(f[7], "950");
   EXPECT_EQ(f[8], "") << "t11";
   EXPECT_DOUBLE_EQ(std::stod(f[9]), 0.02);
+  EXPECT_DOUBLE_EQ(std::stod(f[10]), 0.025);
   EXPECT_FALSE(std::getline(in, line)) << "one row, one line";
   std::filesystem::remove(path);
 }
@@ -238,7 +241,7 @@ TEST(StageTrace, TwoThreadsJoinEveryRow) {
           std::this_thread::yield();
         }
         const double stamp = 1.0 + 0.1 * k;
-        trace.status(stamp, 0.01, StageTrace::now_ns());
+        trace.status(stamp, 0.01, 0.011, StageTrace::now_ns());
         trace.mark(stamp, StageMark::POSE);
         trace.mark(stamp, StageMark::LAST);
         done.store(k + 1, std::memory_order_release);
@@ -280,5 +283,6 @@ TEST(StageTrace, TwoThreadsJoinEveryRow) {
     ASSERT_LE(row.t8_status, row.t9_pose) << row.stamp;
     ASSERT_LE(row.t9_pose, row.t11_last) << row.stamp;
     EXPECT_DOUBLE_EQ(row.processing_time, 0.01);
+    EXPECT_DOUBLE_EQ(row.finish_time, 0.011);
   }
 }
