@@ -39,9 +39,9 @@ MB is 10^6 bytes. `VmHWM` is in kB as `/proc` reports it (1024 bytes).
 | Line 4 `~/local_map`, largest | option 1 | below 1.8 MB, in a yard B run, pass | 1 811 785 bytes in yard B, pass | miss on the size, hit on the run and the pass |
 | Verdict | | PASS | PASS | hit |
 
-- **Build time**: the p95 is 5 times the 9.3 ms of #229 on the Mac, though still a quarter of the line. This host's per-build query time (median 47.9 ms) was not predicted from a measurement on it. Not investigated.
-- **Yard**: B is not faster than A here. The 30 % gain of B in #229 is not reproduced on this host, and it stays unexplained.
-- **Route publishes**: 120 builds per run, at 2.6 s intervals at the median, against 122 at 2.5 s in #229. Every one is matched by a received `~/local_map` message.
+- **Build time**: the p95 is about 5.6 times the 9.3 ms of [#229](https://github.com/atinfinity/glim_localization/issues/229) on the Mac, though still a quarter of the line. This host's build time (median 47.9 ms) was not predicted from a measurement on it. Not investigated.
+- **Yard**: B is not faster than A here. The 30 % gain of B in [#229](https://github.com/atinfinity/glim_localization/issues/229) is not reproduced on this host, and it stays unexplained.
+- **Route publishes**: 120 builds per run, at 2.6 s intervals at the median, against 122 at 2.5 s in [#229](https://github.com/atinfinity/glim_localization/issues/229). Every one is matched by a received `~/local_map` message.
 
 ## Per arm
 
@@ -66,10 +66,10 @@ MB is 10^6 bytes. `VmHWM` is in kB as `/proc` reports it (1024 bytes).
 - **Pilot**: node 4 729 292 kB, harness 4 727 000 kB, both below 5 GB, so map M. [Posted](https://github.com/atinfinity/glim_localization/issues/310#issuecomment-7506777362) before the first measured run.
 - **Load**:
   - Every run has an ok `host_check.json` and exit 0.
-  - The host 1-minute load before each run was 0.00 to 0.99, and below 1.0 after each run once the rule's wait of up to 300 s had passed (at most 0.96).
+  - The host 1-minute load before each run was 0.00 to 0.96, and below 1.0 after each run once the rule's wait of up to 300 s had passed (at most 0.96).
   - `host_check.json` records the load right after the run, before that wait: up to 1.67, after the yard runs B 1, B 3 and C 2.
   - The yard `meta` `load1` (0.52 to 1.82) is read inside the container after the node starts. The rule does not use it.
-- **Void pilot**: on this native Linux host the container (root) owned the run directory, so the host driver could not write `host_check.json`. Fixed by #330. Kept as `pilot.invalid-1` and not read.
+- **Void pilot**: on this native Linux host the container (root) owned the run directory, so the host driver could not write `host_check.json`. The fix is [#330](https://github.com/atinfinity/glim_localization/pull/330). Kept as `pilot.invalid-1` and not read.
 
 ## Limits
 
