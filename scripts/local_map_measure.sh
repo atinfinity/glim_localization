@@ -1,5 +1,6 @@
 #!/bin/bash
-# Measurement driver of the local map rule (issue 229, docs/progress/2026-12-07-local-map-plan.md). Run on the HOST after
+# Measurement driver of the local map rule (issue 229, docs/progress/2026-12-07-local-map-plan.md; its retry with a 3.0 m
+# overview, issue 310, docs/progress/2026-12-08-local-map-retry-rule.md). Run on the HOST after
 # build_colcon.sh in the dev container (the harness local_map_measure is built under BUILD_TESTING):
 #   scripts/local_map_measure.sh --print [subcommand]   the planned commands, nothing is run
 #   scripts/local_map_measure.sh map [--fallback]        map M (10 M points, 1000 m) or the fallback (5 M, 700 m)
@@ -53,14 +54,16 @@ die() { echo "local_map_measure: $1" >&2; exit "${2:-1}"; }
 [[ "${root_rel}" != /* && "/${root_rel}/" != */../* ]] || die "LOCAL_MAP_ROOT must be a path inside the repository, relative to it" 2
 run() { if ((print_only)); then printf '+ '; printf '%q ' "$@"; echo; else "$@"; fi; }
 
-# The settings of an arm: key=value of the localization_ros object, every key spelled out
+# The settings of an arm: key=value of the localization_ros object, every key spelled out. The ~/map voxel of option 1 and B
+# is 3.0 m since issue 310 (2.0 m in the runs of issue 229)
+overview_voxel=3.0
 arm_keys() {
   case "$1" in
     false | A) echo publish_map=false publish_local_map=false ;;
     today | C) echo publish_map=true map_cloud_voxel=0.5 publish_local_map=false ;;
-    opt1) echo publish_map=true map_cloud_voxel=2.0 publish_local_map=true ;;
+    opt1) echo publish_map=true map_cloud_voxel=${overview_voxel} publish_local_map=true ;;
     opt2) echo publish_map=false publish_local_map=true ;;
-    B) echo publish_map=true map_cloud_voxel=2.0 publish_local_map=true local_map_update_distance=0.5 local_map_min_period=0.1 ;;
+    B) echo publish_map=true map_cloud_voxel=${overview_voxel} publish_local_map=true local_map_update_distance=0.5 local_map_min_period=0.1 ;;
     *) die "unknown arm $1" 2 ;;
   esac
 }
@@ -433,7 +436,7 @@ case "${1:-}" in
           pilot) cmd_pilot ;;
           route) cmd_route ;;
           node-static) cmd_node_static ;;
-          yard) cmd_yard record yard229; cmd_yard run yard229 ;;
+          yard) cmd_yard record yard310; cmd_yard run yard310 ;;
           *) die "unknown subcommand ${sub}" 2 ;;
         esac
       done

@@ -183,3 +183,17 @@ def test_every_yard_run_subscribes_the_clouds_reliable(host):
     assert p.returncode == 0, p.stderr
     configs = [line for line in p.stdout.splitlines() if "sim/scripts/ros_config.py" in line]
     assert len(configs) == 3 and all(line.rstrip().endswith(" --arm R") for line in configs)  # --print shows one repetition
+
+
+@pytest.mark.parametrize("sub,arms", [("route", {"opt1": "3.0", "today": "0.5"}), ("yard", {"B": "3.0", "C": "0.5"})])
+def test_option_1_and_b_use_the_3_m_overview_of_issue_310(host, sub, arms):
+    go, _, _ = host
+    p, _ = go("--print", sub)
+    assert p.returncode == 0, p.stderr
+    keys = [line for line in p.stdout.splitlines() if line.startswith("+ set_keys")]
+    for arm, voxel in arms.items():
+        want = {"opt1": "publish_local_map=true", "today": "publish_local_map=false",
+                "B": "local_map_update_distance", "C": "publish_local_map=false"}[arm]
+        hits = [line for line in keys if want in line and f"map_cloud_voxel={voxel}" in line]
+        assert hits, (arm, keys)
+    assert "map_cloud_voxel=2.0" not in p.stdout

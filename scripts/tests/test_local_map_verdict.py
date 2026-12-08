@@ -30,7 +30,7 @@ def messages(path, map_points=None, local=()):
 
 SETTINGS = {"false": {"publish_map": 0, "publish_local_map": 0},
             "today": {"publish_map": 1, "map_cloud_voxel": 0.5, "publish_local_map": 0},
-            "opt1": {"publish_map": 1, "map_cloud_voxel": 2, "publish_local_map": 1},
+            "opt1": {"publish_map": 1, "map_cloud_voxel": 3, "publish_local_map": 1},
             "opt2": {"publish_map": 0, "map_cloud_voxel": 0.5, "publish_local_map": 1}}
 
 
@@ -46,6 +46,14 @@ def route_run(d, arm, label="M", hwm=1000, map_points=None, local=(), builds=Non
     write_csv(os.path.join(d, "builds.csv"), ["query_start_ns", "publish_start_ns", "publish_end_ns", "points", "data_bytes"],
               [[0, t, t + 5, 10, 120] for t in builds])
     messages(os.path.join(d, "messages.csv"), map_points, local)
+
+
+def config_ros(path, voxel=3.0):
+    """A config_ros.json with comments, as set_keys of local_map_measure.sh leaves it."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write('// shipped\n{\n  "localization_ros": {\n    "publish_map": true,\n' +
+                ('' if voxel is None else f'    "map_cloud_voxel": {voxel},\n') + '    "publish_local_map": true\n  }\n}\n')
 
 
 def write_json(path, data):
@@ -88,12 +96,15 @@ def build(root, hwm=None, a=(0.050, 0.060), b=(0.050, 0.060), held=None, builds=
         for i in (1, 2, 3):
             d = os.path.join(root, "node_static", f"{arm}_{i}")
             write_json(os.path.join(d, "result.json"), {"arm": arm, "map": label, "vm_hwm_kb": node[arm]})
-            messages(os.path.join(d, "view", "messages.csv"), None if arm == "false" else TODAY_POINTS)
+            messages(os.path.join(d, "view", "messages.csv"), {"false": None, "today": TODAY_POINTS, "opt1": OPT1_MAP}[arm])
+            if arm == "opt1":
+                config_ros(os.path.join(d, "config", "r2", "config_ros.json"))
     for i, (am, ap) in enumerate([a, a, a], 1):
         yard(os.path.join(root, "yard", f"A_{i}"), am, ap)
     for i in (1, 2, 3):
         yard(os.path.join(root, "yard", f"B_{i}"), *b)
         messages(os.path.join(root, "yard", f"B_{i}", "view", "messages.csv"), 10, [(10, 120)])
+        config_ros(os.path.join(root, "yard", f"B_{i}", "config", "config_ros.json"))
         yard(os.path.join(root, "yard", f"C_{i}"), 0.2, 0.3)
     for kind in ("route", "node_static", "yard"):  # the host driver checked every run
         for name in os.listdir(os.path.join(root, kind)):
@@ -173,7 +184,7 @@ def test_line3_p95_alone_fails(tmp_path):
 def test_line4_build_time_200_ms(tmp_path):
     assert verdict(build(str(tmp_path / "a"), builds=[200_000_000] * 20))[0] == 0
     code, out = verdict(build(str(tmp_path / "b"), builds=[200_000_001] * 20))
-    assert code == 1 and "line 4: FAIL" in out
+    assert code == 1 and "line 4 build: FAIL" in out and "line 4 ~/map: PASS" in out and "line 4 ~/local_map: PASS" in out
 
 
 def test_line4_p95_is_nearest_rank_the_higher_value(tmp_path):
@@ -183,26 +194,93 @@ def test_line4_p95_is_nearest_rank_the_higher_value(tmp_path):
     assert verdict(build(str(tmp_path / "b"), builds=[50_000_000] * 18 + [900_000_000] * 2))[0] == 1
 
 
-def test_line4_caps_the_option_1_map_message_too(tmp_path):
-    # the ~/map message of option 1 is a message of the arm: 5 000 000 bytes pass, one more fails
+def set_size(path, topic_kind, size):
+    """Set the serialized size of the first message of a kind ("map" or "local_map") in a viewer's messages.csv."""
+    with open(path) as f:
+        rows = list(csv.reader(f))
+    row = next(r for r in rows[1:] if r[1].endswith("/" + topic_kind))
+    row[3] = str(size)
+    write_csv(path, rows[0], rows[1:])
+
+
+ROUTE_OPT1 = ("route", "opt1_2", "messages.csv")
+NODE_OPT1 = ("node_static", "opt1_3", "view", "messages.csv")
+YARD_B = ("yard", "B_1", "view", "messages.csv")
+
+
+@pytest.mark.parametrize("where", [ROUTE_OPT1, NODE_OPT1, YARD_B])
+def test_line4_map_message_5_000_000_bytes_in_every_option_1_run(tmp_path, where):
     root = build(str(tmp_path))
-    for i in (1, 2, 3):
-        path = os.path.join(root, "route", f"opt1_{i}", "messages.csv")
-        with open(path) as f:
-            rows = list(csv.reader(f))
-        rows[1][3] = "5000000"
-        write_csv(path, rows[0], rows[1:])
+    set_size(os.path.join(root, *where), "map", 5_000_000)
     assert verdict(root)[0] == 0
-    rows[1][3] = "5000001"
+    set_size(os.path.join(root, *where), "map", 5_000_001)
+    code, out = verdict(root)
+    assert code == 1 and "line 4 ~/map: FAIL" in out and "line 4 ~/local_map: PASS" in out and "line 4 build: PASS" in out, out
+    assert os.path.join(*where[:2]) in out
+
+
+@pytest.mark.parametrize("where", [ROUTE_OPT1, YARD_B])
+def test_line4_local_map_message_5_000_000_bytes(tmp_path, where):
+    root = build(str(tmp_path))
+    set_size(os.path.join(root, *where), "local_map", 5_000_000)
+    assert verdict(root)[0] == 0
+    set_size(os.path.join(root, *where), "local_map", 5_000_001)
+    code, out = verdict(root)
+    assert code == 1 and "line 4 ~/local_map: FAIL" in out and "line 4 ~/map: PASS" in out, out
+
+
+@pytest.mark.parametrize("where", [("route", "today_1", "messages.csv"), ("node_static", "today_2", "view", "messages.csv")])
+def test_a_large_map_message_of_today_is_not_judged(tmp_path, where):
+    root = build(str(tmp_path))
+    set_size(os.path.join(root, *where), "map", 69_000_000)
+    assert verdict(root)[0] == 0
+
+
+def test_a_large_option_2_local_message_is_not_judged(tmp_path):
+    root = build(str(tmp_path))
+    set_size(os.path.join(root, "route", "opt2_1", "messages.csv"), "local_map", 9_000_000)
+    assert verdict(root)[0] == 0
+
+
+def test_an_option_1_route_run_at_2_m_is_invalid(tmp_path):
+    root = build(str(tmp_path))
+    d = os.path.join(root, "route", "opt1_1")
+    with open(os.path.join(d, "run.json")) as f:
+        info = json.load(f)
+    info["values"]["map_cloud_voxel"] = 2.0
+    write_json(os.path.join(d, "run.json"), info)
+    code, out = verdict(root)
+    assert code == 3 and "map_cloud_voxel" in out, out
+
+
+@pytest.mark.parametrize("where", [("node_static", "opt1_2", "config", "r2", "config_ros.json"),
+                                   ("yard", "B_3", "config", "config_ros.json")])
+@pytest.mark.parametrize("voxel", [2.0, None, "missing"])
+def test_a_node_or_yard_option_1_config_not_at_3_m_is_invalid(tmp_path, where, voxel):
+    root = build(str(tmp_path))
+    path = os.path.join(root, *where)
+    if voxel == "missing":
+        os.remove(path)
+    else:
+        config_ros(path, voxel)
+    code, out = verdict(root)
+    assert code == 3 and "INVALID" in out, out
+
+
+@pytest.mark.parametrize("extra", [0, 2])
+def test_a_yard_b_run_without_exactly_one_map_message_is_invalid(tmp_path, extra):
+    root = build(str(tmp_path))
+    path = os.path.join(root, *YARD_B)
+    messages(path, None, [(10, 120)])
+    with open(path) as f:
+        rows = list(csv.reader(f))
+    if extra:  # two ~/map messages: copy the map row of another B viewer twice
+        with open(os.path.join(root, "yard", "B_2", "view", "messages.csv")) as f:
+            other = [r for r in csv.reader(f) if r[1].endswith("/map")]
+        rows += other * extra
     write_csv(path, rows[0], rows[1:])
     code, out = verdict(root)
-    assert code == 1 and "line 4: FAIL" in out, out
-
-
-def test_line4_message_size_5_000_000_bytes(tmp_path):
-    assert verdict(build(str(tmp_path / "a"), local_bytes=5_000_000))[0] == 0
-    code, out = verdict(build(str(tmp_path / "b"), local_bytes=5_000_001))
-    assert code == 1 and "line 4: FAIL" in out
+    assert code == 3 and f"{extra} ~/map messages in a B run" in out, out
 
 
 @pytest.mark.parametrize("what", ["run", "file", "arm", "map"])
