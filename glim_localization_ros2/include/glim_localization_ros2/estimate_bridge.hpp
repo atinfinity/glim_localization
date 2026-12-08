@@ -55,7 +55,7 @@ public:
 
   /// Take the process claim for owner, then register bridge in
   /// OdometryEstimationCallbacks::on_insert_imu, on_update_new_frame and
-  /// LocalizationCallbacks::on_status. Call before the odometry starts.
+  /// LocalizationCallbacks::on_frame_state and on_status. Call before the odometry starts.
   /// @throw std::runtime_error "one localization per process: already held by <owner>" while
   /// another bridge is connected (the slots are left as they were); std::logic_error if bridge is
   /// already connected
@@ -84,9 +84,12 @@ public:
   /// Raw gyro of a sample given to the odometry (FrameEstimate::w_imu needs it; the core does not
   /// keep it on the frame)
   void add_imu(double stamp, const Eigen::Vector3d & angular_vel);
-  /// A corrected frame (on_update_new_frame). Stored by the publisher until its status arrives.
+  /// A corrected frame (on_update_new_frame). Stored by the publisher until its state arrives.
   void add_frame(const glim::EstimationFrame & frame);
-  /// A status (on_status). Publishes the stored frame of the same stamp and frame id.
+  /// The state of a frame (on_frame_state). Publishes the stored frame of the same stamp and frame
+  /// id in that state.
+  void add_frame_state(const glim_localization::LocalizationFrameState & state);
+  /// A status (on_status). Publishes ~/status and /diagnostics.
   void add_status(const glim_localization::LocalizationStatus & status);
 
 
@@ -120,6 +123,7 @@ private:
   std::optional<glim_localization::ProcessClaim> claim_;
   int imu_callback_id_ = -1;
   int frame_callback_id_ = -1;
+  int frame_state_callback_id_ = -1;
   int status_callback_id_ = -1;
 
   mutable std::mutex mutex_;

@@ -89,7 +89,7 @@ struct LocalizationStatus {
   /// (map quality, covariance) is evaluated; 0 on a reset
   double processing_time = 0.0;
   /// Wall-clock seconds from the start of insert_frame to just before this status is handed to the callbacks: the
-  /// estimate and the status evaluation (finish_time - processing_time). Not in the ROS message (StageTrace only); 0 on
+  /// estimate and the status evaluation (finish_time - processing_time), on_frame_state included. Not in the ROS message (StageTrace only); 0 on
   /// a reset
   double finish_time = 0.0;
   /// map_conditioning_ratio at the estimate (record_map_conditioning, CPU module only). NaN when it is not recorded or
@@ -135,11 +135,29 @@ struct LocalizationStatus {
   int first_pose_wait_drops = 0;
 };
 
+/// The state of an estimated frame, handed out as soon as it is known (#325): the state depends only on the inlier
+/// ratio, so a publisher can pair the frame with it and publish the pose before the rest of the status (residual,
+/// conditioning, covariance) is evaluated. The status of the same frame follows, with the same stamp, frame_id and state.
+struct LocalizationFrameState {
+  LocalizationState state = LocalizationState::INITIALIZING;
+  double stamp = 0.0;
+  int frame_id = -1;
+  double processing_time = 0.0;  ///< As in the status of the frame
+  /// Wall-clock seconds from the start of insert_frame to just before this is handed to the callbacks: the estimate and
+  /// the inlier ratio (state_time - processing_time). Between processing_time and the finish_time of the status
+  double state_time = 0.0;
+};
+
 struct LocalizationCallbacks {
   /// Called on the odometry thread after each estimated frame, each applied reset, each time the state goes LOST and
   /// each frame dropped for an IMU gap while waiting for the first pose (frame_id < 0: no estimate).
   /// CallbackSlot is not thread-safe, so subscribe before the odometry starts.
   static CallbackSlot<void(const LocalizationStatus&)> on_status;
+  /// Called on the odometry thread for each estimated frame, after OdometryEstimationCallbacks::on_update_new_frame of
+  /// the frame and before on_status of it, as soon as its state is known (see LocalizationFrameState). Not called for
+  /// a reset, a LOST without an estimate or a dropped frame: those have on_status only. Subscribe before the odometry
+  /// starts.
+  static CallbackSlot<void(const LocalizationFrameState&)> on_frame_state;
   /// Forward a pose reset to every live odometry instance. Safe from any thread,
   /// including while an instance is being constructed or destroyed.
   static void request_reset(const Eigen::Isometry3d& T_world_imu, const Eigen::Vector3d& v_world_imu, double min_stamp);
@@ -345,14 +363,16 @@ protected:
   /// Called when a reset is applied, after the frames and the smoother are cleared: drop the backend state of the old run.
   virtual void reset_backend() {}
 
-  struct MapQuality {
-    double inlier_ratio = 0.0;  ///< Fraction of points in the voxels of current_map_factors_.tiles (map_inlier_ratio)
-    double residual = 0.0;      ///< Finest-level error per inlier point
+  /// Fraction of the points of an estimated frame in the voxels of current_map_factors_.tiles, at the estimate
+  /// (map_inlier_ratio): the one input of the state. Evaluated before on_frame_state; the same in both backends.
+  virtual double evaluate_inlier_ratio(const glim::EstimationFrame::ConstPtr& frame);
+  struct MapFit {
+    double residual = 0.0;  ///< Finest-level error per inlier point
     double conditioning = std::numeric_limits<double>::quiet_NaN();  ///< map_conditioning_ratio, if recorded
   };
-  /// Map quality of an estimated frame, with fresh factors at the estimate: those in the smoother keep the
-  /// correspondences of their last linearization.
-  virtual MapQuality evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) = 0;
+  /// The rest of the map quality of an estimated frame, with fresh factors at the estimate (those in the smoother keep
+  /// the correspondences of their last linearization). Reported only, so it is evaluated after on_frame_state.
+  virtual MapFit evaluate_map_fit(const glim::EstimationFrame::ConstPtr& frame) = 0;
 
   /// true if the backend can record the map observability of a frame (evaluate_observability). The marginal of the
   /// smoother is queried only when it does and estimate_covariance is on.

@@ -98,7 +98,8 @@ protected:
   void update_frames(const int current, const gtsam::NonlinearFactorGraph& new_factors) override;
 
   void reset_backend() override;
-  MapQuality evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) override;
+  double evaluate_inlier_ratio(const glim::EstimationFrame::ConstPtr& frame) override;
+  MapFit evaluate_map_fit(const glim::EstimationFrame::ConstPtr& frame) override;
 
 private:
   const Params& gpu_params() const;

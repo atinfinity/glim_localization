@@ -87,14 +87,22 @@ class TestLaunchR2Shutdown(unittest.TestCase):
         posed = [r for r in rows if r['t9_pose_ns']]
         self.assertGreater(len(posed), 10)
         for r in posed:
+            # Since #325 the pose goes out on the state of the frame, before its status
             marks = [int(r[k]) for k in (
-                't1_in_ns', 't2_convert_ns', 't3_pre_ns', 't8_status_ns', 't9_pose_ns',
-                't11_last_ns')]
+                't1_in_ns', 't2_convert_ns', 't3_pre_ns', 't7_state_ns', 't9_pose_ns',
+                't8_status_ns', 't11_last_ns')]
             self.assertEqual(marks, sorted(marks), r)
             # The odometry started finish_time before the status, not before the queueing;
-            # finish_time adds the status evaluation to processing_time (#325)
+            # finish_time adds the status evaluation to processing_time, and state_time is the
+            # part of it up to the state (#325)
             processing, finish = float(r['processing_time_s']), float(r['finish_time_s'])
+            state = float(r['state_time_s'])
             self.assertGreater(processing, 0.0, r)
-            self.assertGreaterEqual(finish, processing, r)
-            started = int(r['t8_status_ns']) - float(r['finish_time_s']) * 1e9
+            self.assertGreaterEqual(state, processing, r)
+            self.assertGreaterEqual(finish, state, r)
+            started = int(r['t8_status_ns']) - finish * 1e9
             self.assertGreaterEqual(started, marks[2] - 1e6, r)
+            # One start of the odometry, seen from the state and from the status (5 ms of slack
+            # for the callbacks between them)
+            started_at_state = int(r['t7_state_ns']) - state * 1e9
+            self.assertAlmostEqual(started_at_state, started, delta=5e6, msg=r)

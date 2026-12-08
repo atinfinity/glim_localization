@@ -128,6 +128,31 @@ double pose_step(const Eigen::Isometry3d & a, const Eigen::Isometry3d & b)
   return std::max(d.translation().norm(), Eigen::AngleAxisd(d.rotation()).angle());
 }
 
+/// The state of the frame of a status, as the core hands it out before the status (#325)
+glim_localization::LocalizationFrameState state_of(
+  const glim_localization::LocalizationStatus & status)
+{
+  glim_localization::LocalizationFrameState state;
+  state.state = status.state;
+  state.stamp = status.stamp;
+  state.frame_id = status.frame_id;
+  state.processing_time = status.processing_time;
+  state.state_time = status.processing_time;
+  return state;
+}
+
+/// What the core hands out for a status: the state of the frame first (an estimated frame only),
+/// then the status
+void deliver(
+  LocalizationPublisher & publisher,
+  const glim_localization::LocalizationStatus & status)
+{
+  if (status.frame_id >= 0) {
+    publisher.on_frame_state(state_of(status));
+  }
+  publisher.on_status(status);
+}
+
 /// Hosts the publisher under test plus an observer, in one executor.
 class Fixture {
 public:
@@ -286,7 +311,7 @@ public:
     feed(frame, state);
   }
 
-  /// What the core does for a frame: the frame arrives first, then its status
+  /// What the core does for a frame: the frame arrives first, then its state, then its status
   void feed(const FrameEstimate & frame, LocalizationState state = LocalizationState::TRACKING)
   {
     publisher->on_frame(frame);
@@ -296,6 +321,7 @@ public:
     status.frame_id = next_frame_id++;
     status.reset_count = reset_count;
     status.last_reset_reason = reset_reason;
+    publisher->on_frame_state(state_of(status));
     publisher->on_status(status);
   }
 
@@ -583,7 +609,7 @@ TEST(LocalizationPublisher, ResetStatusWithZeroStampIsNotAFrameTime) {
   fixture.wait_for_discovery(1);
 
   fixture.reset(ResetReason::IMU_GAP);
-  fixture.publisher->on_status(frame_status(3, glim_localization::LocalizationState::TRACKING, 1));
+  deliver(*fixture.publisher, frame_status(3, glim_localization::LocalizationState::TRACKING, 1));
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 2;}));
 
   EXPECT_TRUE(fixture.poses.empty());
@@ -611,7 +637,7 @@ TEST(LocalizationPublisher, DiagnosticsWarnOnDegradedAndErrorOnLost) {
     {LocalizationState::LOST, diagnostic_msgs::msg::DiagnosticStatus::ERROR}};
   int k = 0;
   for (const auto & c : cases) {
-    fixture.publisher->on_status(frame_status(k++, c.first));
+    deliver(*fixture.publisher, frame_status(k++, c.first));
   }
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.diagnostics.size() >= cases.size();}));
   for (size_t i = 0; i < cases.size(); ++i) {
@@ -649,18 +675,18 @@ TEST(LocalizationPublisher, DiagnosticsAreRateLimitedAndRestartWhenTheClockSteps
     };
 
   ASSERT_TRUE(set_clock(10.0));
-  fixture.publisher->on_status(frame_status(0, LocalizationState::TRACKING));
-  fixture.publisher->on_status(frame_status(1, LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(0, LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(1, LocalizationState::TRACKING));
   EXPECT_EQ(settle(1), 1u) << "the same level within the period is not published";
-  fixture.publisher->on_status(frame_status(2, LocalizationState::DEGRADED));
-  fixture.publisher->on_status(frame_status(3, LocalizationState::DEGRADED));
+  deliver(*fixture.publisher, frame_status(2, LocalizationState::DEGRADED));
+  deliver(*fixture.publisher, frame_status(3, LocalizationState::DEGRADED));
   EXPECT_EQ(settle(2), 2u) << "a change of level is published at once";
   ASSERT_TRUE(set_clock(11.5));
-  fixture.publisher->on_status(frame_status(4, LocalizationState::DEGRADED));
+  deliver(*fixture.publisher, frame_status(4, LocalizationState::DEGRADED));
   EXPECT_EQ(settle(3), 3u) << "the same level after the period is published";
   ASSERT_TRUE(set_clock(5.0));
-  fixture.publisher->on_status(frame_status(5, LocalizationState::DEGRADED));
-  fixture.publisher->on_status(frame_status(6, LocalizationState::DEGRADED));
+  deliver(*fixture.publisher, frame_status(5, LocalizationState::DEGRADED));
+  deliver(*fixture.publisher, frame_status(6, LocalizationState::DEGRADED));
   ASSERT_EQ(settle(4), 4u) << "a clock that steps back restarts the period";
   EXPECT_EQ(rclcpp::Time(fixture.diagnostics[3].header.stamp).nanoseconds(), 5000000000LL);
   EXPECT_EQ(fixture.diagnostics[3].status.at(0).level,
@@ -755,20 +781,20 @@ TEST(LocalizationPublisher, PoseAgeIsTheNodeClockMinusTheReceiptOfTheCloud) {
   glim_localization::LocalizationStatus other_status;
   other_status.stamp = other.stamp;
   other_status.frame_id = 8;
-  fixture.publisher->on_status(other_status);
+  deliver(*fixture.publisher, other_status);
   // A paired LOST frame has an age, whatever the publisher sends for it
   fixture.feed_received(
     make_frame_at(kLater - 0.8 + kOff, make_pose(0.3, 0.0, 0.0)), kLater - 0.8,
     LocalizationState::LOST);
   // A status without its frame, a reset, and a frame dropped while waiting for the first pose
-  fixture.publisher->on_status(frame_status(1000, LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(1000, LocalizationState::TRACKING));
   fixture.reset(ResetReason::EXTERNAL);
   glim_localization::LocalizationStatus wait;
   wait.stamp = kNow + 1.0;
   wait.reset_count = fixture.reset_count;
   wait.last_reset_reason = ResetReason::EXTERNAL;
   wait.first_pose_wait_drops = 1;
-  fixture.publisher->on_status(wait);
+  deliver(*fixture.publisher, wait);
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 7;}));
   EXPECT_TRUE(std::isnan(fixture.statuses[1].pose_age)) << "negative age";
   EXPECT_TRUE(std::isnan(fixture.statuses[2].pose_age)) << "status of another frame";
@@ -925,7 +951,7 @@ TEST(LocalizationPublisher, InputBacklogDropsFollowTheCounterOfTheNode) {
   const std::vector<size_t> counts = {0, 1, 4};
   for (size_t i = 0; i < counts.size(); ++i) {
     drops = counts[i];
-    fixture.publisher->on_status(frame_status(static_cast<int>(i), LocalizationState::TRACKING));
+    deliver(*fixture.publisher, frame_status(static_cast<int>(i), LocalizationState::TRACKING));
     ASSERT_TRUE(fixture.spin_until([&] {
         return fixture.statuses.size() > i && fixture.diagnostics.size() > i;
       }));
@@ -942,7 +968,7 @@ TEST(LocalizationPublisher, InputBacklogDropsAreZeroWithoutASource) {
   params.diagnostics_period = 0.0;
   Fixture fixture(params, "publisher_no_input_drops");
   fixture.wait_for_discovery(1);
-  fixture.publisher->on_status(frame_status(0, LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(0, LocalizationState::TRACKING));
   ASSERT_TRUE(fixture.spin_until([&] {
       return fixture.statuses.size() >= 1 && fixture.diagnostics.size() >= 1;
     }));
@@ -956,9 +982,9 @@ void feed_four_kinds(Fixture & fixture)
 {
   using glim_localization::LocalizationState;
   fixture.feed(make_frame(0, 0.0));  // paired
-  fixture.publisher->on_status(frame_status(7, LocalizationState::TRACKING));  // no frame: unpaired
+  deliver(*fixture.publisher, frame_status(7, LocalizationState::TRACKING));  // no frame: unpaired
   fixture.reset(ResetReason::EXTERNAL);
-  fixture.publisher->on_status(frame_status(9, LocalizationState::LOST, 1));
+  deliver(*fixture.publisher, frame_status(9, LocalizationState::LOST, 1));
   ASSERT_TRUE(fixture.spin_until([&] {
       return fixture.statuses.size() >= 4 && fixture.diagnostics.size() >= 4;
     }));
@@ -990,7 +1016,7 @@ TEST(LocalizationPublisher, FramesWithoutGyroAreZeroUntilNotedThenInEveryStatus)
   }
   // The count keeps growing with the next notes
   fixture.publisher->note_frame_without_gyro();
-  fixture.publisher->on_status(frame_status(11, glim_localization::LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(11, glim_localization::LocalizationState::TRACKING));
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 5;}));
   EXPECT_EQ(fixture.statuses[4].frames_without_gyro, 4);
 }
@@ -1006,12 +1032,12 @@ TEST(LocalizationPublisher, FramesWithoutGyroSaturateAtInt32Max) {
   for (int64_t i = 0; i < limit - 1; ++i) {
     fixture.publisher->note_frame_without_gyro();
   }
-  fixture.publisher->on_status(frame_status(0, glim_localization::LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(0, glim_localization::LocalizationState::TRACKING));
   fixture.publisher->note_frame_without_gyro();  // INT32_MAX
-  fixture.publisher->on_status(frame_status(1, glim_localization::LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(1, glim_localization::LocalizationState::TRACKING));
   fixture.publisher->note_frame_without_gyro();  // one above
   fixture.publisher->note_frame_without_gyro();
-  fixture.publisher->on_status(frame_status(2, glim_localization::LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(2, glim_localization::LocalizationState::TRACKING));
   ASSERT_TRUE(fixture.spin_until([&] {
       return fixture.statuses.size() >= 3 && fixture.diagnostics.size() >= 3;
     }));
@@ -1037,7 +1063,7 @@ TEST(LocalizationPublisher, FramesWithoutGyroDoNotChangeTheDiagnosticsLevelOrMes
       const std::vector<LocalizationState> states = {
         LocalizationState::TRACKING, LocalizationState::DEGRADED, LocalizationState::LOST};
       for (size_t k = 0; k < states.size(); ++k) {
-        fixture.publisher->on_status(frame_status(static_cast<int>(k), states[k]));
+        deliver(*fixture.publisher, frame_status(static_cast<int>(k), states[k]));
       }
       EXPECT_TRUE(fixture.spin_until([&] {return fixture.diagnostics.size() >= states.size();}));
       std::vector<std::pair<uint8_t, std::string>> seen;
@@ -1169,14 +1195,14 @@ TEST(LocalizationPublisher, InitSearchResultIsReported) {
   accepted.init_search_runner_up_score = 0.8;
   accepted.init_search_runner_up_yaw_offset = M_PI / 2.0;
   accepted.init_search_time = 0.8;
-  fixture.publisher->on_status(accepted);
+  deliver(*fixture.publisher, accepted);
   auto truncated = frame_status(1, LocalizationState::LOST, 2);
   truncated.init_search = glim_localization::InitSearchResult::REJECTED;
   truncated.init_search_reason = glim_localization::InitSearchReason::TRUNCATED;
   truncated.init_search_candidates = 1;
   truncated.init_search_candidates_total = 24;
   truncated.init_search_score = 0.6;
-  fixture.publisher->on_status(truncated);
+  deliver(*fixture.publisher, truncated);
   auto ambiguous = frame_status(2, LocalizationState::LOST, 3);
   ambiguous.init_search = glim_localization::InitSearchResult::REJECTED;
   ambiguous.init_search_reason = glim_localization::InitSearchReason::AMBIGUOUS;
@@ -1184,24 +1210,24 @@ TEST(LocalizationPublisher, InitSearchResultIsReported) {
   ambiguous.init_search_candidates_total = 24;
   ambiguous.init_search_score = 0.93;
   ambiguous.init_search_runner_up_score = 0.92;
-  fixture.publisher->on_status(ambiguous);
+  deliver(*fixture.publisher, ambiguous);
   auto low_score = frame_status(3, LocalizationState::LOST, 4);
   low_score.init_search = glim_localization::InitSearchResult::REJECTED;
   low_score.init_search_reason = glim_localization::InitSearchReason::LOW_SCORE;
   low_score.init_search_candidates = 24;
   low_score.init_search_candidates_total = 24;
   low_score.init_search_score = 0.41;
-  fixture.publisher->on_status(low_score);
+  deliver(*fixture.publisher, low_score);
   auto no_candidate = frame_status(4, LocalizationState::LOST, 5);
   no_candidate.init_search = glim_localization::InitSearchResult::REJECTED;
   no_candidate.init_search_reason = glim_localization::InitSearchReason::NO_CANDIDATE;
-  fixture.publisher->on_status(no_candidate);
+  deliver(*fixture.publisher, no_candidate);
   auto out_of_range = frame_status(5, LocalizationState::LOST, 6);
   out_of_range.init_search = glim_localization::InitSearchResult::REJECTED;
   out_of_range.init_search_reason = glim_localization::InitSearchReason::OUT_OF_RANGE;
   out_of_range.init_search_score = 0.959;
   out_of_range.init_search_runner_up_score = 0.63;
-  fixture.publisher->on_status(out_of_range);
+  deliver(*fixture.publisher, out_of_range);
   ASSERT_TRUE(fixture.spin_until([&] {
       return fixture.statuses.size() >= 6 && fixture.diagnostics.size() >= 6;
     }));
@@ -1282,7 +1308,7 @@ TEST(LocalizationPublisher, WheelCountersAreReported) {
   status.wheel_gated = 3;
   status.wheel_readmitted = 2;
   status.wheel_missing = 5;
-  fixture.publisher->on_status(status);
+  deliver(*fixture.publisher, status);
   ASSERT_TRUE(fixture.spin_until([&] {
       return fixture.statuses.size() >= 1 && fixture.diagnostics.size() >= 1;
     }));
@@ -1311,7 +1337,7 @@ TEST(LocalizationPublisher, WaitStatusIsPublishedAloneWithTheStampOfTheDroppedFr
     glim_localization::LocalizationStatus status;
     status.stamp = kStart + k * kDt;
     status.first_pose_wait_drops = k;
-    fixture.publisher->on_status(status);
+    deliver(*fixture.publisher, status);
   }
   ASSERT_TRUE(fixture.spin_until([&] {
       return fixture.statuses.size() >= 3 && fixture.diagnostics.size() >= 1;
@@ -1353,13 +1379,13 @@ TEST(LocalizationPublisher, StatusWithoutMatchingFramePublishesStatusOnly) {
   Fixture fixture(LocalizationPublisherParams(), "publisher_unmatched");
   fixture.wait_for_discovery(1);
   fixture.publisher->on_frame(make_frame(0, 0.0));
-  fixture.publisher->on_status(frame_status(5, LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(5, LocalizationState::TRACKING));
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 1;}));
   fixture.spin_for(300ms);
   EXPECT_TRUE(fixture.poses.empty());
   EXPECT_TRUE(fixture.transforms.empty());
   // The pending frame is still paired with its own status
-  fixture.publisher->on_status(frame_status(0, LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(0, LocalizationState::TRACKING));
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.poses.size() >= 1;}));
 }
 
@@ -1368,7 +1394,7 @@ TEST(LocalizationPublisher, FrameReplacedBeforeItsStatusIsDroppedAndCounted) {
   fixture.wait_for_discovery(1);
   fixture.publisher->on_frame(make_frame(0, 0.0));
   fixture.publisher->on_frame(make_frame(1, 0.0));
-  fixture.publisher->on_status(frame_status(1, LocalizationState::TRACKING));
+  deliver(*fixture.publisher, frame_status(1, LocalizationState::TRACKING));
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.poses.size() >= 1;}));
   fixture.spin_for(200ms);
   ASSERT_EQ(fixture.poses.size(), 1u);
@@ -1389,7 +1415,7 @@ TEST(LocalizationPublisher, StatusOfAnotherFrameAtTheSameStampDoesNotPublishTheP
   fixture.publisher->on_frame(second);
   glim_localization::LocalizationStatus status = frame_status(0, LocalizationState::DEGRADED);
   status.frame_id = 6;
-  fixture.publisher->on_status(status);
+  deliver(*fixture.publisher, status);
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 1;}));
   fixture.spin_for(300ms);
   EXPECT_TRUE(fixture.poses.empty());
@@ -1410,9 +1436,91 @@ TEST(LocalizationPublisher, FrameWithoutAnIdPairsByStamp) {
   fixture.publisher->on_frame(frame);
   glim_localization::LocalizationStatus status = frame_status(0, LocalizationState::TRACKING);
   status.frame_id = 3;
-  fixture.publisher->on_status(status);
+  deliver(*fixture.publisher, status);
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.poses.size() >= 1;}));
   EXPECT_EQ(fixture.publisher->unpaired_frames(), 0u);
+}
+
+// #325: the pose of a frame goes out on its state, before the core has evaluated its status. The
+// status that follows carries the pose age taken at the pose.
+TEST(LocalizationPublisher, PoseIsPublishedOnTheFrameStateBeforeItsStatus) {
+  LocalizationPublisherParams params;
+  params.diagnostics_period = 0.0;
+  Fixture fixture(params, "publisher_early_state", sim_time_options());
+  SimClock clock(fixture);
+  ASSERT_TRUE(clock.wait_for_subscriber());
+  fixture.wait_for_discovery(1);
+  constexpr double kNow = 30.0;
+  ASSERT_TRUE(clock.set(kNow));
+  const FrameEstimate frame = make_frame_at(kNow - 0.2, make_pose(0.0, 0.0, 0.0));
+  fixture.receive(frame.stamp, kNow - 0.2);
+  fixture.publisher->on_frame(frame);
+  glim_localization::LocalizationStatus status;
+  status.state = LocalizationState::TRACKING;
+  status.stamp = frame.stamp;
+  status.frame_id = 0;
+  fixture.publisher->on_frame_state(state_of(status));
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.poses.size() >= 1 && fixture.odometries.size() >= 1;
+    }));
+  fixture.spin_for(200ms);
+  EXPECT_TRUE(fixture.statuses.empty()) << "no status before on_status";
+  // The clock moves on during the status evaluation: the age is the one at the pose
+  ASSERT_TRUE(clock.set(kNow + 1.0));
+  fixture.publisher->on_status(status);
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 1;}));
+  EXPECT_NEAR(fixture.statuses[0].pose_age, 0.2, 1e-6);
+  EXPECT_EQ(fixture.poses.size(), 1u);
+  // publish_lost repeats the stamp and id of the last frame: no second age
+  status.state = LocalizationState::LOST;
+  fixture.publisher->on_status(status);
+  ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 2;}));
+  EXPECT_TRUE(std::isnan(fixture.statuses[1].pose_age));
+  EXPECT_EQ(fixture.publisher->unpaired_frames(), 0u);
+}
+
+// The state of the frame decides its outputs, not the status: a LOST state gives no pose, a
+// DEGRADED state widens the covariance, whatever the status says.
+TEST(LocalizationPublisher, TheFrameStateDecidesThePoseAndItsCovariance) {
+  LocalizationPublisherParams params;
+  params.pose_covariance_diagonal = {0.1, 0.2, 0.3, 0.01, 0.02, 0.03};
+  params.degraded_covariance_scale = 4.0;
+  Fixture fixture(params, "publisher_state_decides");
+  fixture.wait_for_discovery(1);
+  const auto send = [&](int k, LocalizationState state, LocalizationState status_state) {
+      fixture.publisher->on_frame(make_frame(k, 0.0));
+      glim_localization::LocalizationStatus status = frame_status(k, state);
+      fixture.publisher->on_frame_state(state_of(status));
+      status.state = status_state;
+      fixture.publisher->on_status(status);
+    };
+  send(0, LocalizationState::LOST, LocalizationState::TRACKING);
+  send(1, LocalizationState::DEGRADED, LocalizationState::TRACKING);
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= 2 && fixture.poses.size() >= 1;
+    }));
+  fixture.spin_for(200ms);
+  ASSERT_EQ(fixture.poses.size(), 1u);
+  EXPECT_EQ(key(fixture.poses[0].header.stamp), key(to_msg(kStart + kDt)));
+  EXPECT_DOUBLE_EQ(fixture.poses[0].pose.covariance[0], 0.4);
+  EXPECT_EQ(fixture.publisher->unpaired_frames(), 0u);
+}
+
+// A status of a frame whose state did not come does not publish the frame: the next frame replaces
+// it and counts it as unpaired. The core always hands out the state first.
+TEST(LocalizationPublisher, StatusWithoutTheFrameStateDoesNotPublishTheFrame) {
+  Fixture fixture(LocalizationPublisherParams(), "publisher_no_state");
+  fixture.wait_for_discovery(1);
+  fixture.publisher->on_frame(make_frame(0, 0.0));
+  fixture.publisher->on_status(frame_status(0, LocalizationState::TRACKING));
+  fixture.feed(make_frame(1, 0.0));
+  ASSERT_TRUE(fixture.spin_until([&] {
+      return fixture.statuses.size() >= 2 && fixture.poses.size() >= 1;
+    }));
+  fixture.spin_for(200ms);
+  ASSERT_EQ(fixture.poses.size(), 1u);
+  EXPECT_EQ(key(fixture.poses[0].header.stamp), key(to_msg(kStart + kDt)));
+  EXPECT_EQ(fixture.publisher->unpaired_frames(), 1u);
 }
 
 // A reset status carries stamp = min_stamp, which is not a time of the clock. With no frame and no
@@ -1425,7 +1533,7 @@ TEST(LocalizationPublisher, ResetStatusBeforeAnyTimeIsKnownIsStampedZero) {
   status.stamp = 12.5;
   status.reset_count = 1;
   status.last_reset_reason = ResetReason::EXTERNAL;
-  fixture.publisher->on_status(status);
+  deliver(*fixture.publisher, status);
   ASSERT_TRUE(fixture.spin_until([&] {return fixture.statuses.size() >= 1;}));
   ASSERT_EQ(fixture.statuses.size(), 1u);
   EXPECT_EQ(key(fixture.statuses[0].header.stamp), 0);
@@ -1442,7 +1550,7 @@ TEST(LocalizationPublisher, PendingFrameIsDroppedAtAResetStatus) {
   }
   fixture.publisher->on_frame(make_frame(3, 0.0));
   fixture.reset(ResetReason::EXTERNAL);
-  fixture.publisher->on_status(frame_status(3, LocalizationState::TRACKING, fixture.reset_count));
+  deliver(*fixture.publisher, frame_status(3, LocalizationState::TRACKING, fixture.reset_count));
   // The first frame after the reset is 30 m away
   fixture.feed(make_frame_at(kStart + 4 * kDt, make_pose(30.0, 0.0, 0.0)));
   ASSERT_TRUE(fixture.spin_until([&] {

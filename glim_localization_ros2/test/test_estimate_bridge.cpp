@@ -83,6 +83,20 @@ protected:
   rclcpp::Node::SharedPtr node_;
 };
 
+/// What the odometry thread hands out for a status of an estimated frame: the state of the frame
+/// (through the slot, as the core fires it), then the status
+void add_state_and_status(
+  EstimateBridge & bridge,
+  const glim_localization::LocalizationStatus & status)
+{
+  glim_localization::LocalizationFrameState state;
+  state.state = status.state;
+  state.stamp = status.stamp;
+  state.frame_id = status.frame_id;
+  glim_localization::LocalizationCallbacks::on_frame_state(state);
+  bridge.add_status(status);
+}
+
 }  // namespace
 
 TEST_F(EstimateBridgeTest, SecondConnectThrowsAndNamesTheFirst) {
@@ -138,7 +152,7 @@ TEST_F(EstimateBridgeTest, DisconnectRemovesTheCallbacksAndAllowsANewConnect) {
   second->disconnect();
 }
 
-TEST_F(EstimateBridgeTest, FrameCarriesItsIdSoThatAStatusOfAnotherFrameDoesNotPairWithIt) {
+TEST_F(EstimateBridgeTest, FrameCarriesItsIdSoThatTheStateOfAnotherFrameDoesNotPairWithIt) {
   auto bridge = make_attached_bridge();
   EstimateBridge::connect(bridge, "bridge");
   // The pairing needs a gyro sample near the frame
@@ -148,8 +162,8 @@ TEST_F(EstimateBridgeTest, FrameCarriesItsIdSoThatAStatusOfAnotherFrameDoesNotPa
   glim_localization::LocalizationStatus other;
   other.stamp = 1.0;
   other.frame_id = 6;
-  bridge->add_status(other);
-  // Dropped only because the frame carries its id
+  add_state_and_status(*bridge, other);
+  // Dropped by the state of the other frame, only because the frame carries its id
   EXPECT_EQ(bridge->drop_counts().unpaired_frames, 1u);
 
   bridge->add_imu(2.0, Eigen::Vector3d::Zero());
@@ -157,8 +171,8 @@ TEST_F(EstimateBridgeTest, FrameCarriesItsIdSoThatAStatusOfAnotherFrameDoesNotPa
   glim_localization::LocalizationStatus same;
   same.stamp = 2.0;
   same.frame_id = 7;
-  bridge->add_status(same);
-  // The status of the same frame pairs: no new drop
+  add_state_and_status(*bridge, same);
+  // The state of the same frame pairs: no new drop
   EXPECT_EQ(bridge->drop_counts().unpaired_frames, 1u);
   EXPECT_EQ(bridge->frames_without_gyro(), 0u);
 
@@ -213,7 +227,7 @@ TEST_F(EstimateBridgeTest, FrameBiasReachesTheImuRateOutput) {
   glim_localization::LocalizationStatus status;
   status.stamp = 1.0;
   status.frame_id = 0;
-  bridge->add_status(status);
+  add_state_and_status(*bridge, status);
   ASSERT_EQ(bridge->frames_without_gyro(), 0u);
 
   for (int k = 1; k <= 40; ++k) {
@@ -315,14 +329,14 @@ TEST_F(EstimateBridgeTest, FramesWithoutGyroReachTheStatusAndAFreshAttachStartsA
       return status;
     };
   dispatch_frame(1.0, 0);  // 34 s behind the newest sample: refused
-  bridge->add_status(status_of(1.0, 0));
+  add_state_and_status(*bridge, status_of(1.0, 0));
   ASSERT_TRUE(spin_until([&] {return statuses.size() >= 1;}));
   EXPECT_EQ(statuses[0].frames_without_gyro, 1);
   executor.spin_some(std::chrono::milliseconds(100));
   EXPECT_TRUE(poses.empty());
 
   dispatch_frame(5.5, 1);
-  bridge->add_status(status_of(5.5, 1));
+  add_state_and_status(*bridge, status_of(5.5, 1));
   ASSERT_TRUE(spin_until([&] {return statuses.size() >= 2 && poses.size() >= 1;}));
   EXPECT_EQ(statuses[1].frames_without_gyro, 1);
   EXPECT_EQ(poses.size(), 1u);
@@ -338,7 +352,7 @@ TEST_F(EstimateBridgeTest, FramesWithoutGyroReachTheStatusAndAFreshAttachStartsA
       return node_->count_subscribers("/estimate_bridge_test/status") >= 1;
     }));
   bridge->add_imu(40.0, Eigen::Vector3d::Zero());
-  bridge->add_status(status_of(40.0, 2));
+  add_state_and_status(*bridge, status_of(40.0, 2));
   ASSERT_TRUE(spin_until([&] {return statuses.size() >= 3;}));
   EXPECT_EQ(statuses[2].frames_without_gyro, 0);
   executor.remove_node(node_);
@@ -383,14 +397,14 @@ TEST_F(EstimateBridgeTest, LocalMapGetsEachPoseAndAForcedQueryAfterAReset) {
   glim_localization::LocalizationStatus status;
   status.stamp = 1.0;
   status.frame_id = 0;
-  bridge->add_status(status);
+  add_state_and_status(*bridge, status);
   dispatch_frame(2.0, 1);
   settle();
   EXPECT_EQ(queries.load(), 1);  // same place, no reset
 
   status.stamp = 2.0;
   status.frame_id = 1;
-  bridge->add_status(status);
+  add_state_and_status(*bridge, status);
   dispatch_frame(2.5, 2);
   settle();
   EXPECT_EQ(queries.load(), 1);  // a status with the same count is no reset
@@ -478,7 +492,7 @@ TEST_F(EstimateBridgeTest, LocalMapIgnoresDroppedFramesAndKeepsAPendingForce) {
   glim_localization::LocalizationStatus first;
   first.stamp = 2.0;
   first.frame_id = 0;
-  bridge->add_status(first);  // the count is 0 here; the reset comes next
+  add_state_and_status(*bridge, first);  // the count is 0 here; the reset comes next
   bridge->add_status(reset);  // force is pending
 
   dispatch_nan(3.0, 1);   // dropped: non-finite pose

@@ -72,7 +72,7 @@ protected:
     gtsam::Values& new_values) override;
 
   void reset_backend() override;
-  MapQuality evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) override;
+  MapFit evaluate_map_fit(const glim::EstimationFrame::ConstPtr& frame) override;
   bool supports_covariance() const override { return true; }
   std::optional<MapObservability> evaluate_observability(const glim::EstimationFrame::ConstPtr& frame) override;
 

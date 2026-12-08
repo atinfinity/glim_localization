@@ -118,9 +118,9 @@ void EstimateBridge::connect(
   // of the first one may be dispatching
   auto claim = glim_localization::ProcessClaim::acquire(owner);
 
-  // The IMU, frame and status callbacks all run on the thread of AsyncOdometryEstimation
-  // (insert_imu, insert_frame and the reset applied there); the mutex also covers attach, detach
-  // and the pose conversion, which run on other threads.
+  // The IMU, frame, frame state and status callbacks all run on the thread of
+  // AsyncOdometryEstimation (insert_imu, insert_frame and the reset applied there); the mutex also
+  // covers attach, detach and the pose conversion, which run on other threads.
   bridge->imu_callback_id_ = glim::OdometryEstimationCallbacks::on_insert_imu.add(
     [bridge](const double stamp, const Eigen::Vector3d &, const Eigen::Vector3d & angular_vel) {
       bridge->add_imu(stamp, angular_vel);
@@ -131,6 +131,10 @@ void EstimateBridge::connect(
         bridge->add_frame(*frame);
       }
   });
+  bridge->frame_state_callback_id_ = glim_localization::LocalizationCallbacks::on_frame_state.add(
+    [bridge](const glim_localization::LocalizationFrameState & state) {
+      bridge->add_frame_state(state);
+    });
   bridge->status_callback_id_ = glim_localization::LocalizationCallbacks::on_status.add(
     [bridge](const glim_localization::LocalizationStatus & status) {bridge->add_status(status);});
   bridge->claim_.emplace(std::move(claim));
@@ -149,8 +153,9 @@ void EstimateBridge::disconnect()
   // references to this bridge; the caller is still holding one.
   glim::OdometryEstimationCallbacks::on_insert_imu.remove(imu_callback_id_);
   glim::OdometryEstimationCallbacks::on_update_new_frame.remove(frame_callback_id_);
+  glim_localization::LocalizationCallbacks::on_frame_state.remove(frame_state_callback_id_);
   glim_localization::LocalizationCallbacks::on_status.remove(status_callback_id_);
-  imu_callback_id_ = frame_callback_id_ = status_callback_id_ = -1;
+  imu_callback_id_ = frame_callback_id_ = frame_state_callback_id_ = status_callback_id_ = -1;
   claim_.reset();
 }
 
@@ -253,6 +258,14 @@ void EstimateBridge::add_frame(const glim::EstimationFrame & frame)
     // reset (see add_status)
     local_map_->set_pose(frame.T_world_imu, force_local_map_);
     force_local_map_ = false;
+  }
+}
+
+void EstimateBridge::add_frame_state(const glim_localization::LocalizationFrameState & state)
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (publisher_) {
+    publisher_->on_frame_state(state);
   }
 }
 
