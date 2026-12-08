@@ -5,7 +5,7 @@ How to build the Docker image, build the packages and run the tests, including t
 ## Requirements
 
 - Docker with Compose. Builds and tests run in an Ubuntu 24.04 + ROS 2 Jazzy image (`docker/Dockerfile`). Builds outside this image are not supported.
-- The image pins GLIM (commit `1a197c9`), glim_ros2 (commit `4d4ec52`, with a build-only patch that drops the cv_bridge dependency), GTSAM 4.3.0 and gtsam_points 1.2.2, all built for CPU (`BUILD_WITH_CUDA=OFF`). The base image `ros:jazzy-ros-base` is pinned by digest, and the GTSAM and gtsam_points debs by their SHA256 per architecture: if the PPA replaces a deb under the same version, the build stops with a `SHA256 mismatch` message that names the build argument to update after the re-check. See [DEPENDENCIES.md](DEPENDENCIES.md), including [Updating the pins](DEPENDENCIES.md#updating-the-pins). An optional CUDA image for amd64 NVIDIA hosts is described in [CUDA variant](#cuda-variant).
+- The image pins GLIM (commit `1a197c9`), glim_ros2 (commit `4d4ec52`, with a build-only patch that drops the cv_bridge dependency), GTSAM 4.3.0 and gtsam_points 1.2.2, all built for CPU (`BUILD_WITH_CUDA=OFF`). The base image `ros:jazzy-ros-base` is pinned by digest, and the GTSAM and gtsam_points debs by their SHA256 per architecture: if the PPA replaces a deb under the same version, the build stops with a `SHA256 mismatch` message that names the build argument to update after the re-check. See [DEPENDENCIES.md](DEPENDENCIES.md), including [Updating the pins](DEPENDENCIES.md#updating-the-pins). An optional CUDA image for amd64 NVIDIA hosts is described in [CUDA variant](#cuda-variant), and one for Jetson Orin boards in [Jetson variant](#jetson-variant).
 - A LiDAR with an IMU. LiDAR-only input is not supported.
 
 > [!NOTE]
@@ -88,3 +88,20 @@ Both limits apply: a tile is evicted when either is exceeded. Prefetching never 
 For R1, copy the whole `config` directory, because `r1_gpu` refers to `../r1`.
 
 The build argument `CUDA_ARCHITECTURES` (default `75`, Turing; for example `"75;86;89"`) sets `CMAKE_CUDA_ARCHITECTURES` for any CUDA code compiled in the image. It is never `native`, because no GPU is visible during `docker build`. The prebuilt gtsam_points package already contains code for sm_75 and newer. Set it with `CUDA_ARCHITECTURES=86 docker compose -f docker/compose.yaml build dev-cuda`.
+
+## Jetson variant
+
+`docker/Dockerfile.jetson` is the CUDA image for an arm64 Jetson Orin board (JetPack/L4T with CUDA 13.2). It has the same base as the other images, the CUDA 13.2 toolkit from NVIDIA's Jetson apt repository, the PPA's arm64 GTSAM, gtsam_points 1.2.2 built from source for GPU architecture 87 only (Orin), and GLIM and glim_ros2 with `BUILD_WITH_CUDA=ON`. Build and run it on the board:
+
+```bash
+docker compose -f docker/compose.yaml --profile jetson build dev-jetson   # glim_localization:dev-jetson
+scripts/docker_run.sh --jetson scripts/ci.sh                              # the same checks in CUDA mode
+```
+
+`--jetson` selects the compose service `dev-jetson`: the image `glim_localization:dev-jetson` (or `GLIM_LOC_JETSON_IMAGE`), the `nvidia` runtime, and its own build volume `build-jetson`. In this image `check_deps.sh` expects the source build of gtsam_points (no deb package, `/usr/local/lib/libgtsam_points*.so`) and CUDA 13.2, and `check_cuda_image_inputs.sh` compares the baked-in `docker/Dockerfile.jetson` and the other inputs with the tree; after a change, rebuild with the command above.
+
+> [!NOTE]
+> The Jetson image is not built in GitHub Actions and not published. CI only lints the Dockerfile and checks its pins with a Python test. The source build of gtsam_points takes a while; use `JOBS=2` if the board runs out of memory.
+
+> [!NOTE]
+> The service uses the `nvidia` runtime with `NVIDIA_VISIBLE_DEVICES=all` and `NVIDIA_DRIVER_CAPABILITIES=compute,utility`, not CDI (`--device nvidia.com/gpu=all`). A CDI spec is a generated file; on the test board it was stale and every start failed with `failed to stat CDI host device "/dev/dri/card0"`, and regenerating it needs root. The runtime mounts only the driver side (libcuda, device nodes); cudart and nvcc come from the image.
