@@ -119,25 +119,51 @@ TEST(DeterministicSampling, SameAtAnyThreadCountWhenTheKeysDoNotFit) {
   check_case({resolution, 0.3, true});
 }
 
-TEST(DeterministicSampling, OneVoxelIsNotEmptyAndSameAtAnyThreadCount) {
-  // 1 km voxels put the whole scan in one voxel, so no voxel change is counted. Upstream then converts rate * N / 0
-  // to size_t (undefined behavior, which may give an empty frame); this keeps ceil(rate * N) per voxel and block,
-  // capped.
-  const auto cloud = make_cloud();
-  const double rate = 0.3;
-  const size_t max_num_points = cloud->size() * rate * 1.2;
+/// num_points points inside the 1 m cube [0, 1)^3, so in one voxel of 1 m
+gtsam_points::PointCloudCPU::Ptr make_one_voxel_cloud(int num_points) {
+  std::vector<Eigen::Vector4d> points(num_points);
+  std::vector<double> times(num_points);
+  std::vector<float> intensities(num_points);
+  for (int i = 0; i < num_points; ++i) {
+    points[i] << 0.1 + 0.8 * i / num_points, 0.1 + 0.8 * ((i * 37) % num_points) / num_points, 0.5, 1.0;
+    times[i] = 1e-5 * i;
+    intensities[i] = static_cast<float>(i % 256);
+  }
+  auto cloud = std::make_shared<gtsam_points::PointCloudCPU>(points);
+  cloud->add_times(times);
+  cloud->add_intensities(intensities);
+  return cloud;
+}
+
+/// Samples the one-voxel cloud at every thread count: the expected size, the same points and the same RNG state
+void check_one_voxel(int num_points, size_t expected_size) {
+  const auto cloud = make_one_voxel_cloud(num_points);
+  for (size_t i = 0; i < cloud->size(); ++i) {
+    ASSERT_EQ(cloud->points[i].head<3>().array().floor().matrix(), Eigen::Vector3d::Zero()) << "not one voxel: " << i;
+  }
   std::mt19937 mt_ref(42);
-  const auto ref = glim::deterministic_randomgrid_sampling(cloud, 1000.0, rate, mt_ref, 1);
-  EXPECT_EQ(ref->size(), max_num_points);
+  const auto ref = glim::deterministic_randomgrid_sampling(cloud, 1.0, 0.3, mt_ref, 1);
+  EXPECT_EQ(ref->size(), expected_size);
   for (const int threads : kThreads) {
     for (int k = 0; k < kRepeats; ++k) {
       SCOPED_TRACE(testing::Message() << "threads " << threads << ", repeat " << k);
       std::mt19937 mt(42);
-      const auto sampled = glim::deterministic_randomgrid_sampling(cloud, 1000.0, rate, mt, threads);
+      const auto sampled = glim::deterministic_randomgrid_sampling(cloud, 1.0, 0.3, mt, threads);
       expect_same_points(*ref, *sampled);
       EXPECT_TRUE(mt == mt_ref) << "the RNG state after the call";
     }
   }
+}
+
+TEST(DeterministicSampling, OneVoxelIsNotEmptyAndSameAtAnyThreadCount) {
+  // All points in one voxel: no voxel change is counted, so the voxel count is zero. Upstream then converts
+  // rate * N / 0 to size_t (undefined behavior; an empty frame in the amd64 image); this divides by 1, so each block
+  // of 1024 sorted points keeps min(its size, ceil(rate * N)) points, and the cap of 1.2x the target applies after.
+  // 1050 points: blocks of 1024 and 26 keep ceil(0.3 * 1050) = 315 and 26, 341 in all, under the cap of 378.
+  check_one_voxel(1050, 341);
+  // 4096 points: four blocks of 1024 keep all their points (1024 < ceil(0.3 * 4096) = 1229), 4096 in all, so the cap
+  // gives size_t(4096 * 0.3 * 1.2) = 1474.
+  check_one_voxel(4096, 1474);
 }
 
 TEST(DeterministicSampling, ConsecutiveCallsDiffer) {
