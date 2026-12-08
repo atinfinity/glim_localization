@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -120,6 +121,35 @@ TEST_F(TilePrefetchTest, IgnoresAnInvalidVelocityOrLookahead) {
   EXPECT_LE(fast.size(), 3u);
   // Far beyond the int range too: the sample count is capped before it is converted
   EXPECT_FALSE(select_prefetch_tiles(*manager_, pose_at(21.0), Eigen::Vector3d(1e300, 0.0, 0.0), params(15.0, 2, 1.0, 3)).empty());
+}
+
+TEST_F(TilePrefetchTest, WarmupTilesAreTheQueryAtThePose) {
+  const auto tiles = select_warmup_tiles(*manager_, pose_at(21.0), 15.0, 2);
+  EXPECT_EQ(ids(tiles), ids(manager_->query(pose_at(21.0), 15.0, 2)));
+  // The same as a prefetch without a path
+  EXPECT_EQ(ids(tiles), ids(select_prefetch_tiles(*manager_, pose_at(21.0), Eigen::Vector3d::Zero(), params(15.0, 2, 1.0, 2))));
+}
+
+TEST_F(TilePrefetchTest, WarmupTilesAreAtMostMaxSubmaps) {
+  for (int max_submaps = 1; max_submaps <= 5; max_submaps++) {
+    EXPECT_LE(select_warmup_tiles(*manager_, pose_at(21.0), 15.0, max_submaps).size(), static_cast<size_t>(max_submaps));
+  }
+  EXPECT_EQ(select_warmup_tiles(*manager_, pose_at(21.0), 15.0, 3).size(), 3u);
+}
+
+TEST_F(TilePrefetchTest, WarmupTilesCoverWhatTheMapFactorsCanSelect) {
+  // select_map_tiles filters the query at the pose by overlap, so its tiles are a subset of the warm-up tiles
+  const auto warmup = ids(select_warmup_tiles(*manager_, pose_at(21.0), 15.0, 3));
+  for (const auto& tile : manager_->query(pose_at(21.0), 15.0, 3)) {
+    EXPECT_NE(std::find(warmup.begin(), warmup.end(), tile->id), warmup.end());
+  }
+}
+
+TEST_F(TilePrefetchTest, WarmupTilesAreEmptyFarFromTheMapOrForInvalidParameters) {
+  EXPECT_TRUE(select_warmup_tiles(*manager_, pose_at(1000.0), 15.0, 2).empty());
+  EXPECT_TRUE(select_warmup_tiles(*manager_, pose_at(21.0), 15.0, 0).empty());
+  EXPECT_TRUE(select_warmup_tiles(*manager_, pose_at(21.0), 0.0, 2).empty());
+  EXPECT_TRUE(select_warmup_tiles(MapManager(), pose_at(21.0), 15.0, 2).empty());
 }
 
 TEST_F(TilePrefetchTest, ReturnsNothingForInvalidParameters) {
