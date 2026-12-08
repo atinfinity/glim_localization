@@ -1,8 +1,8 @@
 #!/bin/bash
 # Checks that the CUDA image was built from this tree: the repository files it baked in (copied under
-# /etc/glim_localization/inputs/ by docker/Dockerfile.cuda) must equal the same files of the tree.
-# `docker compose run` never rebuilds an existing tag, so after a change to any of them the image is
-# stale until `docker compose -f docker/compose.yaml build dev-cuda` runs again.
+# /etc/glim_localization/inputs/ by docker/Dockerfile.cuda, or by docker/Dockerfile.jetson for the Jetson
+# image) must equal the same files of the tree. `docker compose run` never rebuilds an existing tag, so
+# after a change to any of them the image is stale until its service (dev-cuda or dev-jetson) is built again.
 # Usage (in the CUDA image; scripts/ci.sh runs it in CUDA mode): scripts/check_cuda_image_inputs.sh
 #   GLIM_LOC_ALLOW_STALE_IMAGE=1  warn instead of failing.
 #   GLIM_LOC_IMAGE_INPUTS_DIR     the image's copy (default /etc/glim_localization/inputs; for tests).

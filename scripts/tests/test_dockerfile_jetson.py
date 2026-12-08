@@ -9,6 +9,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -180,6 +182,7 @@ def test_compose_service_uses_the_nvidia_runtime_not_cdi():
     assert "profiles: [jetson]" in service
     assert "image: ${GLIM_LOC_JETSON_IMAGE:-glim_localization:dev-jetson}" in service
     assert "platform: linux/arm64" in service
+    assert "\n      - GLIM_LOC_REQUIRE_GPU  #" in service  # passed through, as in dev-cuda
     assert "dockerfile: docker/Dockerfile.jetson" in service
     assert re.search(r"^    runtime: nvidia$", service, re.M)
     assert "- NVIDIA_VISIBLE_DEVICES=all" in service
@@ -268,16 +271,16 @@ def test_check_deps_source_build_needs_cuda_mode(tmp_path):
 
 def test_check_deps_source_build_needs_the_libraries(tmp_path):
     if (Path("/usr/local/lib/libgtsam_points.so")).exists():
-        return  # A host with gtsam_points installed cannot show the failure.
+        pytest.skip("a host with gtsam_points installed cannot show the failure")
     result = run_check_deps(tmp_path, {"libgtsam-notbb-dev": "4.3.0"}, GLIM_LOC_BUILD_WITH_CUDA="ON",
                             GLIM_LOC_GTSAM_POINTS_FROM_SOURCE="1")
     assert result.returncode == 1 and "/usr/local/lib/libgtsam_points.so is missing" in result.stderr
 
 
 def test_check_deps_default_still_requires_the_ppa_package(tmp_path):
-    # Without the source marker the deb is checked as before: CPU needs libgtsam-points-dev ...
-    result = run_check_deps(tmp_path, {"libgtsam-notbb-dev": "4.3.0"})
-    assert result.returncode != 0
+    # Without the source marker the deb is checked as before: CPU checks the version of libgtsam-points-dev ...
+    result = run_check_deps(tmp_path, {"libgtsam-notbb-dev": "4.3.0", "libgtsam-points-dev": "0.0"})
+    assert result.returncode == 1 and "libgtsam-points-dev is 0.0, expected 1.2.2" in result.stderr
     # ... and the CUDA image has the 13.1 build next to no CPU one.
     cuda = tmp_path / "cuda"
     cuda.mkdir()
