@@ -501,6 +501,8 @@ with open(os.path.join(a.out, "frames.csv"), "w") as f:
     f.write("stamp_ns,result,t_load_ms,t_preprocess_ms,t_odometry_ms\\n")
     f.writelines("%d,estimated,1,1,10\\n" % s for s in stamps)
 json.dump({"num_frames": len(stamps)}, open(os.path.join(a.out, "summary.json"), "w"))
+backend = os.environ.get("FAKE_REPLAY_BACKEND") or ("gpu" if os.path.basename(a.config) == "gpu" else "cpu")
+json.dump({"config": a.config, "effective": {"backend": backend}}, open(os.path.join(a.out, "replay_args.json"), "w"))
 print("replayed %d frames" % len(stamps))
 """
 
@@ -724,3 +726,40 @@ def test_smoke_force_in_any_position_and_a_missing_module(smoke):
     # A GLIM module that is not on LD_LIBRARY_PATH is an error, not a key component
     output, calls = smoke(expect=2, LD_LIBRARY_PATH=str(smoke.tmp_path / "nowhere"))
     assert "is not on LD_LIBRARY_PATH" in output and calls == []
+
+
+def test_smoke_backend_cpu_is_the_default_and_gpu_uses_config_gpu_with_the_patched_extrinsics(smoke):
+    run_dir = smoke.tmp_path / "run"
+    output, _ = smoke()
+    args = json.load(open(run_dir / "replay_heldout" / "replay_args.json"))
+    assert args["config"] == str(run_dir / "config_localization") and args["effective"]["backend"] == "cpu"
+    assert json.load(open(run_dir / "smoke_summary.json"))["backend"] == "cpu"
+    assert not (run_dir / "config_localization" / "gpu").exists()
+
+    output, calls = smoke(SMOKE_BACKEND="gpu")  # the CPU maps are reused
+    assert calls == [] and "replay (heldout): backend gpu" in output and "RESULT: PASS" in output
+    args = json.load(open(run_dir / "replay_heldout" / "replay_args.json"))
+    assert args["config"] == str(run_dir / "config_localization" / "gpu") and args["effective"]["backend"] == "gpu"
+    assert json.load(open(run_dir / "smoke_summary.json"))["backend"] == "gpu"
+    # config/gpu reads the shared files of its parent: the OS1 extrinsic is in the one the replay uses
+    assert "0.006253, -0.011775, 0.007645" in (run_dir / "config_localization" / "config_sensors.json").read_text()
+    assert (run_dir / "config_localization" / "gpu" / "config.json").read_text() == open(
+        os.path.join(REPO, "glim_localization", "config", "gpu", "config.json")).read()
+
+
+def test_smoke_backend_self_branch_checks_the_backend_too(smoke):
+    output, _ = smoke(TAIL_START="30", SMOKE_BACKEND="gpu")
+    assert "replay (self): backend gpu" in output
+    output, _ = smoke(TAIL_START="30", SMOKE_BACKEND="gpu", FAKE_REPLAY_BACKEND="cpu", expect=1)
+    assert "did not run with the backend gpu" in output and "RESULT: PASS" not in output
+
+
+def test_smoke_fails_when_the_replay_ran_with_another_backend(smoke):
+    output, _ = smoke(FAKE_REPLAY_BACKEND="gpu", expect=1)  # cpu requested
+    assert "did not run with the backend cpu" in output and "RESULT: PASS" not in output
+
+
+def test_smoke_refuses_an_unknown_backend(smoke):
+    output, calls = smoke(SMOKE_BACKEND="cuda", expect=2)
+    assert "SMOKE_BACKEND must be cpu or gpu" in output and calls == []
+    assert not (smoke.tmp_path / "run").exists()
