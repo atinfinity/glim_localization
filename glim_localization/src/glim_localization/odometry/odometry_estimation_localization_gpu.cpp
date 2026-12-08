@@ -207,7 +207,7 @@ glim::EstimationFrame::ConstPtr OdometryEstimationLocalizationGPU::insert_frame(
   // insert_frame is the one entry that covers every section (clone, tile selection, upload, factors, the smoother
   // update, map quality); the hooks below are called inside it on the same thread. A frame the base drops (returns
   // null: IMU gap, reset) gets no row. The trace adds no CUDA synchronization: asynchronous GPU work is attributed to
-  // wherever the module synchronizes it, so the total is the figure to trust and the unnamed rest is GLIM's update.
+  // wherever the module synchronizes it, so the total is the figure to trust. The unnamed rest is GLIM's preprocessing in insert_frame (deskew and covariance), the prefetch selection and queueing, the smoother update, update_frames and the callbacks, and the rest of update_status.
   trace_->begin_frame(trace_counters());
   const auto begin = GpuFrameTrace::Clock::now();
   auto result = OdometryEstimationLocalization::insert_frame(frame, marginalized_frames);
