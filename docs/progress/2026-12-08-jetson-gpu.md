@@ -4,9 +4,9 @@
 - **Setup**:
   - Board: Jetson Orin NX 16 GB (Super developer kit), L4T R39.2, kernel 6.8.12-1021-tegra, 8 x Cortex-A78AE, 15 GiB RAM shared by the CPU and the GPU, power mode 40W.
   - Clocks and fan: set by the owner with `jetson_clocks`, so all 8 CPUs ran at 1984 MHz and the GPU at 1173 MHz (`min_freq` = `max_freq`, governor `performance`). **The fan was fixed at its maximum** (pwm 255), which is the best case for cooling.
-  - Image and tree: the Jetson image of [docs/build.md](../build.md) (`docker/Dockerfile.jetson`, CUDA 13.2, gtsam_points 1.2.2 built for sm_87; id `sha256:79db5aa827214633ddc0613ce37a96ef6db815d085876e131c0b9d967cd7de51`) with the `nvidia` runtime. The tree is that of `6812240`, and `scripts/check_cuda_image_inputs.sh` found the image inputs equal to it. It was built once on the board before the session start (not a measured run).
+  - Image and tree: the Jetson image of [docs/build.md](../build.md#jetson-variant) (`docker/Dockerfile.jetson`, CUDA 13.2, gtsam_points 1.2.2 built for sm_87; id `sha256:79db5aa827214633ddc0613ce37a96ef6db815d085876e131c0b9d967cd7de51`) with the `nvidia` runtime. The tree is that of `6812240`, and `scripts/check_cuda_image_inputs.sh` found the image inputs equal to it. It was built once on the board before the session start (not a measured run).
   - Session: 2026-12-08, 14:14:31 to 14:53:38 JST, one container at a time. Clocks, fan and load were read before and after every run. A host logger without root wrote every CPU frequency, the GPU frequency, every thermal zone, the fan and the system memory in use at 1 Hz, and the GPU load node at 10 Hz.
-- **Validity**: no run was void and nothing was rerun. Every 1 Hz sample had all 8 CPUs at 1984 MHz, the GPU at 1173 MHz and pwm 255 (5513 to 6102 rpm during the runs). The clock readings after the session were those of its start, and no foreign container ran.
+- **Validity**: no run was void and nothing was rerun. Every 1 Hz sample had all 8 CPUs at 1984 MHz, the GPU at 1173 MHz and pwm 255 (5524 to 6102 rpm during the runs). The clock readings after the session were those of its start, and no foreign container ran.
 - **What counted as a GPU run** (fixed in the rule): in J1, the backend check of `SMOKE_BACKEND=gpu` and a GPU load above 0 in the 10 Hz host log inside the run; in J2 and T, the `gpu` record of `bench_gpu.py` (source `tegra`) with `odometry backend: gpu`, at least 10 samples, a load above 0 in one of them and a utilization before the run of at most 5 %.
 - **Judged**:
   - L1 (every J1 GPU run prints `RESULT: PASS` with the load evidence): **pass**, 3 of 3. The load was above 0 in 56.7 to 57.4 % of the 10 Hz samples of each run.
@@ -42,13 +42,13 @@
   - The GPU allocations of the Orin come from the system RAM and are not in the RSS. The system memory rise of the GPU runs (520 to 544 MiB in the host log) was still below that of the `cpu-ref` run (930 MiB), so this session shows no extra system memory for the GPU path on this bag. The rise includes the bag player, the recorder and anything else on the board, so it is an upper bound.
   - GPU record: `gpu_load_peak_percent` 9.9, 70.9 and 9.9; GPU clock 1173 MHz in every sample; `gpu_temp_max_c` 51.1 to 51.5. The 1 Hz peak varies this much because the load node gives the busy share of a short window.
   - In every GPU run of J2 and T the slowest scan was the first answered one (54.5 to 57.0 ms). The `cpu-ref` run answered its first scan in 30.9 ms.
-- **T**: the J2 GPU run 20 times back to back (14:26:10 to 14:53:30, 27.3 min), fan at max.
+- **T**: the J2 GPU run 20 times back to back (14:26:10 to 14:53:30, 27.3 min; the rule's 26 min was an estimate), fan at max.
   - Outcomes: all 20 `pass`, each with a GPU record (73 samples, a load above 0 in 13 to 18, utilization before 0.0 %).
   - Latency: median 16.4 to 16.9 ms, p95 18.1 to 18.5 ms.
   - Peak RSS: 487 to 498 MiB. `system_memory_peak_delta_mib`: 443 to 491.
   - Scans not received: 1 to 4.
   - Temperature: the hottest zone in T was 52.9 C (`tj-thermal`), from 52.3 C right before T. The session peak, 57.6 C (`tj-thermal`), was in J1 run 0, which also built the maps.
-  - Run time: 77 s for 19 runs. Run 16 took 107 s: its node started about 33 s after the run began instead of about 7 s. From the node start on it was like the others, and this session does not say where the time went.
+  - Run time: 77 s for 19 runs. Run 16 took 107 s: its node started 32.7 s after the run began instead of 2.7 s, and the bag player 36.7 s instead of 6.6 s. From the node start on it was like the others, and this session does not say where the time went.
 - **`cpu-ref` runs** (same image and session, reported only):
   - Against the CPU session: J1 108.1 ms against 110.8 to 113.2 ms (2 to 5 % faster), J2 latency median 25.9 against 24.9 to 25.8 ms and CPU per scan 48.9 against 47.6 to 48.7 ms (0 to 4 % slower). The CPU row moves by at most 5 % with the new image and tree.
   - The GPU load node was above 0 in 2 of 1719 samples of J1 run 0 (14 and 152 per mille) and in 1 of 760 samples of the J2 `cpu-ref` run (16). So the node is not always 0 without the GPU backend, and a single nonzero sample is weak evidence. The GPU runs were far above that: 56.7 to 57.4 % of the samples in J1, 12.8 to 20.7 % in J2 and T.
