@@ -6,6 +6,7 @@
 
 #include <glim_localization/map/gpu_tile_cache.hpp>
 #include <glim_localization/odometry/odometry_estimation_localization.hpp>
+#include <glim_localization/util/gpu_frame_trace.hpp>
 
 namespace gtsam_points {
 class StreamTempBufferRoundRobin;
@@ -76,6 +77,12 @@ public:
 
   const char* backend_name() const override { return "gpu"; }
 
+  /// The base insert_frame, timed as a whole when GLIM_LOCALIZATION_GPU_FRAME_TRACE names a CSV file (a row per
+  /// estimated frame). Without the variable it is the base call.
+  glim::EstimationFrame::ConstPtr insert_frame(
+    const glim::PreprocessedFrame::Ptr& frame,
+    std::vector<glim::EstimationFrame::ConstPtr>& marginalized_frames) override;
+
   /// Map tiles on the GPU (for tests and logs, not thread-safe)
   const GpuTileCache& tile_cache() const { return *tile_cache_; }
 
@@ -95,6 +102,7 @@ protected:
 
 private:
   const Params& gpu_params() const;
+  GpuFrameTrace::Counters trace_counters() const;
   gtsam::NonlinearFactorGraph create_gpu_map_factors(int current);
   gtsam::NonlinearFactorGraph create_keyframe_factors(int current);
 
@@ -106,6 +114,8 @@ private:
   std::unique_ptr<gtsam_points::CUDAStream> stream;
   std::unique_ptr<gtsam_points::StreamTempBufferRoundRobin> stream_buffer_roundrobin;
   std::unique_ptr<GpuTileCache> tile_cache_;
+  /// Per-frame section times; null unless the environment asks for them (read in the constructor)
+  std::unique_ptr<GpuFrameTrace> trace_;
 
   /// GPU tiles of current_map_factors_.tiles, same order
   std::vector<GpuTile::ConstPtr> current_gpu_tiles_;
