@@ -2,6 +2,7 @@
 #include <glim_localization/odometry/odometry_estimation_localization_gpu.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -142,6 +143,10 @@ OdometryEstimationLocalizationGPU::OdometryEstimationLocalizationGPU(const Param
   cache_params.budget.max_bytes = static_cast<size_t>(params.map_gpu_memory_budget_mb * 1024.0 * 1024.0);
   cache_params.prefetch = params.map_gpu_prefetch;
   tile_cache_.reset(new GpuTileCache(cache_params, *stream));
+  trace_ = GpuFrameTrace::from_env();
+  if (trace_) {
+    spdlog::info("GPU frame trace: rows go to {} when the module is destroyed", trace_->path());
+  }
 
   size_t free_bytes = 0;
   size_t total_bytes = 0;
@@ -181,6 +186,38 @@ OdometryEstimationLocalizationGPU::~OdometryEstimationLocalizationGPU() {
       tile_cache_->max_bytes() / (1024.0 * 1024.0));
   }
   tile_cache_.reset();
+  trace_.reset();  // Writes the trace
+}
+
+GpuFrameTrace::Counters OdometryEstimationLocalizationGPU::trace_counters() const {
+  const auto& stats = tile_cache_->stats();
+  GpuFrameTrace::Counters counters;
+  counters.uploads = stats.uploads;
+  counters.misses = stats.misses;
+  counters.prefetch_waits = stats.prefetch_waits;
+  return counters;
+}
+
+glim::EstimationFrame::ConstPtr OdometryEstimationLocalizationGPU::insert_frame(
+  const glim::PreprocessedFrame::Ptr& frame,
+  std::vector<glim::EstimationFrame::ConstPtr>& marginalized_frames) {
+  if (!trace_) {
+    return OdometryEstimationLocalization::insert_frame(frame, marginalized_frames);
+  }
+  // insert_frame is the one entry that covers every section (clone, tile selection, upload, factors, the smoother
+  // update, map quality); the hooks below are called inside it on the same thread. A frame the base drops (returns
+  // null: IMU gap, reset) gets no row. The trace adds no CUDA synchronization: asynchronous GPU work is attributed to
+  // wherever the module synchronizes it, so the total is the figure to trust. The unnamed rest is GLIM's
+  // preprocessing in insert_frame (deskew and covariance), the prefetch selection and queueing, the smoother update,
+  // update_frames and the callbacks, and the rest of update_status.
+  trace_->begin_frame(trace_counters());
+  const auto begin = GpuFrameTrace::Clock::now();
+  auto result = OdometryEstimationLocalization::insert_frame(frame, marginalized_frames);
+  const double total_ms = std::chrono::duration<double, std::milli>(GpuFrameTrace::Clock::now() - begin).count();
+  if (result) {
+    trace_->end_frame(result->id, total_ms, trace_counters());
+  }
+  return result;
 }
 
 const OdometryEstimationLocalizationGPU::Params& OdometryEstimationLocalizationGPU::gpu_params() const {
@@ -191,7 +228,10 @@ void OdometryEstimationLocalizationGPU::create_frame(glim::EstimationFrame::Ptr&
   const auto& p = gpu_params();
 
   // Map and keyframe factors need the points and covariances on the GPU.
-  new_frame->frame = gtsam_points::PointCloudGPU::clone(*new_frame->frame);
+  {
+    GpuFrameTrace::Scope scope(trace_.get(), GpuFrameTrace::Section::CLONE);
+    new_frame->frame = gtsam_points::PointCloudGPU::clone(*new_frame->frame);
+  }
   if (!p.use_keyframes) {
     return;
   }
@@ -261,8 +301,16 @@ gtsam::NonlinearFactorGraph OdometryEstimationLocalizationGPU::create_gpu_map_fa
   }
 
   // Tile selection and the overlap filter run on the CPU tiles, so only the selected tiles are uploaded.
-  const auto tiles = select_map_tiles(*map(), frame, frames[current]->T_world_imu, p.map_factors);
-  const auto gpu_tiles = tile_cache_->acquire(tiles);
+  std::vector<MapTile::ConstPtr> tiles;
+  {
+    GpuFrameTrace::Scope scope(trace_.get(), GpuFrameTrace::Section::SELECT);
+    tiles = select_map_tiles(*map(), frame, frames[current]->T_world_imu, p.map_factors);
+  }
+  std::vector<GpuTile::ConstPtr> gpu_tiles;
+  {
+    GpuFrameTrace::Scope scope(trace_.get(), GpuFrameTrace::Section::ACQUIRE);
+    gpu_tiles = tile_cache_->acquire(tiles);
+  }
   if (p.map_gpu_prefetch) {
     // Queue the tiles near the predicted path for the background thread; this does not wait for an upload.
     TilePrefetchParams prefetch;
@@ -273,6 +321,7 @@ gtsam::NonlinearFactorGraph OdometryEstimationLocalizationGPU::create_gpu_map_fa
     tile_cache_->prefetch(select_prefetch_tiles(*map(), frames[current]->T_world_imu, frames[current]->v_world_imu, prefetch));
   }
 
+  GpuFrameTrace::Scope factors_scope(trace_.get(), GpuFrameTrace::Section::FACTORS);
   for (size_t i = 0; i < tiles.size(); i++) {
     const auto& tile = tiles[i];
     const auto& gpu_tile = gpu_tiles[i];
@@ -383,6 +432,7 @@ void OdometryEstimationLocalizationGPU::reset_backend() {
 }
 
 OdometryEstimationLocalization::MapQuality OdometryEstimationLocalizationGPU::evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) {
+  GpuFrameTrace::Scope scope(trace_.get(), GpuFrameTrace::Section::QUALITY);
   MapQuality quality;
   // The same CPU overlap as the CPU module, so the two report the same inlier ratio for the same estimate.
   quality.inlier_ratio = map_inlier_ratio(current_map_factors_.tiles, frame->frame, frame->T_world_imu);

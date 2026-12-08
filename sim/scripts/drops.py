@@ -42,7 +42,7 @@ the error stays below 0.05 m from at most 3.0 s after the window end on (the est
 scenarios.py with limit 0.05). 0.6, 2.0 s and the abort case: exit 3. frames_*_1 and keep_2: replay exit 0, evaluate.py --settle 3
 --max-trans 0.1 --max-rot-deg 1 passes and 0 resets. Precondition: base_a stays below 0.05 m from 3 s on, else "error: baseline".
 control_nothing against base_a: traj_localization.txt bytes; frames.csv header, rows and every column except t_load_ms,
-t_preprocess_ms, t_odometry_ms; summary.json except map_load_seconds, wall_seconds, init_search.seconds (scenarios.compare_runs);
+t_preprocess_ms, t_odometry_ms; summary.json except map_load_seconds, odometry_setup_seconds, wall_seconds, init_search.seconds (scenarios.compare_runs);
 dataset files bytes-equal except meta.json, meta.json equal as JSON without "drop"; "drop" records 0 frames and 0 samples removed.
 
 Outputs: <out>/scenarios/drops/results.json, results.md, config/ (the one-thread config), data/<case>, runs/<case>. Exit codes as

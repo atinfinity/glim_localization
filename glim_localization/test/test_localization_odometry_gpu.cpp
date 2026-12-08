@@ -10,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,7 @@
 #include <glim_localization/odometry/localization_backend.hpp>
 #include <glim_localization/odometry/odometry_estimation_localization_gpu.hpp>
 #include <glim_localization/odometry/weighted_vgicp_factor_gpu.hpp>
+#include <glim_localization/util/gpu_frame_trace.hpp>
 
 #include "synthetic/synthetic_map.hpp"
 #include "synthetic/synthetic_scene.hpp"
@@ -236,6 +238,49 @@ TEST_F(LocalizationOdometryGPUTest, ConvergesFromPerturbedInitialPose) {
   EXPECT_TRUE(odometry.keyframes().empty());
   EXPECT_GT(odometry.tile_cache().size(), 0u);
   EXPECT_LE(odometry.tile_cache().size(), static_cast<size_t>(params.map_gpu_max_tiles));
+}
+
+// GLIM_LOCALIZATION_GPU_FRAME_TRACE: one row per estimated frame, written when the module is destroyed; the named
+// sections are measured inside the total, so they cannot add up to more.
+TEST_F(LocalizationOdometryGPUTest, FrameTraceHasOneRowPerFrameAndSectionsWithinTheTotal) {
+  SKIP_WITHOUT_GPU();
+  const fs::path csv = *dir_ / "gpu_frame_trace.csv";
+  fs::remove(csv);
+  ASSERT_EQ(::setenv(GpuFrameTrace::kEnvVar, csv.c_str(), 1), 0);
+  size_t num_frames = 0;
+  {
+    auto params = params_at(synthetic_T_world_imu(0.0) * initial_error());
+    params.use_keyframes = false;
+    OdometryEstimationLocalizationGPU odometry(params, *map_);
+    num_frames = run(odometry).latencies.size();
+  }
+  ::unsetenv(GpuFrameTrace::kEnvVar);
+
+  std::ifstream in(csv);
+  ASSERT_TRUE(in.good()) << csv;
+  std::string line;
+  ASSERT_TRUE(std::getline(in, line));
+  EXPECT_EQ(line, GpuFrameTrace::header());
+  size_t rows = 0;
+  size_t total_uploads = 0;
+  double last_id = -1.0;
+  while (std::getline(in, line)) {
+    std::vector<double> v;
+    std::stringstream fields(line);
+    for (std::string field; std::getline(fields, field, ',');) {
+      v.push_back(std::stod(field));
+    }
+    ASSERT_EQ(v.size(), 10u) << line;
+    EXPECT_GT(v[0], last_id) << line;  // one row per frame, in order
+    last_id = v[0];
+    const double named = v[2] + v[3] + v[4] + v[5] + v[6];
+    EXPECT_GT(v[1], 0.0) << line;
+    EXPECT_LE(named, v[1] + 1e-3) << line;  // the file is rounded to 1e-4 ms per column
+    total_uploads += static_cast<size_t>(v[7]);
+    rows++;
+  }
+  EXPECT_EQ(rows, num_frames);
+  EXPECT_GT(total_uploads, 0u);  // frame 0 uploads its tiles
 }
 
 TEST_F(LocalizationOdometryGPUTest, ConvergesWithKeyframes) {
