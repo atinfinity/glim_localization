@@ -866,6 +866,13 @@ def test_glim_gpu_adds_a_row_and_the_memory_column(tmp_path):
     assert "glim_localization (GPU)" in (tmp_path / "bench" / "b.svg").read_text()
 
 
+def test_a_jetson_record_is_a_gpu_run_without_gpu_memory(tmp_path):
+    code, lines, report = gpu_bench(tmp_path, {"backend": "gpu", "source": "tegra", "system_memory_peak_delta_mib": 900})
+    assert code == 0 and report["methods"]["glim_gpu"]["runs"]["run1"]["outcome"] != "error"
+    assert "peak_gpu_mib" not in report["methods"]["glim_gpu"]["runs"]["run1"]
+    assert "Peak GPU memory" not in lines[0]
+
+
 @pytest.mark.parametrize("record", [None, {"peak_delta_mib": 400}, {"backend": "cpu", "peak_delta_mib": 400}, "gpu"])
 def test_glim_gpu_without_the_gpu_record_is_an_error(tmp_path, record):
     code, _, report = gpu_bench(tmp_path, record)

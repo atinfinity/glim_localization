@@ -14,7 +14,8 @@ traj.txt and resources.json of sim/scripts/bench_recorder.py). For every run:
   of one core;
 - memory: VmHWM (peak RSS) at the end, and the largest VmRSS sample;
 - GPU memory, only for a run with the "gpu" record of sim/scripts/bench_gpu.py: the device memory, peak minus
-  before. A run of the method glim_gpu without that record is an error.
+  before. A run of the method glim_gpu without that record is an error. A Jetson record (source "tegra") has no
+  device memory (the GPU shares the system memory, reported as system_memory_* only), so it adds no GPU memory.
 Every run also gets an outcome (error, no_pose, diverged, stopped, incomplete, inaccurate, pass; first match
 wins, limits in the constants below) and a tracked share: the clouds in the window with a pose within
 0.1 m and 1 deg, over ALL clouds in the window, so a missing pose cannot improve it. ATE and RPE are shown
@@ -376,7 +377,7 @@ def run_metrics(run_dir, gt, settle_s, stamp_tol_ns, method=None):
         "peak_rss_mib": resources["vm_hwm_kb"] / 1024.0 if resources.get("vm_hwm_kb") else None,
         "max_sampled_rss_mib": max(rss) / 1024.0 if rss else None,
     }
-    if gpu:
+    if gpu and "peak_delta_mib" in gpu:  # not a Jetson record: its memory is the system memory, not the GPU's
         result["peak_gpu_mib"] = gpu["peak_delta_mib"]
     if method in NODE_INPUT:
         result["not_received"], result["received_no_pose"] = input_counts(resources.get("input"), clouds, len(poses), unmatched)

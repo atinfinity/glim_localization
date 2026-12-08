@@ -902,7 +902,7 @@ def test_a_gpu_run_is_kept_with_its_record(rec, harness, variant):
     done, base = gpu_run(rec, harness, variant)
     assert done.returncode == 0, done.stderr
     assert json.loads((base / "resources.json").read_text())["gpu"] == {
-        "backend": "gpu", "before_mib": 500, "peak_mib": 900, "after_mib": 500, "peak_delta_mib": 400,
+        "backend": "gpu", "source": "nvidia-smi", "before_mib": 500, "peak_mib": 900, "after_mib": 500, "peak_delta_mib": 400,
         "utilization_before": 3}
     assert f"config_path:={base}/config/gpu map_path:=" in (base / "launch.txt").read_text()
     assert (rec.parent / "stubs" / "ros_config.args").read_text() == "--gpu\n"

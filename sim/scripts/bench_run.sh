@@ -77,7 +77,7 @@ case "${method}" in
     config="${dir}/config"
     gpu_args=()
     if [[ "${method}" == glim_gpu ]]; then
-      [[ "${GLIM_LOC_BUILD_WITH_CUDA:-}" == ON ]] || { echo "FAIL: glim_gpu needs the CUDA image (service loc-cuda)" >&2; exit 1; }
+      [[ "${GLIM_LOC_BUILD_WITH_CUDA:-}" == ON ]] || { echo "FAIL: glim_gpu needs the CUDA image (service loc-cuda, or dev-jetson on a Jetson)" >&2; exit 1; }
       [[ "$(nvidia-smi -L 2> /dev/null || true)" == "GPU "* ]] || { echo "FAIL: nvidia-smi shows no GPU" >&2; exit 1; }
       config="${dir}/config/gpu"
       gpu_args=(--gpu)

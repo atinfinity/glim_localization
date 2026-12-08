@@ -6,6 +6,8 @@
 #
 # The reference is GLIM's own trajectory, so every number is a consistency figure against GLIM, not an accuracy.
 # Environment: PRIOR_END (seconds after the first frame, default 80) and TAIL_START (default 85) set the held-out split;
+# SMOKE_BACKEND=cpu|gpu (default cpu) picks the odometry backend of the localization replays; gpu needs the CUDA build
+# (config/gpu) and fails unless replay_args.json says the replay ran with that backend. The map build is CPU either way.
 # MAPPER_ARGS and CONFIG_PATCH are for the fallbacks (for example a smaller random_downsample_target). MAPPER_ARGS goes
 # into the cache key as text only: it must not add data inputs (a file it names is not hashed), or use --force.
 #
@@ -42,6 +44,11 @@ cache_suffix=""
 cache="${SMOKE_CACHE_DIR:-/ws/out/smoke_os1_128/cache${cache_suffix}}"
 prior_end="${PRIOR_END:-80}"
 tail_start="${TAIL_START:-85}"
+backend="${SMOKE_BACKEND:-cpu}"
+case "${backend}" in
+  cpu | gpu) ;;
+  *) echo "FAIL: SMOKE_BACKEND must be cpu or gpu, not '${backend}'" >&2; exit 2 ;;
+esac
 : "${GLIM_LOC_PYTHON:?GLIM_LOC_PYTHON is not set (run inside the dev container)}"
 export PYTHONDONTWRITEBYTECODE=1
 py() { env -u PYTHONPATH "${GLIM_LOC_PYTHON}" "$@"; }
@@ -133,6 +140,11 @@ rm -rf "${out}/config_mapping" "${out}/config_localization" "${out}/map_full" "$
 cp -r "${repo_root}/glim_localization/config/mapping_cpu" "${out}/config_mapping"
 mkdir "${out}/config_localization"
 cp "${repo_root}"/glim_localization/config/*.json "${out}/config_localization/"
+loc_config="${out}/config_localization"
+if [ "${backend}" = gpu ]; then  # config/gpu points to ../ for everything but the odometry, so it shares the patched T_lidar_imu below
+  cp -r "${repo_root}/glim_localization/config/gpu" "${out}/config_localization/gpu"
+  loc_config="${out}/config_localization/gpu"
+fi
 py - "${out}/config_localization/config_sensors.json" "${t_lidar_imu}" <<'PY'
 import re, sys
 path, value = sys.argv[1:3]
@@ -297,6 +309,16 @@ PY
 )"
 echo "revisit check (tail within 10 m of the prefix, >= 15 s): ${revisit}"
 
+check_replay_backend() {  # <label> <replay out dir>: the replay really ran with the requested backend
+  py - "$1" "$2" "${backend}" <<'PY' || { echo "FAIL: the replay ($1) did not run with the backend ${backend} (replay_args.json effective.backend)" >&2; exit 1; }
+import json, sys
+label, path, want = sys.argv[1:4]
+got = json.load(open(path + "/replay_args.json"))["effective"]["backend"]
+print("replay (%s): backend %s" % (label, got))
+sys.exit(0 if got == want else 1)
+PY
+}
+
 print_replay_counters() {  # <label> <summary.json>; informational, never a gate (the gap counters are 0 on a clean recording)
   py - "$1" "$2" <<'PY'
 import json, sys
@@ -358,9 +380,10 @@ PY
   tail_stamp="$(at "${tail_start}")"
   echo "== replay: held-out tail from ${tail_stamp} on the prefix map"
   start="${EPOCHREALTIME}"
-  "${replay}" --data "${data}" --config "${out}/config_localization" --map "${map_prefix}/compiled" --out "${out}/replay_heldout" \
+  "${replay}" --data "${data}" --config "${loc_config}" --map "${map_prefix}/compiled" --out "${out}/replay_heldout" \
     --start "${tail_stamp}" --init-pose $(init_pose "${tail_stamp}") 2>&1 | tee "${out}/replay_heldout.log" | tail -5
   timing replay_heldout "${start}"
+  check_replay_backend heldout "${out}/replay_heldout"
   evaluate heldout "${out}/replay_heldout"
   check_replay_frames heldout "${out}/replay_heldout/frames.csv"
   print_replay_counters heldout "${out}/replay_heldout/summary.json"
@@ -371,21 +394,22 @@ import sys
 import numpy as np
 print('%.9f' % np.loadtxt(sys.argv[1])[0, 0])" "${map_full}/traj_glim.txt")"
   start="${EPOCHREALTIME}"
-  "${replay}" --data "${data}" --config "${out}/config_localization" --map "${map_full}/compiled" --out "${out}/replay_self" \
+  "${replay}" --data "${data}" --config "${loc_config}" --map "${map_full}/compiled" --out "${out}/replay_self" \
     --init-stamp "${first_stamp}" --init-pose $(init_pose "${first_stamp}") 2>&1 | tee "${out}/replay_self.log" | tail -5
   timing replay_self "${start}"
+  check_replay_backend self "${out}/replay_self"
   evaluate self "${out}/replay_self" 0.3
   check_replay_frames self "${out}/replay_self/frames.csv"
   print_replay_counters self "${out}/replay_self/summary.json"
 fi
 timing total "${run_start}"
 # Which maps were reused or rebuilt and why, and the time of every step
-py - "${out}" <<'PY'
+py - "${out}" "${backend}" <<'PY'
 import csv, json, os, sys
-out = sys.argv[1]
+out, backend = sys.argv[1:3]
 maps = {row[0]: {"action": row[1], "reason": row[2]} for row in csv.reader(open(os.path.join(out, "maps.tsv")), delimiter="\t")}
 timings = {row[0]: float(row[1]) for row in csv.reader(open(os.path.join(out, "timings.tsv")), delimiter="\t")}
-json.dump({"maps": maps, "timings_s": timings}, open(os.path.join(out, "smoke_summary.json"), "w"), indent=2)
+json.dump({"backend": backend, "maps": maps, "timings_s": timings}, open(os.path.join(out, "smoke_summary.json"), "w"), indent=2)
 for label, value in maps.items():
     print("map_%s: %s (%s)" % (label, value["action"], value["reason"]))
 print("timings [s]: " + ", ".join("%s %.1f" % item for item in timings.items()))
