@@ -8,19 +8,29 @@
     - Each arm gets its own copy of the whole config tree, so `gpu/config.json` still finds `../`. Exactly one key `"num_threads"` must be in each named file. `init_yaw_search_num_threads` is left alone.
   - **Order**: each round runs every arm once. The arm that starts moves by one per round. `--print` shows the plan.
   - **Quiet cells**: a run starts only below the 1 minute load limit (1.0), waiting up to 300 s. A run that cannot start is tried once more at the end of the cell, and is then recorded as not run.
-  - **Loaded cells**: one busy loop per CPU (`sh -c 'while :; do :; done'`) starts 5 s before the replay and is killed after it. The loops alive at the end are recorded.
+  - **Loaded cells**: one busy loop per CPU the process may use (`sh -c 'while :; do :; done'`) starts 5 s before the replay and is killed after it. The loops alive at the end are recorded.
   - **Each run** (`<root>/<cell>/r<round>_<arm>`, never overwritten) records:
     - the replay output, and `eval.json` from `scripts/evaluate.py`;
     - `run.json`: the loads before and after, the exit codes, the effective backend and thread count from `replay_args.json`, and the median and p95 of `t_odometry_ms` and `t_preprocess_ms` over the `estimated` rows, without the first.
-  - **Lines of `report`**:
-    - noise: R(S2) must be between 0.97 and 1.03, or the cell is "not resolved";
+  - **Lines of `report`**: R is arm / S on the median of run medians of the arm's own column (`t_preprocess_ms` for P arms, `t_odometry_ms` otherwise). Verdicts are checked in this order:
+    - regression: a failed run (replay or evaluation exit not 0, or no statistics), median R above 1.05, or p95 R above 1.05. The p95 line counts only when R(S2) of that column's p95 is inside the noise band;
+    - not resolved: S or S2 failed or is short of runs, or R(S2) of the arm's column median is outside 0.97 to 1.03. The report prints R(S2) for both columns and both statistics;
+    - incomplete: fewer valid runs than rounds (void, or not run for load);
     - gain: median R at most 0.95, and faster than S in at least 4 rounds;
-    - regression: median R or p95 R above 1.05, or a failed replay or evaluation.
-  - **Void**: a run is void when the loops did not survive, or when the backend or the odometry thread count of `replay_args.json` does not match the arm.
+    - neutral: anything else.
+  - **Void**: a run is void when the busy loops did not all survive it. A run that did not fail is also void when `replay_args.json` does not show the arm's backend and odometry thread count. A failed run is never void: it is a regression of its arm, even when it failed before writing `replay_args.json`.
+  - **Checks before a cell**: the entry `config.json` (`gpu/config.json` for GPU) must name the edited odometry and preprocess files, and each must hold `"num_threads"` once. A failed check writes nothing, so a rerun is not blocked. `replay_args.json` records only the odometry thread count, so this check is what ties a P arm to its file.
 - **Decisions**:
   - A Python driver, not a shell host driver like `local_map_measure.sh`. One container runs a whole cell. The foreign container check (`bench_foreign`) is done on the host before and after each cell, not around each run. A cell is short (about 200 replays in all), and a foreign container during a cell still voids that cell under the rule.
   - `stress-ng` is not in the image, so the load comes from coreutils busy loops.
   - The rule names one key per arm, so a candidate can be named for each key.
+- **Review** (agent): fixed before merge:
+  - a replay that failed before writing `replay_args.json` was void, and an arm with no valid runs was "neutral";
+  - the noise was checked on the odometry median only, even for P arms and the p95 line;
+  - nothing tied a P arm to the file the replay reads;
+  - busy loops could leak on an exception during their start;
+  - a config error left a cell directory that blocked the rerun;
+  - the start load was not recorded, and the loop count ignored the CPU affinity.
 - **Verification** (Docker, amd64): `scripts/tests/test_thread_sweep.py` uses a fake replay whose times scale with the configured threads. It tests:
   - the config copy: one key changed, the tree kept, refusals;
   - the shipped config holds each key once;
@@ -32,7 +42,8 @@
   - a failing replay counting as a regression;
   - the noise band;
   - a mismatched thread count and dead loops voiding a run;
-  - a p95 regression.
+  - a p95 regression;
+  - from the review: an early replay failure as a regression, an incomplete arm, a failed baseline, the noise of a P arm's own column, the p95 noise band, the config check writing nothing, and the loops killed when the replay cannot start.
 
-  12 tests pass.
+  19 tests pass.
 - **Open**: the runs of item 1 on this host, under the rule posted on #273 before them.

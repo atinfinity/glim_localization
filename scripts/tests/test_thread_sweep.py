@@ -17,6 +17,8 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 FAKE_REPLAY = r'''#!/usr/bin/env python3
 import json, os, re, sys
 a = sys.argv[1:]
+if os.environ.get("FAKE_EARLY_EXIT"):  # fails before replay_args.json, like a map that does not load
+    sys.exit(int(os.environ["FAKE_EARLY_EXIT"]))
 config, out = a[a.index("--config") + 1], a[a.index("--out") + 1]
 backend = "gpu" if os.path.basename(config) == "gpu" else "cpu"
 root = os.path.dirname(config) if backend == "gpu" else config
@@ -157,12 +159,80 @@ def test_a_failing_replay_is_a_regression_of_its_arm(cell, monkeypatch):
     assert verdict["arms"]["O4"]["verdict"] == "regression" and verdict["arms"]["O4"]["failed"]
 
 
+def fake_run(arm, rnd, odo, odo_p95=None, pre=1.0, pre_p95=None):
+    return {"arm": arm, "round": rnd, "backend": "cpu", "load": "quiet", "keys": {}, "replay_exit": 0, "eval_exit": 0,
+            "expected_num_threads": 2, "effective": {"backend": "cpu", "num_threads": 2},
+            "stats": {"frames": 10, "t_odometry_ms": {"median": odo, "p95": odo if odo_p95 is None else odo_p95},
+                      "t_preprocess_ms": {"median": pre, "p95": pre if pre_p95 is None else pre_p95}}}
+
+
+def test_a_replay_that_fails_before_its_record_is_a_regression_not_void(cell, monkeypatch):
+    monkeypatch.setenv("FAKE_EARLY_EXIT", "2")
+    code, cell_dir = cell("gpu", "quiet", "1")
+    assert code == 0
+    cellinfo, records = thread_sweep.read_cell(str(cell_dir))
+    verdict = thread_sweep.judge_cell(cellinfo, records)
+    assert verdict["void"] == [] and verdict["arms"]["O8"]["verdict"] == "regression"
+
+
+def test_an_arm_short_of_valid_runs_is_incomplete_not_neutral():
+    cell = {"arms": ["S", "S2", "O4"], "loops": 0, "rounds": 5}
+    runs = [fake_run("S", k, 10.0) for k in range(1, 6)] + [fake_run("S2", k, 10.0) for k in range(1, 6)] + \
+        [fake_run("O4", k, 10.0) for k in range(1, 4)]
+    assert thread_sweep.judge_cell(cell, runs)["arms"]["O4"]["verdict"] == "incomplete"
+    runs[-1]["effective"]["num_threads"] = 4  # a void run on top
+    assert thread_sweep.judge_cell(cell, runs)["arms"]["O4"]["verdict"] == "incomplete"
+
+
+def test_a_failed_baseline_leaves_the_cell_not_resolved():
+    cell = {"arms": ["S", "S2", "O4"], "loops": 0, "rounds": 5}
+    runs = [fake_run("S", k, 10.0) for k in range(1, 6)] + [fake_run("S2", k, 10.0) for k in range(1, 6)] + \
+        [fake_run("O4", k, 5.0) for k in range(1, 6)]
+    runs[0]["replay_exit"] = 1
+    verdict = thread_sweep.judge_cell(cell, runs)
+    assert not verdict["resolved"] and verdict["arms"]["O4"]["verdict"] == "not resolved"
+
+
+def test_a_preprocess_arm_is_resolved_on_its_own_column():
+    cell = {"arms": ["S", "S2", "P4"], "loops": 0, "rounds": 5}
+    runs = [fake_run("S", k, 10.0, pre=4.0) for k in range(1, 6)] + [fake_run("S2", k, 10.0, pre=4.3) for k in range(1, 6)] + \
+        [fake_run("P4", k, 10.0, pre=4.3) for k in range(1, 6)]
+    verdict = thread_sweep.judge_cell(cell, runs)
+    assert verdict["resolved"] and verdict["arms"]["P4"]["verdict"] == "not resolved"
+
+
+def test_a_p95_regression_needs_the_p95_noise_inside_the_band():
+    cell = {"arms": ["S", "S2", "O8"], "loops": 0, "rounds": 5}
+    runs = [fake_run("S", k, 10.0, 12.0) for k in range(1, 6)] + [fake_run("S2", k, 10.0, 13.0) for k in range(1, 6)] + \
+        [fake_run("O8", k, 10.0, 13.0) for k in range(1, 6)]
+    row = thread_sweep.judge_cell(cell, runs)["arms"]["O8"]
+    assert row["verdict"] == "neutral" and row["p95_resolved"] is False
+
+
+def test_a_config_that_does_not_name_the_edited_files_stops_the_cell_before_writing(cell, tmp_path, capsys):
+    entry = tmp_path / "config" / "config.json"
+    entry.write_text(entry.read_text().replace('"config_preprocess.json"', '"config_preprocess_other.json"'))
+    code, cell_dir = cell("cpu", "quiet", "1")
+    assert code == 2 and "config_preprocess is not" in capsys.readouterr().err and not cell_dir.exists()
+    (tmp_path / "config" / "gpu" / "config.json").unlink()
+    code, cell_dir = cell("gpu", "quiet", "1")
+    assert code == 2 and not cell_dir.exists()
+
+
+def test_the_loops_are_killed_when_the_replay_cannot_start(cell, tmp_path):
+    import subprocess
+    with pytest.raises(OSError):
+        thread_sweep.main(["run", "--name", "x", "--data", "d", "--map", "m", "--config",
+                           os.path.join(REPO, "glim_localization", "config"), "--gt", "g", "--out", str(tmp_path / "r2"),
+                           "--init-pose", *"0 0 0 0 0 0 1".split(), "--backend", "gpu", "--load", "loaded", "--rounds", "1",
+                           "--replay", str(tmp_path / "missing"), "--loops", "2", "--loop-lead", "0"])
+    left = subprocess.run(["pgrep", "-f", "while :; do :; done"], capture_output=True, text=True).stdout.split()
+    assert left == []
+
+
 def test_noise_outside_the_band_leaves_the_cell_not_resolved():
-    def run(arm, rnd, odo):
-        return {"arm": arm, "round": rnd, "backend": "cpu", "load": "quiet", "keys": {}, "replay_exit": 0, "eval_exit": 0,
-                "expected_num_threads": 2, "effective": {"backend": "cpu", "num_threads": 2},
-                "stats": {"frames": 10, "t_odometry_ms": {"median": odo, "p95": odo}, "t_preprocess_ms": {"median": 1, "p95": 1}}}
-    cell = {"arms": ["S", "S2", "O4"], "loops": 0}
+    run = fake_run
+    cell = {"arms": ["S", "S2", "O4"], "loops": 0, "rounds": 5}
     runs = [run("S", k, 10.0) for k in range(1, 6)] + [run("S2", k, 10.5) for k in range(1, 6)] + \
         [run("O4", k, 5.0) for k in range(1, 6)]
     verdict = thread_sweep.judge_cell(cell, runs)
@@ -172,7 +242,7 @@ def test_noise_outside_the_band_leaves_the_cell_not_resolved():
 
 
 def test_a_mismatched_thread_count_voids_the_run():
-    run = {"arm": "O4", "round": 1, "backend": "cpu", "load": "loaded", "loops_alive": 16, "expected_num_threads": 4,
+    run = {**fake_run("O4", 1, 5.0), "load": "loaded", "loops_alive": 16, "expected_num_threads": 4,
            "effective": {"backend": "cpu", "num_threads": 2}}
     assert "num_threads" in thread_sweep.void_reason(run, {"loops": 16})
     run["effective"]["num_threads"] = 4
@@ -182,11 +252,8 @@ def test_a_mismatched_thread_count_voids_the_run():
 
 
 def test_a_slower_arm_in_p95_is_a_regression():
-    def run(arm, rnd, med, p95):
-        return {"arm": arm, "round": rnd, "backend": "cpu", "load": "quiet", "keys": {}, "replay_exit": 0, "eval_exit": 0,
-                "expected_num_threads": 2, "effective": {"backend": "cpu", "num_threads": 2},
-                "stats": {"frames": 10, "t_odometry_ms": {"median": med, "p95": p95}, "t_preprocess_ms": {"median": 1, "p95": 1}}}
-    cell = {"arms": ["S", "S2", "O8"], "loops": 0}
+    run = fake_run
+    cell = {"arms": ["S", "S2", "O8"], "loops": 0, "rounds": 5}
     runs = [run("S", k, 10.0, 12.0) for k in range(1, 6)] + [run("S2", k, 10.0, 12.0) for k in range(1, 6)] + \
         [run("O8", k, 9.0, 13.0) for k in range(1, 6)]
     assert thread_sweep.judge_cell(cell, runs)["arms"]["O8"]["verdict"] == "regression"
