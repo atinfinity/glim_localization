@@ -431,11 +431,16 @@ void OdometryEstimationLocalizationGPU::reset_backend() {
   current_gpu_tiles_.clear();
 }
 
-OdometryEstimationLocalization::MapQuality OdometryEstimationLocalizationGPU::evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) {
+double OdometryEstimationLocalizationGPU::evaluate_inlier_ratio(const glim::EstimationFrame::ConstPtr& frame) {
+  // The same CPU overlap as the CPU module, so the two report the same inlier ratio for the same estimate. Part of the
+  // map quality section of the trace, as evaluate_map_fit is.
   GpuFrameTrace::Scope scope(trace_.get(), GpuFrameTrace::Section::QUALITY);
-  MapQuality quality;
-  // The same CPU overlap as the CPU module, so the two report the same inlier ratio for the same estimate.
-  quality.inlier_ratio = map_inlier_ratio(current_map_factors_.tiles, frame->frame, frame->T_world_imu);
+  return OdometryEstimationLocalization::evaluate_inlier_ratio(frame);
+}
+
+OdometryEstimationLocalization::MapFit OdometryEstimationLocalizationGPU::evaluate_map_fit(const glim::EstimationFrame::ConstPtr& frame) {
+  GpuFrameTrace::Scope scope(trace_.get(), GpuFrameTrace::Section::QUALITY);
+  MapFit quality;
   if (current_gpu_tiles_.empty()) {
     return quality;
   }

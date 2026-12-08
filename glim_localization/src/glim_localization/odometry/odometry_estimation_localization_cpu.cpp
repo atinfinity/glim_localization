@@ -62,10 +62,8 @@ void OdometryEstimationLocalizationCPU::reset_backend() {
   init_local_model();
 }
 
-OdometryEstimationLocalization::MapQuality OdometryEstimationLocalizationCPU::evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) {
-  MapQuality quality;
-  quality.inlier_ratio = map_inlier_ratio(current_map_factors_.tiles, frame->frame, frame->T_world_imu);
-
+OdometryEstimationLocalization::MapFit OdometryEstimationLocalizationCPU::evaluate_map_fit(const glim::EstimationFrame::ConstPtr& frame) {
+  MapFit quality;
   // Fresh factors (see map_residual_sums). The residual needs the correspondences but not the Jacobians, so this
   // skips the linearization and its Hessian.
   const MapResidualSums sums =

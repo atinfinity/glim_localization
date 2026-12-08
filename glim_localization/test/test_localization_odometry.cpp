@@ -22,6 +22,7 @@
 #include <gtsam_points/types/gaussian_voxelmap_cpu.hpp>
 #include <gtsam_points/types/point_cloud_cpu.hpp>
 #include <glim/common/imu_integration.hpp>
+#include <glim/odometry/callbacks.hpp>
 #include <glim/preprocess/cloud_preprocessor.hpp>
 #include <glim/util/config.hpp>
 
@@ -502,23 +503,26 @@ TEST_F(LocalizationOdometryTest, ResetCallbackAndStatusNotification) {
   }
 }
 
-// Sleeps in the map quality step, which runs after processing_time is taken and before the status is handed out
+// Sleeps in the map fit step (residual, conditioning), which runs after processing_time is taken, after the state of
+// the frame is handed out and before the status is
 class SlowQuality : public OdometryEstimationLocalizationCPU {
 public:
   using OdometryEstimationLocalizationCPU::OdometryEstimationLocalizationCPU;
   static constexpr double kSleep = 0.02;
 
 protected:
-  MapQuality evaluate_map_quality(const glim::EstimationFrame::ConstPtr& frame) override {
+  MapFit evaluate_map_fit(const glim::EstimationFrame::ConstPtr& frame) override {
     std::this_thread::sleep_for(std::chrono::duration<double>(kSleep));
-    return OdometryEstimationLocalizationCPU::evaluate_map_quality(frame);
+    return OdometryEstimationLocalizationCPU::evaluate_map_fit(frame);
   }
 };
 
 TEST_F(LocalizationOdometryTest, FinishTimeCoversTheStatusEvaluationAndProcessingTimeDoesNot) {
   SlowQuality odometry(reset_test_params(), *map_);
   std::vector<LocalizationStatus> statuses;
+  std::vector<LocalizationFrameState> states;
   const int callback_id = LocalizationCallbacks::on_status.add([&](const LocalizationStatus& status) { statuses.push_back(status); });
+  const int state_id = LocalizationCallbacks::on_frame_state.add([&](const LocalizationFrameState& state) { states.push_back(state); });
 
   size_t imu_cursor = 0;
   std::vector<glim::EstimationFrame::ConstPtr> marginalized;
@@ -528,11 +532,19 @@ TEST_F(LocalizationOdometryTest, FinishTimeCoversTheStatusEvaluationAndProcessin
     EXPECT_TRUE(odometry.insert_frame((*frames_)[i], marginalized));
   }
   LocalizationCallbacks::on_status.remove(callback_id);
+  LocalizationCallbacks::on_frame_state.remove(state_id);
 
   ASSERT_EQ(statuses.size(), 4u);
+  ASSERT_EQ(states.size(), 3u);  // None for the reset
   for (size_t i = 1; i < statuses.size(); i++) {
     // The whole sleep lies between the two marks: it is in finish_time and not in processing_time
     EXPECT_GE(statuses[i].finish_time - statuses[i].processing_time, SlowQuality::kSleep) << i;
+    // and after the state of the frame was handed out: the pose does not wait for it (#325)
+    const LocalizationFrameState& state = states[i - 1];
+    EXPECT_EQ(state.processing_time, statuses[i].processing_time) << i;
+    EXPECT_GE(state.state_time, state.processing_time) << i;
+    EXPECT_GE(statuses[i].finish_time - state.state_time, SlowQuality::kSleep) << i;
+    EXPECT_LT(state.state_time - state.processing_time, SlowQuality::kSleep) << i;
   }
 }
 
@@ -721,6 +733,106 @@ TEST_F(LocalizationOdometryTest, EntersAndRecoversFromDegraded) {
   EXPECT_TRUE(degraded_seen);
   EXPECT_EQ(odometry.status().state, LocalizationState::TRACKING);
   EXPECT_EQ(odometry.status().reset_count, 0);  // Recovered by itself, without a reset
+}
+
+namespace {
+
+// Exposes the protected map state, to recompute the inlier ratio of a frame as the status had it before #325
+class QualityProbe : public OdometryEstimationLocalizationCPU {
+public:
+  using OdometryEstimationLocalizationCPU::OdometryEstimationLocalizationCPU;
+  using OdometryEstimationLocalizationCPU::current_map_factors_;
+  using OdometryEstimationLocalizationCPU::evaluate_map_fit;
+};
+
+}  // namespace
+
+// The state of each estimated frame comes between the frame and its status, with the stamp, frame id and state of that
+// status, on every frame that changes the state too (INITIALIZING -> TRACKING -> DEGRADED -> LOST); the status keeps
+// its values
+TEST_F(LocalizationOdometryTest, FrameStateComesBetweenTheFrameAndItsStatusWithTheSameState) {
+  auto params = reset_test_params();
+  params.estimate_init_state = false;
+  params.init_T_world_imu = synthetic_T_world_imu(0.0);
+  params.init_v_world_imu.setZero();
+  params.quality.lost_frames = params.quality.degraded_frames + 3;
+  QualityProbe odometry(params, *map_);
+
+  struct Event {
+    char kind;  // 'F' frame, 'S' frame state, 'T' status
+    double stamp;
+    long id;
+    LocalizationState state;
+  };
+  std::vector<Event> events;
+  std::vector<LocalizationFrameState> states;
+  std::vector<LocalizationStatus> statuses;
+  glim::EstimationFrame::ConstPtr newest;
+  const int frame_id = glim::OdometryEstimationCallbacks::on_update_new_frame.add([&](const glim::EstimationFrame::ConstPtr& frame) {
+    events.push_back({'F', frame->stamp, frame->id, LocalizationState::INITIALIZING});
+    newest = frame;
+  });
+  const int state_id = LocalizationCallbacks::on_frame_state.add([&](const LocalizationFrameState& state) {
+    events.push_back({'S', state.stamp, state.frame_id, state.state});
+    states.push_back(state);
+  });
+  const int status_id = LocalizationCallbacks::on_status.add([&](const LocalizationStatus& status) {
+    events.push_back({'T', status.stamp, status.frame_id, status.state});
+    statuses.push_back(status);
+    if (status.frame_id >= 0) {
+      // The inlier ratio and the residual of before the split, at the same estimate and tiles
+      ASSERT_TRUE(newest);
+      EXPECT_EQ(status.inlier_ratio, map_inlier_ratio(odometry.current_map_factors_.tiles, newest->frame, newest->T_world_imu));
+      // A threaded sum: the same up to the order of the additions
+      const double residual = odometry.evaluate_map_fit(newest).residual;
+      EXPECT_NEAR(status.residual, residual, 1e-9 * std::max(1.0, std::abs(residual)));
+    }
+  });
+
+  constexpr size_t kBadBegin = 20;
+  const size_t bad_end = kBadBegin + static_cast<size_t>(params.quality.lost_frames) + 2;
+  size_t imu_cursor = 0;
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  for (size_t i = 0; i < bad_end; i++) {
+    const bool bad = i >= kBadBegin;
+    const auto frame = bad ? with_structure_off_the_map((*frames_)[i], 4) : (*frames_)[i];
+    feed_imu(odometry, *imu_, imu_cursor, frame->stamp);
+    ASSERT_TRUE(odometry.insert_frame(frame, marginalized)) << "i=" << i;
+    // status() after insert_frame is the status of the frame
+    EXPECT_EQ(odometry.status().state, statuses.back().state) << "i=" << i;
+    EXPECT_EQ(odometry.status().frame_id, statuses.back().frame_id) << "i=" << i;
+  }
+  glim::OdometryEstimationCallbacks::on_update_new_frame.remove(frame_id);
+  LocalizationCallbacks::on_frame_state.remove(state_id);
+  LocalizationCallbacks::on_status.remove(status_id);
+
+  // F, S, T per frame, in this order, all three with the stamp and id of the frame; S and T with the same state
+  ASSERT_EQ(events.size(), 3 * bad_end);
+  ASSERT_EQ(states.size(), bad_end);
+  ASSERT_EQ(statuses.size(), bad_end);
+  std::vector<LocalizationState> seen;
+  for (size_t i = 0; i < bad_end; i++) {
+    const Event& f = events[3 * i];
+    const Event& s = events[3 * i + 1];
+    const Event& t = events[3 * i + 2];
+    EXPECT_EQ(f.kind, 'F') << i;
+    EXPECT_EQ(s.kind, 'S') << i;
+    EXPECT_EQ(t.kind, 'T') << i;
+    EXPECT_EQ(s.stamp, f.stamp) << i;
+    EXPECT_EQ(t.stamp, f.stamp) << i;
+    EXPECT_EQ(s.id, f.id) << i;
+    EXPECT_EQ(t.id, f.id) << i;
+    EXPECT_EQ(s.state, t.state) << i << ": " << to_string(s.state) << " vs " << to_string(t.state);
+    EXPECT_EQ(states[i].processing_time, statuses[i].processing_time) << i;
+    EXPECT_GE(states[i].state_time, states[i].processing_time) << i;
+    EXPECT_LE(states[i].state_time, statuses[i].finish_time) << i;
+    if (seen.empty() || seen.back() != t.state) {
+      seen.push_back(t.state);
+    }
+  }
+  const std::vector<LocalizationState> expected = {
+    LocalizationState::INITIALIZING, LocalizationState::TRACKING, LocalizationState::DEGRADED, LocalizationState::LOST};
+  EXPECT_EQ(seen, expected);
 }
 
 // One thread: the cache of the map factors must not change one bit, with a reduced weight (DEGRADED) on the way

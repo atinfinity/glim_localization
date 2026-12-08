@@ -30,6 +30,7 @@
 namespace glim_localization {
 
 CallbackSlot<void(const LocalizationStatus&)> LocalizationCallbacks::on_status;
+CallbackSlot<void(const LocalizationFrameState&)> LocalizationCallbacks::on_frame_state;
 
 const char* to_string(ResetReason reason) {
   switch (reason) {
@@ -1203,13 +1204,27 @@ void OdometryEstimationLocalization::record_covariance(const glim::EstimationFra
     twist_linear_covariance(frame->T_world_imu.linear(), T_base_imu.linear(), frame->v_world_imu, 0.5 * (sigma_v + sigma_v.transpose()), sigma_theta);
 }
 
+double OdometryEstimationLocalization::evaluate_inlier_ratio(const glim::EstimationFrame::ConstPtr& frame) {
+  return map_inlier_ratio(current_map_factors_.tiles, frame->frame, frame->T_world_imu);
+}
+
 void OdometryEstimationLocalization::update_status(
   const glim::EstimationFrame::ConstPtr& frame,
   const double processing_time,
   const std::chrono::steady_clock::time_point begin) {
-  const MapQuality quality = evaluate_map_quality(frame);
-  const LocalizationState state = quality_.update(quality.inlier_ratio);
+  // The state needs only the inlier ratio: hand it out first, so the pose does not wait for the rest of the status
+  // (#325). Same thread, same order of evaluation as before, so every value of the status is unchanged.
+  const double inlier_ratio = evaluate_inlier_ratio(frame);
+  const LocalizationState state = quality_.update(inlier_ratio);
+  LocalizationFrameState frame_state;
+  frame_state.state = state;
+  frame_state.stamp = frame->stamp;
+  frame_state.frame_id = frame->id;
+  frame_state.processing_time = processing_time;
+  frame_state.state_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+  LocalizationCallbacks::on_frame_state(frame_state);
 
+  const MapFit fit = evaluate_map_fit(frame);
   LocalizationStatus covariance;  // The covariance fields only; the defaults are NaN
   if (localization_params().estimate_covariance && supports_covariance()) {
     record_covariance(frame, covariance);
@@ -1223,9 +1238,9 @@ void OdometryEstimationLocalization::update_status(
     status_.frame_id = frame->id;
     status_.num_tiles = static_cast<int>(current_map_factors_.tiles.size());
     status_.num_map_factors = static_cast<int>(current_map_factors_.factors.size());
-    status_.inlier_ratio = quality.inlier_ratio;
-    status_.residual = quality.residual;
-    status_.map_conditioning = quality.conditioning;
+    status_.inlier_ratio = inlier_ratio;
+    status_.residual = fit.residual;
+    status_.map_conditioning = fit.conditioning;
     status_.pose_covariance = covariance.pose_covariance;
     status_.twist_linear_covariance = covariance.twist_linear_covariance;
     status_.effective_points = covariance.effective_points;
