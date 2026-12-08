@@ -7,7 +7,7 @@
 #include <gtsam_points/types/point_cloud_cpu.hpp>
 
 TEST(Version, ReturnsProjectVersion) {
-  EXPECT_EQ(glim_localization::version(), "0.6.0");  // x-release-please-version
+  EXPECT_EQ(glim_localization::version(), "0.7.0");  // x-release-please-version
 }
 
 TEST(Dependencies, GlimIsLinked) {

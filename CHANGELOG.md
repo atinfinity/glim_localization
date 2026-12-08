@@ -1,5 +1,70 @@
 # Changelog
 
+## [0.7.0](https://github.com/atinfinity/glim_localization/compare/v0.6.0...v0.7.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ros2:** with the shipped config ~/map is a 3 m overview instead of the 0.5 m map, and ~/local_map is published. Set map_cloud_voxel 0.5 and publish_local_map false to get the previous behaviour.
+
+### Features
+
+* **bench:** alternate traced and untraced runs in one session ([4ae44d4](https://github.com/atinfinity/glim_localization/commit/4ae44d4906324b60fe1e24d9b29f7178fba4cd1f))
+* **bench:** alternate traced and untraced runs in one session ([0a02638](https://github.com/atinfinity/glim_localization/commit/0a02638d1905dcc02db087b041a455ca809afdb8))
+* **bench:** prove a GPU run on a Jetson from sysfs ([ea3af16](https://github.com/atinfinity/glim_localization/commit/ea3af1611cff53782e02c64b1d30792201ea75b4))
+* **bench:** run and prove the GPU odometry on a Jetson ([8e8e1c2](https://github.com/atinfinity/glim_localization/commit/8e8e1c25d85f53783bdc161c461f33f36916cb1d))
+* **docker:** add the dev-jetson service and docker_run.sh --jetson ([48d8dcb](https://github.com/atinfinity/glim_localization/commit/48d8dcb2f21df91535c1d81758d343d9b030dbd9))
+* **docker:** add the Jetson CUDA image ([0439a4f](https://github.com/atinfinity/glim_localization/commit/0439a4f4b94a5c6f03692c0c97664d8519d81344))
+* **docker:** add the Jetson CUDA image ([aaa4246](https://github.com/atinfinity/glim_localization/commit/aaa424613f769bde924968a1eb74a14b9a3fa358))
+* **docker:** check the Jetson image's source build and CUDA 13.2 ([b6719c0](https://github.com/atinfinity/glim_localization/commit/b6719c0db3d2fa8201fc03e0fcb89bfa0a5d284b))
+* **docker:** run the Jetson CUDA image with the GPU ([6812240](https://github.com/atinfinity/glim_localization/commit/6812240acab58066d8aebdb7e795c5d8d6dfe57f))
+* **map:** select the tiles for the first frame at a known pose ([db23c49](https://github.com/atinfinity/glim_localization/commit/db23c49b74d16020a3e44f834bbf5fab50ec248f))
+* **odometry:** hand out the frame state before the status evaluation ([9721ea5](https://github.com/atinfinity/glim_localization/commit/9721ea51b5d955094f69da9300e5e267f183faa3))
+* **odometry:** record the finish time of the status ([7e28fa4](https://github.com/atinfinity/glim_localization/commit/7e28fa4563e99dec05f8ab393dcbba2aeafd9fb1))
+* **odometry:** record the status finish time for the stage trace ([5edaea3](https://github.com/atinfinity/glim_localization/commit/5edaea318a2a68d1674bce79e411b9e7ff10d50e))
+* **odometry:** time the sections of each GPU frame when the trace variable is set ([126eb5b](https://github.com/atinfinity/glim_localization/commit/126eb5bc9adc1d6a227d8539c58b559556a3e9d1))
+* **odometry:** trace the sections of each GPU odometry frame ([b6f85cd](https://github.com/atinfinity/glim_localization/commit/b6f85cdd2135f65f84fc190d73e436c02148ccd1))
+* **replay:** record the odometry setup time in summary.json ([ca3935d](https://github.com/atinfinity/glim_localization/commit/ca3935d78994dadb5d7b8bdde5841e2d8a8b1d91))
+* **ros2:** default to a 3 m ~/map overview and ~/local_map ([01abbeb](https://github.com/atinfinity/glim_localization/commit/01abbeb72cdef136db92b47a475558081423315f))
+* **ros2:** publish the pose before the status evaluation ([739ebf4](https://github.com/atinfinity/glim_localization/commit/739ebf44291d11601e38d4f26e3723d7615e478b))
+* **ros2:** publish the pose on the frame state ([788a1bb](https://github.com/atinfinity/glim_localization/commit/788a1bb0075f85e9542d7a5113306beb97a26b03))
+* **ros2:** show ~/local_map in the RViz config ([1a73f29](https://github.com/atinfinity/glim_localization/commit/1a73f29543d8df41492d720f6322a2b6d4e13b89))
+* **ros2:** trace the steps of the preprocessing ([538c995](https://github.com/atinfinity/glim_localization/commit/538c99523b7e35205640f5c0b8fa72e81037109a))
+* **ros2:** trace the steps of the preprocessing in the stage trace ([61575e9](https://github.com/atinfinity/glim_localization/commit/61575e91d47b1056584c460bc0ac4c3d2ff1ed19))
+* **ros2:** write finish_time_s in the stage trace ([35a0437](https://github.com/atinfinity/glim_localization/commit/35a0437a9c77519db232934ea26d28a4d827907e))
+* **scripts:** end S5 at the frame state in stage_breakdown ([2c8072b](https://github.com/atinfinity/glim_localization/commit/2c8072b1383ba605bfb74abfc1bbc38ecfabe6c7))
+* **scripts:** split S3 by the preprocessing steps in stage_breakdown ([acd3aeb](https://github.com/atinfinity/glim_localization/commit/acd3aebbcfe8cd364779c0da9d512dff851d6951))
+* **scripts:** split S5 by finish_time in stage_breakdown ([d3b328e](https://github.com/atinfinity/glim_localization/commit/d3b328e729a7e5d8f95e09add55c783777ff3c29))
+* **smoke:** run the localization replays with the GPU backend on request ([ea6822e](https://github.com/atinfinity/glim_localization/commit/ea6822eb638bbc1f9e46dbc38f83fde6c4491ba4))
+* **tools:** add a driver for the replay thread count sweep ([716b8db](https://github.com/atinfinity/glim_localization/commit/716b8dbe9748c74de382282d97c088fa07f922de))
+* **tools:** add a driver for the replay thread count sweep ([e8f4cfb](https://github.com/atinfinity/glim_localization/commit/e8f4cfbda1196398eec3d00befd6b0420f48afff))
+* **tools:** judge the local map retry with a 3.0 m overview and per-topic size lines ([d1c9655](https://github.com/atinfinity/glim_localization/commit/d1c9655efae00a64abb6a5ae24709830a9b07490))
+* **tools:** judge the local map retry with a 3.0 m overview and per-topic size lines ([8e8c1d4](https://github.com/atinfinity/glim_localization/commit/8e8c1d48c6c90ca1273bff60b3e5e3277dc2a892))
+* **util:** add an env-gated per-frame section trace writer for the GPU module ([e58c34d](https://github.com/atinfinity/glim_localization/commit/e58c34d21bcce529dff5477f6dc618f426572d91))
+
+
+### Bug Fixes
+
+* **bench:** refuse alternate with an odd run count and document the retry order ([d3870df](https://github.com/atinfinity/glim_localization/commit/d3870dff73194bd72f926e0d1cf22fd0171f07ff))
+* **ci:** stop the flaky probe test and the cancelled runs on main ([681ddbd](https://github.com/atinfinity/glim_localization/commit/681ddbdf90d8993f8a019d0139ccb6ca0f7f924c))
+* **docker:** install the CUDA headers the gtsam_points source build needs ([8c751d3](https://github.com/atinfinity/glim_localization/commit/8c751d3de08bb24af85d7e103c267f9e68f65805))
+* **docker:** pin the primary key of the Jetson repository ([bc9e49d](https://github.com/atinfinity/glim_localization/commit/bc9e49d15ea11f5e5964bb8e974d4d370a500470))
+* **preprocess:** make GLIM's random grid sampling deterministic ([df7c548](https://github.com/atinfinity/glim_localization/commit/df7c548796f749e069fc9ece57271f9ab733b4ad))
+* **preprocess:** make GLIM's random grid sampling deterministic ([4c1ec0f](https://github.com/atinfinity/glim_localization/commit/4c1ec0fb3b9f870ebe2411d5580b374af72328a7))
+* **scripts:** remap ~/local_map in the R1 modes of bag_viz.sh ([f67bef5](https://github.com/atinfinity/glim_localization/commit/f67bef502941797e632ce80f2ab69a55798f5bf0))
+* **tools:** count early replay failures and judge each arm on its own noise ([c859b46](https://github.com/atinfinity/glim_localization/commit/c859b461cf8bfa4fefe26d24d616452aaf079104))
+* **tools:** hand the local map run output back to the repository owner ([f5437f8](https://github.com/atinfinity/glim_localization/commit/f5437f81bef9e79b99cc1f4ab5647dbb177e4b80))
+* **tools:** hand the local map run output back to the repository owner ([286a4e3](https://github.com/atinfinity/glim_localization/commit/286a4e3da9f7c1e0b51b073873862e2dd843a6f0))
+* **tools:** hand the output back in on_exit, after the processes stop ([4b60f55](https://github.com/atinfinity/glim_localization/commit/4b60f55b4ffa1bc44bf9af003a6a50cdebcab8b8))
+* **tools:** place the voxel void after the 5 GB note and test a B viewer with two maps ([8371bd2](https://github.com/atinfinity/glim_localization/commit/8371bd2c5472b791b2da271e662d6b3644d57d76))
+
+
+### Performance Improvements
+
+* **gpu:** upload the map tiles at the initial pose before the first frame ([11d658a](https://github.com/atinfinity/glim_localization/commit/11d658afb813ec4dfaab6606950843c5fab29667))
+* **gpu:** upload the map tiles at the initial pose in the constructor ([8fae821](https://github.com/atinfinity/glim_localization/commit/8fae8215c1e7d18e466b38efa76ba4d984a54fde))
+* **preprocess:** pack the sort key and use SplitMix64 per block ([2a7a266](https://github.com/atinfinity/glim_localization/commit/2a7a2668ba3553e4ebfec3174399e27c5fa794ed))
+
 ## [0.6.0](https://github.com/atinfinity/glim_localization/compare/v0.5.0...v0.6.0) (2026-12-07)
 
 
