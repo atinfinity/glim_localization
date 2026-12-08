@@ -194,6 +194,7 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   trace.state(10.5, 0.02, 0.021, 850);
   trace.status(10.5, 0.02, 0.025, 900);
   trace.mark(10.5, StageMark::POSE, 950);  // no t11, no t5
+  trace.preprocess_steps(10.5, 200, 300, 350);
   std::string error;
   ASSERT_TRUE(trace.write(&error)) << error;
 
@@ -202,11 +203,15 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   ASSERT_TRUE(std::getline(in, line));
   EXPECT_EQ(line, StageTrace::header());
   const auto columns = split(line);
-  ASSERT_EQ(columns.size(), 13u);
+  ASSERT_EQ(columns.size(), 16u);
   EXPECT_EQ(columns[10], "finish_time_s");
   // Appended (#325), so that a reader of the first eleven columns is unchanged
   EXPECT_EQ(columns[11], "t7_state_ns");
   EXPECT_EQ(columns[12], "state_time_s");
+  // Appended (#324): the steps of the preprocessing, between t2 and t3
+  EXPECT_EQ(columns[13], "t3a_begin_ns");
+  EXPECT_EQ(columns[14], "t3b_downsampled_ns");
+  EXPECT_EQ(columns[15], "t3c_filtered_ns");
   ASSERT_TRUE(std::getline(in, line));
   const auto f = split(line);
   ASSERT_EQ(f.size(), columns.size());
@@ -223,6 +228,9 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   EXPECT_DOUBLE_EQ(std::stod(f[10]), 0.025);
   EXPECT_EQ(f[11], "850");
   EXPECT_DOUBLE_EQ(std::stod(f[12]), 0.021);
+  EXPECT_EQ(f[13], "200");
+  EXPECT_EQ(f[14], "300");
+  EXPECT_EQ(f[15], "350");
   EXPECT_FALSE(std::getline(in, line)) << "one row, one line";
   std::filesystem::remove(path);
 }
@@ -238,9 +246,40 @@ TEST(StageTrace, CsvLeavesTheStateFieldsEmptyWithoutAState) {
   ASSERT_TRUE(std::getline(in, line));
   ASSERT_TRUE(std::getline(in, line));
   const auto f = split(line);
-  ASSERT_EQ(f.size(), 13u);
+  ASSERT_EQ(f.size(), 16u);
   EXPECT_EQ(f[11], "") << "t7";
   EXPECT_EQ(f[12], "") << "state_time";
+  EXPECT_EQ(f[13], "") << "t3a";
+  EXPECT_EQ(f[14], "") << "t3b";
+  EXPECT_EQ(f[15], "") << "t3c";
+  std::filesystem::remove(path);
+}
+
+TEST(StageTrace, PreprocessStepsJoinTheRowAndKeepAnUnsetStepEmpty) {
+  const std::string path = temp_path("steps.csv");
+  StageTrace trace(path);
+  trace.begin(2.0, 100, 150);
+  trace.preprocessed(2.0, 2.1, 400);
+  // A callback that did not fire leaves its step unset (the node resets the probe per frame)
+  trace.preprocess_steps(2.0, 200, StageRow::kUnset, 350);
+  trace.preprocess_steps(9.0, 1, 2, 3);  // no row: a miss, as for the other marks
+  EXPECT_EQ(trace.missed(), 1u);
+  const auto rows = trace.rows();
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].t3a_begin, 200);
+  EXPECT_EQ(rows[0].t3b_downsampled, StageRow::kUnset);
+  EXPECT_EQ(rows[0].t3c_filtered, 350);
+  EXPECT_EQ(rows[0].t3_pre, 400) << "the steps do not move t3";
+  ASSERT_TRUE(trace.write());
+  std::ifstream in(path);
+  std::string line;
+  ASSERT_TRUE(std::getline(in, line));
+  ASSERT_TRUE(std::getline(in, line));
+  const auto f = split(line);
+  ASSERT_EQ(f.size(), 16u);
+  EXPECT_EQ(f[13], "200");
+  EXPECT_EQ(f[14], "") << "t3b";
+  EXPECT_EQ(f[15], "350");
   std::filesystem::remove(path);
 }
 

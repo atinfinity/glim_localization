@@ -44,17 +44,22 @@ struct StageRow
   int64_t t7_state = kUnset;  ///< The state of the frame reached the publisher (#325)
   /// [s] from the state: processing_time plus the inlier ratio, up to t7; negative when not taken
   double state_time = -1.0;
+  /// The steps of the preprocessing between t2 and t3 (#324), from glim::PreprocessCallbacks
+  int64_t t3a_begin = kUnset;        ///< The points are copied in: the preprocessing begins
+  int64_t t3b_downsampled = kUnset;  ///< The downsampling has finished
+  int64_t t3c_filtered = kUnset;     ///< Distance filter, sort by time and sampling have finished
 };
 
 /// Opt-in per-frame timestamps of the R2 node (env GLIM_LOCALIZATION_STAGE_TRACE=<csv path>), to
 /// be joined offline with the benchmark recorder's receipt times. Off means a null pointer: the
 /// callers check it and do nothing else.
 ///
-/// Threads: the node's callback threads write the first marks (begin, preprocessed, on_imu: the
-/// IMU and cloud subscriptions may run on different executor threads), and the odometry thread of
-/// GLIM writes the later ones (state, pose, status, last). One mutex guards the rows, so a row is
-/// consistent whichever thread wrote which mark; nothing is allocated or written to disk on that
-/// path (rows are reserved at construction; the file is written by write(), at stop).
+/// Threads: the node's callback threads write the first marks (begin, preprocessed,
+/// preprocess_steps, on_imu: the IMU and cloud subscriptions may run on different executor
+/// threads), and the odometry thread of GLIM writes the later ones (state, pose, status, last).
+/// One mutex guards the rows, so a row is consistent whichever thread wrote which mark; nothing is
+/// allocated or written to disk on that path (rows are reserved at construction; the file is
+/// written by write(), at stop).
 /// Bounded: past the capacity new frames are counted in dropped() and not traced. ROS-free.
 class StageTrace
 {
@@ -90,6 +95,10 @@ public:
   void status(double stamp, double processing_time, int64_t ns) = delete;
   /// t7 with the processing time and the state time [s] of the state of the frame
   void state(double stamp, double processing_time, double state_time, int64_t ns = now_ns());
+  /// The steps of the preprocessing of the frame (#324): an unset one (kUnset) stays unset. Call it
+  /// after preprocessed(), so that t3 is taken as soon as the preprocessing returns.
+  void preprocess_steps(
+    double stamp, int64_t begin_ns, int64_t downsampled_ns, int64_t filtered_ns);
   /// t9 or t11 of the frame
   void mark(double stamp, StageMark which, int64_t ns = now_ns());
 
