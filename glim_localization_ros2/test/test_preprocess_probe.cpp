@@ -48,7 +48,7 @@ glim::RawPoints::ConstPtr make_scan()
 }
 
 /// GLIM's preprocessor with the R2 config. One thread for the frames that are compared: with
-/// more, the random grid sampling and the kNN of gtsam_points do not give the same output twice.
+/// more, the random grid sampling of gtsam_points does not give the same output twice.
 std::unique_ptr<glim::CloudPreprocessor> make_preprocessor(int num_threads = 0)
 {
   glim::CloudPreprocessorParams params;
