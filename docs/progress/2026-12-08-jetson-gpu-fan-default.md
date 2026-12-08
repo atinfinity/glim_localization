@@ -13,8 +13,10 @@
   | | Fan default | Fan at max |
   |---|---|---|
   | Fan pwm, min / median / max | 79 / 89 / 99 (session); 89 / 89 / 92 (T) | 255 |
-  | Fan rpm (session) | 2174 to 2768 | 5524 to 6102 |
-  | Hottest zone: J1 / T / right before T | 65.1 / 61.8 / 61.0 C | 57.6 / 52.9 / 52.3 C |
+  | Fan rpm (session) | 2174 to 2768 | 5513 to 6102 |
+  | Fan pwm / rpm in J2, min / median / max | 89 / 89 / 92, 2461 / 2476 / 2568 | 255 |
+  | Fan rpm in T, min / median / max | 2438 / 2468 / 2563 | - |
+  | Hottest zone: J1 / J2 / T / right before T | 65.1 / 62.3 / 61.8 / 61.0 C | 57.6 / - / 52.9 / 52.3 C |
   | J1 GPU mean, p99 [ms] | 26.2 to 26.4, 82.6 to 83.3 | 26.1 to 26.3, 80.3 to 83.1 |
   | J1 GPU frames over 100 ms | 0.3 to 0.7 % | 0.0 to 0.3 % |
   | J2 GPU latency median / p95 [ms] | 16.5 to 16.7 / 18.2 to 18.5 | 16.6 to 16.7 / 18.4 |
