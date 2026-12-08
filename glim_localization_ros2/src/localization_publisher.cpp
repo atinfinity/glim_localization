@@ -616,7 +616,7 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
 
   // The odometry has finished this frame (its processing_time ends here): t8
   if (params_.stage_trace && for_frame) {
-    params_.stage_trace->status(status.stamp, status.processing_time);
+    params_.stage_trace->status(status.stamp, status.processing_time, status.finish_time);
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
