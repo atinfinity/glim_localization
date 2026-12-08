@@ -241,7 +241,8 @@ TEST_F(LocalizationOdometryGPUTest, ConvergesFromPerturbedInitialPose) {
 }
 
 // GLIM_LOCALIZATION_GPU_FRAME_TRACE: one row per estimated frame, written when the module is destroyed; the named
-// sections are measured inside the total, so they cannot add up to more.
+// sections are measured inside the total, so they cannot add up to more. With the warm-up (on by default) a row with
+// frame_id -1 comes first: the tiles uploaded in the constructor, so frame 0 has no misses.
 TEST_F(LocalizationOdometryGPUTest, FrameTraceHasOneRowPerFrameAndSectionsWithinTheTotal) {
   SKIP_WITHOUT_GPU();
   const fs::path csv = *dir_ / "gpu_frame_trace.csv";
@@ -263,7 +264,9 @@ TEST_F(LocalizationOdometryGPUTest, FrameTraceHasOneRowPerFrameAndSectionsWithin
   EXPECT_EQ(line, GpuFrameTrace::header());
   size_t rows = 0;
   size_t total_uploads = 0;
-  double last_id = -1.0;
+  double last_id = -2.0;
+  double warmup_uploads = 0.0;
+  double frame0_misses = -1.0;
   while (std::getline(in, line)) {
     std::vector<double> v;
     std::stringstream fields(line);
@@ -272,6 +275,12 @@ TEST_F(LocalizationOdometryGPUTest, FrameTraceHasOneRowPerFrameAndSectionsWithin
     }
     ASSERT_EQ(v.size(), 10u) << line;
     EXPECT_GT(v[0], last_id) << line;  // one row per frame, in order
+    if (rows == 0) {
+      EXPECT_EQ(v[0], -1.0) << line;  // the warm-up row
+      warmup_uploads = v[7];
+    } else if (rows == 1) {
+      frame0_misses = v[8];
+    }
     last_id = v[0];
     const double named = v[2] + v[3] + v[4] + v[5] + v[6];
     EXPECT_GT(v[1], 0.0) << line;
@@ -279,8 +288,41 @@ TEST_F(LocalizationOdometryGPUTest, FrameTraceHasOneRowPerFrameAndSectionsWithin
     total_uploads += static_cast<size_t>(v[7]);
     rows++;
   }
-  EXPECT_EQ(rows, num_frames);
-  EXPECT_GT(total_uploads, 0u);  // frame 0 uploads its tiles
+  EXPECT_EQ(rows, num_frames + 1);  // the warm-up row and one per frame
+  EXPECT_GT(total_uploads, 0u);
+  EXPECT_GT(warmup_uploads, 0.0);  // the constructor uploads the tiles
+  EXPECT_EQ(frame0_misses, 0.0);   // so frame 0 finds them
+}
+
+TEST_F(LocalizationOdometryGPUTest, WarmUpUploadsTheInitialTiles) {
+  SKIP_WITHOUT_GPU();
+  auto params = params_at(synthetic_T_world_imu(0.0) * initial_error());
+  params.use_keyframes = false;
+  ASSERT_TRUE(params.map_gpu_warmup);
+  OdometryEstimationLocalizationGPU odometry(params, *map_);
+  EXPECT_GT(odometry.tile_cache().stats().uploads, 0u);
+  EXPECT_GT(odometry.tile_cache().size(), 0u);
+  const auto misses_after_construction = odometry.tile_cache().stats().misses;
+
+  // Frame 0 finds its tiles on the GPU
+  const auto& frame = frames_->front();
+  size_t imu_cursor = 0;
+  while (imu_cursor < imu_->size() && (*imu_)[imu_cursor].stamp <= frame->stamp + 0.02) {
+    const auto& sample = (*imu_)[imu_cursor++];
+    odometry.insert_imu(sample.stamp, sample.linear_acc, sample.angular_vel);
+  }
+  std::vector<glim::EstimationFrame::ConstPtr> marginalized;
+  ASSERT_TRUE(odometry.insert_frame(frame, marginalized));
+  EXPECT_EQ(odometry.tile_cache().stats().misses, misses_after_construction);
+}
+
+TEST_F(LocalizationOdometryGPUTest, WarmUpOffLeavesTheCacheEmpty) {
+  SKIP_WITHOUT_GPU();
+  auto params = params_at(synthetic_T_world_imu(0.0) * initial_error());
+  params.map_gpu_warmup = false;
+  OdometryEstimationLocalizationGPU odometry(params, *map_);
+  EXPECT_EQ(odometry.tile_cache().size(), 0u);
+  EXPECT_EQ(odometry.tile_cache().stats().uploads, 0u);
 }
 
 TEST_F(LocalizationOdometryGPUTest, ConvergesWithKeyframes) {
@@ -316,6 +358,7 @@ TEST_F(LocalizationOdometryGPUTest, WaitsForInitialPoseThenConverges) {
   params.num_threads = 2;
   params.use_keyframes = true;
   OdometryEstimationLocalizationGPU odometry(params, *map_);
+  EXPECT_EQ(odometry.tile_cache().size(), 0u);  // No pose, no warm-up
 
   size_t imu_cursor = 0;
   const auto feed_imu = [&](double stamp) {

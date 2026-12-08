@@ -86,6 +86,7 @@ TEST(ConfigTest, GpuConfigSelectsGpuModule) {
   EXPECT_GE(budget_mb, 1.0);
   EXPECT_LE(budget_mb, 1048576.0);
   EXPECT_TRUE(odometry.at("map_gpu_prefetch").is_boolean());
+  EXPECT_TRUE(odometry.at("map_gpu_warmup").is_boolean());
   const double lookahead = odometry.at("map_gpu_prefetch_lookahead").get<double>();
   EXPECT_GE(lookahead, 0.0);
   EXPECT_LE(lookahead, 10.0);

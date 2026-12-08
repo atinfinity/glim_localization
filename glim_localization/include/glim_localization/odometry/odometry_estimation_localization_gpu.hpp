@@ -32,6 +32,10 @@ struct OdometryEstimationLocalizationGPUParams : public OdometryEstimationLocali
   double map_gpu_memory_budget_mb;
   /// Upload the tiles near the predicted path on a background thread before they are needed
   bool map_gpu_prefetch;
+  /// Upload the tiles around the configured initial pose at the end of the constructor, so the first frame finds
+  /// them on the GPU. Does nothing if the module waits for a pose (estimate_init_state). The time moves into the
+  /// constructor; an upload failure is thrown from the constructor instead of from the first frame.
+  bool map_gpu_warmup;
   /// How far ahead of the current pose to prefetch, at the current velocity [s]. In [0, 10].
   double map_gpu_prefetch_lookahead;
   /// At most this many tiles to prefetch per frame. In [1, map_gpu_max_tiles].
@@ -103,6 +107,9 @@ protected:
 private:
   const Params& gpu_params() const;
   GpuFrameTrace::Counters trace_counters() const;
+  /// Upload the tiles around the configured initial pose (map_gpu_warmup). Called last in the constructor; the
+  /// time goes to a trace row with frame_id -1. Throws what GpuTileCache::acquire throws.
+  void warm_up_tiles();
   gtsam::NonlinearFactorGraph create_gpu_map_factors(int current);
   gtsam::NonlinearFactorGraph create_keyframe_factors(int current);
 
