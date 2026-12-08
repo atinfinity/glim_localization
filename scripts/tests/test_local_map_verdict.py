@@ -267,11 +267,20 @@ def test_a_node_or_yard_option_1_config_not_at_3_m_is_invalid(tmp_path, where, v
     assert code == 3 and "INVALID" in out, out
 
 
-def test_a_yard_b_run_without_its_map_message_is_invalid(tmp_path):
+@pytest.mark.parametrize("extra", [0, 2])
+def test_a_yard_b_run_without_exactly_one_map_message_is_invalid(tmp_path, extra):
     root = build(str(tmp_path))
-    messages(os.path.join(root, *YARD_B), None, [(10, 120)])
+    path = os.path.join(root, *YARD_B)
+    messages(path, None, [(10, 120)])
+    with open(path) as f:
+        rows = list(csv.reader(f))
+    if extra:  # two ~/map messages: copy the map row of another B viewer twice
+        with open(os.path.join(root, "yard", "B_2", "view", "messages.csv")) as f:
+            other = [r for r in csv.reader(f) if r[1].endswith("/map")]
+        rows += other * extra
+    write_csv(path, rows[0], rows[1:])
     code, out = verdict(root)
-    assert code == 3 and "~/map messages in a B run" in out, out
+    assert code == 3 and f"{extra} ~/map messages in a B run" in out, out
 
 
 @pytest.mark.parametrize("what", ["run", "file", "arm", "map"])

@@ -21,8 +21,9 @@ Any other directory of these (<arm>_<i>.invalid-<k>) is listed, not read.
      most 5 000 000 serialized bytes.
   4 ~/local_map. Every ~/local_map message a viewer received in an option 1 run (3 route, 3 yard B) at most 5 000 000 bytes.
 Invalid: a missing run or file, a run without host_check.json or whose host check is not ok (a foreign or missing container
-after it) or whose run exit is not 0, an arm or map that is not the expected one, a node-static option 1 or yard B config whose map_cloud_voxel is not 3.0 (the 5 GB switch of pilot.json: either VmHWM above
-5 000 000 000 bytes means the fallback map), a route run whose settings (run.json values) are not those of its arm or whose route
+after it) or whose run exit is not 0, an arm or map that is not the expected one (the 5 GB switch of pilot.json: either VmHWM
+above 5 000 000 000 bytes means the fallback map), a node-static option 1 or yard B config whose map_cloud_voxel is not 3.0, a
+yard B viewer without exactly one ~/map message, a route run whose settings (run.json values) are not those of its arm or whose route
 is not the fixed one (460 s, 60 s standing, 4601 poses), a lost message (the viewer must hold exactly one ~/map message, of
 published_map_points points, when publish_map is on and none when it is off, and exactly build_count ~/local_map messages, the
 rows of builds.csv), a node-static run whose viewer did not get exactly one ~/map message (today, option 1) or got any
