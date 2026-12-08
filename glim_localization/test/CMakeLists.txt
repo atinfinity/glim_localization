@@ -9,6 +9,10 @@ add_executable(test_process_claim test_process_claim.cpp)
 target_link_libraries(test_process_claim PRIVATE glim_localization GTest::gtest_main)
 gtest_discover_tests(test_process_claim)
 
+add_executable(test_gpu_frame_trace test_gpu_frame_trace.cpp)
+target_link_libraries(test_gpu_frame_trace PRIVATE glim_localization GTest::gtest_main)
+gtest_discover_tests(test_gpu_frame_trace)
+
 add_executable(test_config test_config.cpp)
 target_compile_definitions(test_config PRIVATE
   GLIM_LOCALIZATION_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config"
