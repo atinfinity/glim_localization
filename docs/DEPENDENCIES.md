@@ -152,13 +152,16 @@ the order inside a voxel, and with it the last bits of each average, stays that 
 derived from `gtsam_points::randomgrid_sampling` in the same file at `9d32e7d`
 ([#349](https://github.com/atinfinity/glim_localization/issues/349)). The patch makes GLIM's
 `CloudPreprocessor` call it instead of the library function, so that a scan gives the same frame at any
-`preprocess.num_threads`: the points are sorted by (voxel, index), each block of 1024 sorted points
-samples with its own RNG seeded from one draw of the preprocessor's RNG and the block number, the blocks
-are joined in block order, and the cap of 1.2x the target samples the sorted indices. The number of
+`preprocess.num_threads`: the points are sorted by (voxel, index), packed into one 64-bit key when the
+voxel range of the frame and the index fit (sorted pairs otherwise, in the same order), each block of
+1024 sorted points samples with its own SplitMix64 seeded from one draw of the preprocessor's RNG and the
+block number, the blocks are joined in block order, and the cap of 1.2x the target samples the sorted
+indices. The number of
 points per voxel and per frame is upstream's; which points are kept is not, so its frames differ from
 those of the library function at every thread count. It uses `quick_sort_omp`, `fast_floor` and
 `sample` from the installed headers. `glim_localization/test/test_deterministic_sampling.cpp` checks it
-at 1, 2 and 4 threads, with and without the cap, and the frames of `CloudPreprocessor`.
+at 1, 2 and 4 threads, with and without the cap, with invalid points, with keys that do not fit (and
+the packed and pair orders against each other), and the frames of `CloudPreprocessor`.
 
 On a gtsam_points version bump: run `test_voxel_grid` and `test_deterministic_sampling` against the
 new package, and diff `voxelgrid_sampling` and `randomgrid_sampling` in `point_cloud_cpu_funcs.cpp` and
