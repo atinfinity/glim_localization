@@ -6,12 +6,15 @@
 # Usage (in the CUDA image; scripts/ci.sh runs it in CUDA mode): scripts/check_cuda_image_inputs.sh
 #   GLIM_LOC_ALLOW_STALE_IMAGE=1  warn instead of failing.
 #   GLIM_LOC_IMAGE_INPUTS_DIR     the image's copy (default /etc/glim_localization/inputs; for tests).
+#   GLIM_LOC_IMAGE_DOCKERFILE     the image's own Dockerfile (default docker/Dockerfile.cuda; the Jetson
+#                                 image sets docker/Dockerfile.jetson).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 inputs_dir="${GLIM_LOC_IMAGE_INPUTS_DIR:-/etc/glim_localization/inputs}"
 
-# Everything the CUDA image bakes in from the repository. Keep equal to the inputs COPY lines at the
+# Everything the CUDA image bakes in from the repository (the first entry is replaced below for the
+# Jetson image). Keep equal to the inputs COPY lines at the
 # end of docker/Dockerfile.cuda (scripts/tests/test_dockerfile_cuda.py checks it).
 cuda_image_inputs=(
   docker/Dockerfile.cuda
@@ -21,6 +24,14 @@ cuda_image_inputs=(
   third_party/patches/glim_cuda
   third_party/patches/glim_ros2
 )
+
+# The Dockerfile entry is the image's own file.
+image_dockerfile="${GLIM_LOC_IMAGE_DOCKERFILE:-docker/Dockerfile.cuda}"
+cuda_image_inputs[0]="${image_dockerfile}"
+rebuild_service=dev-cuda
+if [[ "${image_dockerfile}" == docker/Dockerfile.jetson ]]; then
+  rebuild_service=dev-jetson
+fi
 
 sha256_files() { # NUL-separated file paths on stdin -> "<sha256>  <path>" per file
   if command -v sha256sum >/dev/null 2>&1; then xargs -0 sha256sum; else xargs -0 shasum -a 256; fi
@@ -58,7 +69,11 @@ fi
   else
     diff <(printf '%s\n' "${expected}") <(printf '%s\n' "${actual}") | sed -n 's/^</  tree: /p; s/^>/  image:/p' || true
   fi
-  echo "  Rebuild it: docker compose -f docker/compose.yaml build dev-cuda"
+  if [[ "${rebuild_service}" == dev-jetson ]]; then
+    echo "  Rebuild it: docker compose -f docker/compose.yaml --profile jetson build dev-jetson"
+  else
+    echo "  Rebuild it: docker compose -f docker/compose.yaml build dev-cuda"
+  fi
 } >&2
 if [[ "${GLIM_LOC_ALLOW_STALE_IMAGE:-0}" == 1 ]]; then
   echo "check_cuda_image_inputs: continuing (GLIM_LOC_ALLOW_STALE_IMAGE=1)" >&2
