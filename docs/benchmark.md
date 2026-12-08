@@ -449,6 +449,8 @@ The output is in `bench/<method>/run<k>`: `launch.txt` (the exact command), `nod
 
 The R2 node can write the time it takes at each step of one scan (`GLIM_LOCALIZATION_STAGE_TRACE=<csv>`, off by default, [progress entry](progress/2026-12-07-stage-trace.md)). `scripts/stage_breakdown.py` joins it to the recorder files and splits the latency above into stages. The rule (what is counted, the shares, when a run is void, what "accounted for" means) is [posted on the issue](https://github.com/atinfinity/glim_localization/issues/272#issuecomment-7474070114); the script mirrors its wording.
 
+The GPU odometry module can write the time of its sections per frame (`GLIM_LOCALIZATION_GPU_FRAME_TRACE=<csv>`, read when the module is constructed, off by default, [progress entry](progress/2026-12-08-gpu-frame-trace.md)). Columns: `frame_id,t_total_ms,t_clone_ms,t_select_ms,t_acquire_ms,t_factors_ms,t_quality_ms,uploads,misses,prefetch_waits`; the last three are the change of the tile cache counters during the frame. The rows are kept in memory and written when the module is destroyed; a path that cannot be created gives a warning and no trace. The sections add no CUDA synchronization, so asynchronous GPU work is counted where it is synchronized (the tile upload in `t_acquire_ms`); what `t_total_ms` has beyond the named sections (the smoother update, prefetch queueing) is computed offline. A frame the module drops gets no row. The replay `summary.json` also has `odometry_setup_seconds`, the time to construct the odometry module.
+
 ```bash
 # in the dev container, once per run, after sim_eval.sh and the build steps of sim_benchmark.sh;
 # docker compose run does not pass the host environment: give it with -e
