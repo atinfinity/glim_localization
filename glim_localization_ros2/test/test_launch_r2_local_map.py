@@ -5,12 +5,13 @@
 # https://opensource.org/licenses/MIT.
 
 """
-Test ~/local_map of the installed R2 launch file with localization_ros.publish_local_map: true.
+Test ~/local_map of the installed R2 launch file on the shipped config (publish_local_map: true).
 
 Headless, synthetic fixture (inputs from scripts/test_colcon.sh, see test_r2_node.py). The topic
 has its publisher once the node is configured; a subscriber that joins before the bag is played
-gets a non-empty cloud in the map frame while the bag feeds the node. test_launch_r2.py checks
-that the default config has no ~/local_map publisher. Deadlines fail the test.
+gets a non-empty cloud in the map frame while the bag feeds the node. test_launch_r2_component.py
+checks that publish_local_map: false leaves ~/local_map without a publisher. Deadlines fail the
+test.
 """
 import os
 import sys
@@ -36,7 +37,7 @@ TOPIC = f'{r2_helpers.NODE}/local_map'
 @launch_testing.markers.keep_alive
 def generate_test_description():
     return launch.LaunchDescription([
-        launch_file_helpers.r2_launch(use_composition=False, local_map=True),
+        launch_file_helpers.r2_launch(use_composition=False),
         launch_testing.actions.ReadyToTest(),
     ]), {}
 

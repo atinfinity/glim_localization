@@ -57,7 +57,6 @@ def make_config_dir(dst):
     path = os.path.join(dst, 'config_ros.json')
     config = r2_helpers.strip_comments(path)
     config['glim_ros']['playback_speed'] = PLAYBACK_SPEED
-    config['localization_ros']['publish_local_map'] = True  # ~/local_map, checked below
     with open(path, 'w') as f:
         json.dump(config, f)
     return dst
@@ -130,7 +129,7 @@ class TestLaunchR1(unittest.TestCase):
         launch_file_helpers.check_map(
             self, launch_file_helpers.wait_for_latched_map(client.node, f'{NODE}/map'))
 
-        # ~/local_map (switched on in the config above): a cloud in the map frame
+        # ~/local_map (on in the shipped config): a cloud in the map frame
         launch_file_helpers.check_local_map(
             self, launch_file_helpers.wait_for_local_map(client.node, received))
 

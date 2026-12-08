@@ -245,7 +245,7 @@ ros2 topic hz /glim_localization/pose           # base pose in the map frame, at
 ros2 run tf2_ros tf2_echo map base_link         # map->odom->base_link (tf_mode internal_odom)
 ```
 
-The node also publishes `~/odometry`, the map once on `~/map` (latched) and `/diagnostics`. In `LOST`, no pose, odometry or `map->odom` is published until you initialize again. All topics, services, parameters and the R1 integration are in [ROS 2](ros2.md).
+The node also publishes `~/odometry`, the map once on `~/map` (latched; a 3 m overview in the shipped config), the map around the pose on `~/local_map` while it has a subscriber, and `/diagnostics`. In `LOST`, no pose, odometry or `map->odom` is published until you initialize again. All topics, services, parameters and the R1 integration are in [ROS 2](ros2.md).
 
 ## 8. Where to go next
 

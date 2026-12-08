@@ -55,7 +55,8 @@ die() { echo "local_map_measure: $1" >&2; exit "${2:-1}"; }
 run() { if ((print_only)); then printf '+ '; printf '%q ' "$@"; echo; else "$@"; fi; }
 
 # The settings of an arm: key=value of the localization_ros object, every key spelled out. The ~/map voxel of option 1 and B
-# is 3.0 m since issue 310 (2.0 m in the runs of issue 229)
+# is 3.0 m since issue 310 (2.0 m in the runs of issue 229). "today" (and C) is the shipped config before issue 310 changed it
+# to option 1; every key is set here, so the arms do not follow the shipped config
 overview_voxel=3.0
 arm_keys() {
   case "$1" in

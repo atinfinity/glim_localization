@@ -95,7 +95,9 @@ def make_config_dir(dst, map_path):
          # Far below the default, so that a reference that lags the data (the odometry with a
          # backlog) would clamp the 5 s pose of the bag. glim_rosbag hands the extension the IMU
          # sample when it reads it, so the reference of the extension does not lag here
-         'max_init_pose_lead': 0.5})
+         'max_init_pose_lead': 0.5,
+         # Off (on in the shipped config): the off path of the R1 extension, checked below
+         'publish_local_map': False})
     # glim_rosbag hands bag messages to the extension as it reads them, but queues the frames for
     # the odometry. Faster than the odometry, it reads ahead: the reset of the 5 s /initialpose
     # then drops the queued frames before it and clears wheel samples of frames after it, and a
@@ -228,7 +230,7 @@ class TestR1Extension(unittest.TestCase):
         output = b''.join(chunk.text for chunk in proc_output[proc]).decode(errors='replace')
         self.assertIn('load libglim_localization_extension.so', output)
         self.assertNotIn('viewer', output.lower())
-        # publish_local_map is off in the shipped config: ~/local_map has no publisher
+        # publish_local_map is switched off in the config above: ~/local_map has no publisher
         self.assertEqual(
             self.node.get_publishers_info_by_topic(f'/{NODE_NAME}/local_map'), [])
 

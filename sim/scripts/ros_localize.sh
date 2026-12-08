@@ -25,7 +25,7 @@ fi
 source /ws/build/colcon/install/setup.bash
 
 # Config: the localize.sh one with the R2 config_ros.json, the sim topics and the initial pose
-# (sim/scripts/ros_config.py). ~/map keeps one point per 0.2 m voxel instead of 0.5 m, for a denser map
+# (sim/scripts/ros_config.py). ~/map keeps one point per 0.2 m voxel instead of the shipped 3.0 m, for a denser map
 # in the picture.
 env -u PYTHONPATH "${GLIM_LOC_PYTHON}" "${repo_root}/sim/scripts/ros_config.py" "${out}" "${viz}/config" \
   --map-cloud-voxel 0.2

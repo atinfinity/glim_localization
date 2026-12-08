@@ -39,7 +39,7 @@ Visualization Manager:
       Value: true
     - Class: rviz_default_plugins/PointCloud2
       Name: Local Map
-      Enabled: false
+      Enabled: true
       Topic:
         Value: /glim_localization/local_map
         Depth: 1
@@ -54,7 +54,7 @@ Visualization Manager:
       Alpha: 0.6
       Decay Time: 0
       Selectable: false
-      Value: false
+      Value: true
     - Class: rviz_default_plugins/PointCloud2
       Name: Aligned Points
       Enabled: true

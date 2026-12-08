@@ -12,7 +12,13 @@ file with only max_queued_frames changed, to a positive integer, while the defau
 bound). Values are compared with their YAML type, so 10 against 10.0 (an integer where the node
 declares a double, which fails its start) is a difference. Dropping itself is covered by
 test_r2_input_queue.py.
+
+The map clouds of config/r1 and config/r2 config_ros.json: the shipped values of #310 (a 3 m ~/map
+overview and ~/local_map on), read with the comment-stripping JSON reader of launch_utils.py.
+Without the keys the node keeps 0.5 m and no ~/local_map, so a config that loses them changes what
+a viewer gets.
 """
+import importlib.util
 import os
 
 import yaml
@@ -21,6 +27,7 @@ CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'con
 DEFAULT_FILE = os.path.join(CONFIG_DIR, 'localization.param.yaml')
 LIVE_FILE = os.path.join(CONFIG_DIR, 'localization_live.param.yaml')
 QUEUE_KEY = ('/**', 'ros__parameters', 'max_queued_frames')
+MAP_CLOUDS = {'publish_map': True, 'map_cloud_voxel': 3.0, 'publish_local_map': True}
 
 
 def flatten(node, prefix=()):
@@ -60,3 +67,21 @@ def test_queue_bounds():
     assert (default_type, default_value) == ('int', 0)
     # bool is a subclass of int in Python; YAML true would load as one.
     assert live_type == 'int' and live_value > 0, f'max_queued_frames {live_value!r} ({live_type})'
+
+
+def load_config_ros(front_end):
+    """Read config/<front_end>/config_ros.json with the JSON reader of launch/launch_utils.py."""
+    path = os.path.join(CONFIG_DIR, '..', 'launch', 'launch_utils.py')
+    spec = importlib.util.spec_from_file_location('glim_localization_launch_utils', path)
+    utils = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(utils)
+    return utils.load_json_with_comments(os.path.join(CONFIG_DIR, front_end, 'config_ros.json'))
+
+
+def test_shipped_map_clouds():
+    for front_end in ('r1', 'r2'):
+        section = load_config_ros(front_end)['localization_ros']
+        shipped = {key: section.get(key) for key in MAP_CLOUDS}
+        assert shipped == MAP_CLOUDS, front_end
+        # Written as a double (a JSON 3 loads as an int)
+        assert isinstance(section['map_cloud_voxel'], float), front_end

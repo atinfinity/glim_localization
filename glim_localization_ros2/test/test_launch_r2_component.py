@@ -32,7 +32,8 @@ import r2_helpers  # noqa: E402
 @launch_testing.markers.keep_alive
 def generate_test_description():
     return launch.LaunchDescription([
-        launch_file_helpers.r2_launch(use_composition=True),
+        # publish_local_map off: the path off the shipped default, checked below
+        launch_file_helpers.r2_launch(use_composition=True, local_map=False),
         launch_testing.actions.ReadyToTest(),
     ]), {}
 
@@ -51,6 +52,10 @@ class TestLaunchR2Component(unittest.TestCase):
 
     def test_autostart_pose_tf_and_map(self, proc_output):
         launch_file_helpers.check_r2_launch(self, self.client, proc_output)
+        # publish_local_map is off in this config: ~/local_map has no publisher
+        self.assertEqual(
+            launch_file_helpers.local_map_publishers(
+                self.client.node, f'{r2_helpers.NODE}/local_map'), [])
 
 
 @launch_testing.post_shutdown_test()

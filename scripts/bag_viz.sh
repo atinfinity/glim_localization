@@ -106,7 +106,7 @@ wait_topic=/glim_localization/pose
 if [[ "${mode}" != r2 ]]; then
   wait_topic=/glim_ros/pose
   # The shipped RViz config shows the R2 node's topics; GLIM's node is glim_ros (see localization_r1.launch.py)
-  for topic in map aligned_points pose odometry; do
+  for topic in map local_map aligned_points pose odometry; do
     remap+=" -r /glim_localization/${topic}:=/glim_ros/${topic}"
   done
 fi

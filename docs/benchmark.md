@@ -496,7 +496,7 @@ Stages (one monotonic clock; the sum is the latency of the scan): S1 delivery in
 
 The launch arguments of `lidar_localization.launch.py` set the topics, `lidar_frame_id` (the frame of the clouds, `rig/imu_link/lidar`) and the LiDAR extrinsic (`lidar_tf_x/y/z`). Nothing else was needed. For example, `use_continuous_time_deskew` stays on: it falls back to the raw scan because the clouds have no per-point time.
 
-glim_localization runs `localization.launch.py` of glim_localization_ros2 with the config that `sim/scripts/ros_config.py` writes, the helper that [`scripts/sim_viz.sh`](sim_eval.md#rviz2-capture) also uses: the Gazebo topics, `global_shutter_lidar`, the initial pose, and every `*num_threads` value from the shipped config (outside the room `localize.sh` writes 1 for its reproducible replay; the recording's own config is not touched). Nothing else is changed (the benchmark leaves `map_cloud_voxel` at its default; sim_viz.sh coarsens it for the display).
+glim_localization runs `localization.launch.py` of glim_localization_ros2 with the config that `sim/scripts/ros_config.py` writes, the helper that [`scripts/sim_viz.sh`](sim_eval.md#rviz2-capture) also uses: the Gazebo topics, `global_shutter_lidar`, the initial pose, and every `*num_threads` value from the shipped config (outside the room `localize.sh` writes 1 for its reproducible replay; the recording's own config is not touched). Nothing else is changed (the benchmark leaves `map_cloud_voxel` at the shipped value, 3.0 m since [#310](https://github.com/atinfinity/glim_localization/issues/310) and 0.5 m before, and does not subscribe to `~/local_map`; sim_viz.sh sets its own voxel for the display).
 
 ## Baselines
 
