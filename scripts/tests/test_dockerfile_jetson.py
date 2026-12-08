@@ -101,8 +101,16 @@ def test_jetson_cuda_packages_and_repository_are_pinned():
         assert jetson[name] == "13.2.86-1", name
     for package in ("cuda-nvcc", "cuda-cudart-dev", "cuda-cccl"):
         assert f'"{package}-${{CUDA_PKG_SUFFIX}}=' in JETSON, package
-    # Only these three, no metapackage and no cuDNN.
-    assert len(re.findall(r'^\s+"cuda-\w', JETSON, re.M)) == 3 and "cuda-toolkit" not in JETSON and "cudnn" not in JETSON
+    # The headers of the gtsam_points source build, pinned too.
+    pins = {"libcurand-dev": ("CUDA_CURAND_DEV_VERSION", "10.4.2.66-1"),
+            "libcusolver-dev": ("CUDA_CUSOLVER_DEV_VERSION", "12.2.0.11-1"),
+            "libcusparse-dev": ("CUDA_CUSPARSE_DEV_VERSION", "12.7.10.12-1")}
+    for package, (name, version) in pins.items():
+        assert jetson[name] == version, name
+        assert f'"{package}-${{CUDA_PKG_SUFFIX}}=${{{name}}}"' in JETSON, package
+    # Only these six, no metapackage, no cuBLAS and no cuDNN.
+    assert len(re.findall(r'^\s+"cuda-\w', JETSON, re.M)) == 3 and len(re.findall(r'^\s+"libcu\w', JETSON, re.M)) == 3
+    assert "cuda-toolkit" not in JETSON and "cudnn" not in JETSON and "cublas" not in JETSON
     # The key file holds one primary key (with two subkeys): the primary fingerprint is pinned, as for the PPA.
     assert re.fullmatch(r"[0-9A-F]{40}", jetson["CUDA_REPO_KEY_FPR"]), jetson["CUDA_REPO_KEY_FPR"]
     assert jetson["CUDA_REPO_KEY_FPR"] == "3C6D1FF3100C8C3ABB0869C0E6543461A9996195"

@@ -38,6 +38,13 @@ ARG CUDA_PKG_SUFFIX=13-2
 ARG CUDA_NVCC_VERSION=13.2.86-1
 ARG CUDA_CUDART_VERSION=13.2.86-1
 ARG CUDA_CCCL_VERSION=13.2.86-1
+# JETSON: the PPA ships gtsam_points prebuilt; a source build also compiles its error-string helpers
+# (src/gtsam_points/cuda/check_error_{curand,cusolver}.cu), which include curand.h, cusolver and
+# cusparse.h. Only the headers are used (the library links CUDA::cudart alone), but the -dev packages
+# are the only source of those headers.
+ARG CUDA_CURAND_DEV_VERSION=10.4.2.66-1
+ARG CUDA_CUSOLVER_DEV_VERSION=12.2.0.11-1
+ARG CUDA_CUSPARSE_DEV_VERSION=12.7.10.12-1
 # JETSON: GPU architectures for any CUDA code compiled in this image (CMAKE_CUDA_ARCHITECTURES through
 # CUDAARCHS). Never "native": there is no GPU during docker build. 87 is Orin (Jetson AGX Orin, Orin NX/Nano).
 ARG CUDA_ARCHITECTURES=87
@@ -122,6 +129,9 @@ RUN if [ "$(dpkg --print-architecture)" != arm64 ]; then \
          "cuda-nvcc-${CUDA_PKG_SUFFIX}=${CUDA_NVCC_VERSION}" \
          "cuda-cudart-dev-${CUDA_PKG_SUFFIX}=${CUDA_CUDART_VERSION}" \
          "cuda-cccl-${CUDA_PKG_SUFFIX}=${CUDA_CCCL_VERSION}" \
+         "libcurand-dev-${CUDA_PKG_SUFFIX}=${CUDA_CURAND_DEV_VERSION}" \
+         "libcusolver-dev-${CUDA_PKG_SUFFIX}=${CUDA_CUSOLVER_DEV_VERSION}" \
+         "libcusparse-dev-${CUDA_PKG_SUFFIX}=${CUDA_CUSPARSE_DEV_VERSION}" \
     && rm -rf "${debs}" \
     && { test -e /usr/local/cuda || ln -s "cuda-${CUDA_VERSION}" /usr/local/cuda; } \
     && test -x /usr/local/cuda/bin/nvcc \
