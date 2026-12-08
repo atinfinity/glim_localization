@@ -41,7 +41,8 @@ import sys
 from fractions import Fraction
 
 OVERVIEW_VOXEL = 3.0  # issue 310; 2.0 in issue 229
-# The localization_ros keys of each arm (as local_map_measure.sh sets them) and the fixed route of the harness
+# The localization_ros keys of each arm (as local_map_measure.sh sets them) and the fixed route of the harness. "today" is the
+# shipped config before issue 310 made option 1 the shipped one
 SETTINGS = {
     "false": {"publish_map": False, "publish_local_map": False},
     "today": {"publish_map": True, "map_cloud_voxel": 0.5, "publish_local_map": False},
