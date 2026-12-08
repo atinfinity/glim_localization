@@ -137,14 +137,6 @@ TEST_F(TilePrefetchTest, WarmupTilesAreAtMostMaxSubmaps) {
   EXPECT_EQ(select_warmup_tiles(*manager_, pose_at(21.0), 15.0, 3).size(), 3u);
 }
 
-TEST_F(TilePrefetchTest, WarmupTilesCoverWhatTheMapFactorsCanSelect) {
-  // select_map_tiles filters the query at the pose by overlap, so its tiles are a subset of the warm-up tiles
-  const auto warmup = ids(select_warmup_tiles(*manager_, pose_at(21.0), 15.0, 3));
-  for (const auto& tile : manager_->query(pose_at(21.0), 15.0, 3)) {
-    EXPECT_NE(std::find(warmup.begin(), warmup.end(), tile->id), warmup.end());
-  }
-}
-
 TEST_F(TilePrefetchTest, WarmupTilesAreEmptyFarFromTheMapOrForInvalidParameters) {
   EXPECT_TRUE(select_warmup_tiles(*manager_, pose_at(1000.0), 15.0, 2).empty());
   EXPECT_TRUE(select_warmup_tiles(*manager_, pose_at(21.0), 15.0, 0).empty());

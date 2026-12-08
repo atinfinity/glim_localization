@@ -36,6 +36,7 @@
 
 #include <glim_localization/map/gpu_tile_cache.hpp>
 #include <glim_localization/map/map_manager.hpp>
+#include <glim_localization/map/tile_prefetch.hpp>
 #include <glim_localization/odometry/localization_backend.hpp>
 #include <glim_localization/odometry/odometry_estimation_localization_gpu.hpp>
 #include <glim_localization/odometry/weighted_vgicp_factor_gpu.hpp>
@@ -300,8 +301,14 @@ TEST_F(LocalizationOdometryGPUTest, WarmUpUploadsTheInitialTiles) {
   params.use_keyframes = false;
   ASSERT_TRUE(params.map_gpu_warmup);
   OdometryEstimationLocalizationGPU odometry(params, *map_);
-  EXPECT_GT(odometry.tile_cache().stats().uploads, 0u);
-  EXPECT_GT(odometry.tile_cache().size(), 0u);
+  // Exactly the tiles of the query at the initial pose
+  const auto expected = select_warmup_tiles(**map_, params.init_T_world_imu, params.map_factors.search_radius, params.map_factors.max_submaps);
+  ASSERT_FALSE(expected.empty());
+  EXPECT_EQ(odometry.tile_cache().size(), expected.size());
+  for (const auto& tile : expected) {
+    EXPECT_TRUE(odometry.tile_cache().contains(tile->id)) << tile->id;
+  }
+  EXPECT_EQ(odometry.tile_cache().stats().uploads, expected.size());
   const auto misses_after_construction = odometry.tile_cache().stats().misses;
 
   // Frame 0 finds its tiles on the GPU
@@ -314,6 +321,18 @@ TEST_F(LocalizationOdometryGPUTest, WarmUpUploadsTheInitialTiles) {
   std::vector<glim::EstimationFrame::ConstPtr> marginalized;
   ASSERT_TRUE(odometry.insert_frame(frame, marginalized));
   EXPECT_EQ(odometry.tile_cache().stats().misses, misses_after_construction);
+}
+
+TEST_F(LocalizationOdometryGPUTest, WarmUpFarFromTheMapUploadsNothing) {
+  SKIP_WITHOUT_GPU();
+  // The warm-up uses the configured pose: far from every tile there is nothing to upload
+  Eigen::Isometry3d T_far = synthetic_T_world_imu(0.0);
+  T_far.translation() += Eigen::Vector3d(1000.0, 1000.0, 0.0);
+  auto params = params_at(T_far);
+  ASSERT_TRUE(select_warmup_tiles(**map_, T_far, params.map_factors.search_radius, params.map_factors.max_submaps).empty());
+  OdometryEstimationLocalizationGPU odometry(params, *map_);
+  EXPECT_EQ(odometry.tile_cache().size(), 0u);
+  EXPECT_EQ(odometry.tile_cache().stats().uploads, 0u);
 }
 
 TEST_F(LocalizationOdometryGPUTest, WarmUpOffLeavesTheCacheEmpty) {
