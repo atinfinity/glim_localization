@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -22,6 +23,7 @@
 #include <gtsam_points/types/point_cloud_cpu.hpp>
 
 #include <glim_localization/map/map_manager.hpp>
+#include <glim_localization/map/tile_prefetch.hpp>
 #include <glim_localization/odometry/map_factor_builder.hpp>
 #include <glim_localization/odometry/weighted_factor.hpp>
 
@@ -382,6 +384,26 @@ TEST_F(MapFactorTest, SelectionKeepsTheTilesAndTheirOrder) {
   // Some poses select none, some a few, some every tile
   EXPECT_GE(sizes.size(), 3u);
   EXPECT_TRUE(select_map_tiles(*manager_, nullptr, Eigen::Isometry3d::Identity(), MapFactorParams()).empty());
+}
+
+// The GPU module uploads select_warmup_tiles at the initial pose before frame 0; the tiles that frame 0 selects at that
+// pose must be among them, or frame 0 uploads again.
+TEST_F(MapFactorTest, WarmupTilesContainTheSelectedTiles) {
+  size_t selected = 0;
+  for (const auto& T_world_imu : oracle_poses(manager_->tiles())) {
+    for (const int max_submaps : {1, 2, 5}) {
+      MapFactorParams params;
+      params.min_overlap = 0.0;
+      params.search_radius = 100.0;
+      params.max_submaps = max_submaps;
+      const auto warmup = ids_of(select_warmup_tiles(*manager_, T_world_imu, params.search_radius, params.max_submaps));
+      for (const int id : ids_of(select_map_tiles(*manager_, *frame_, T_world_imu, params))) {
+        EXPECT_NE(std::find(warmup.begin(), warmup.end(), id), warmup.end()) << id;
+        selected++;
+      }
+    }
+  }
+  EXPECT_GT(selected, 0u);  // Not vacuous
 }
 
 TEST_F(MapFactorTest, TilesWithoutBoundsGiveTheSameResults) {

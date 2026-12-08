@@ -46,6 +46,7 @@ OdometryEstimationLocalizationGPUParams::OdometryEstimationLocalizationGPUParams
   map_gpu_max_tiles = config.param<int>(section, "map_gpu_max_tiles", 32);
   map_gpu_memory_budget_mb = config.param<double>(section, "map_gpu_memory_budget_mb", 1024.0);
   map_gpu_prefetch = config.param<bool>(section, "map_gpu_prefetch", true);
+  map_gpu_warmup = config.param<bool>(section, "map_gpu_warmup", true);
   map_gpu_prefetch_lookahead = config.param<double>(section, "map_gpu_prefetch_lookahead", 1.0);
   map_gpu_prefetch_max_tiles = config.param<int>(section, "map_gpu_prefetch_max_tiles", 10);
 
@@ -160,6 +161,39 @@ OdometryEstimationLocalizationGPU::OdometryEstimationLocalizationGPU(const Param
   } else {
     cudaGetLastError();  // Informational only
   }
+
+  warm_up_tiles();
+}
+
+void OdometryEstimationLocalizationGPU::warm_up_tiles() {
+  const auto& p = gpu_params();
+  if (!p.map_gpu_warmup) {
+    return;
+  }
+  if (p.estimate_init_state) {
+    spdlog::debug("GPU warm-up skipped: the module waits for an initial pose");
+    return;
+  }
+
+  // The row of the warm-up (frame_id -1) comes before frame 0: its total is the warm-up time, its counters the tiles.
+  const auto begin = GpuFrameTrace::Clock::now();
+  if (trace_) {
+    trace_->begin_frame(trace_counters());
+  }
+  std::vector<MapTile::ConstPtr> tiles;
+  {
+    GpuFrameTrace::Scope scope(trace_.get(), GpuFrameTrace::Section::SELECT);
+    tiles = select_warmup_tiles(*map(), p.init_T_world_imu, p.map_factors.search_radius, p.map_factors.max_submaps);
+  }
+  {
+    GpuFrameTrace::Scope scope(trace_.get(), GpuFrameTrace::Section::ACQUIRE);
+    tile_cache_->acquire(tiles);
+  }
+  const double total_ms = std::chrono::duration<double, std::milli>(GpuFrameTrace::Clock::now() - begin).count();
+  if (trace_) {
+    trace_->end_frame(-1, total_ms, trace_counters());
+  }
+  spdlog::info("GPU warm-up: {} tiles in {:.1f} ms", tiles.size(), total_ms);
 }
 
 OdometryEstimationLocalizationGPU::~OdometryEstimationLocalizationGPU() {

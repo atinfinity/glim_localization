@@ -29,4 +29,14 @@ std::vector<MapTile::ConstPtr> select_prefetch_tiles(
   const Eigen::Vector3d& v_world_imu,
   const TilePrefetchParams& params);
 
+/// The tiles the map factors are likely to need for the first frame at a known pose: the `max_submaps` tiles that
+/// `MapManager::query` returns at the pose (bounding box within `search_radius`, nearest box first). This is the
+/// candidate set of `select_map_tiles` before its overlap filter, which needs the scan. It equals
+/// `select_prefetch_tiles` for a standing pose (no path), with `max_tiles` = `max_submaps`. CPU only.
+std::vector<MapTile::ConstPtr> select_warmup_tiles(
+  const MapManager& map,
+  const Eigen::Isometry3d& T_world_imu,
+  double search_radius,
+  int max_submaps);
+
 }  // namespace glim_localization

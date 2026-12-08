@@ -64,4 +64,17 @@ std::vector<MapTile::ConstPtr> select_prefetch_tiles(
   return candidates;
 }
 
+std::vector<MapTile::ConstPtr> select_warmup_tiles(
+  const MapManager& map,
+  const Eigen::Isometry3d& T_world_imu,
+  double search_radius,
+  int max_submaps) {
+  TilePrefetchParams params;
+  params.search_radius = search_radius;
+  params.max_submaps = max_submaps;
+  params.lookahead = 0.0;
+  params.max_tiles = max_submaps;
+  return select_prefetch_tiles(map, T_world_imu, Eigen::Vector3d::Zero(), params);
+}
+
 }  // namespace glim_localization
