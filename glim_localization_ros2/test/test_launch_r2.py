@@ -86,6 +86,12 @@ class TestLaunchR2Shutdown(unittest.TestCase):
         self.assertGreater(len(rows), 10)
         posed = [r for r in rows if r['t9_pose_ns']]
         self.assertGreater(len(posed), 10)
+        # Every preprocessed frame has the steps of its preprocessing between t2 and t3 (#324)
+        for r in (r for r in rows if r['t3_pre_ns']):
+            steps = [int(r[k]) for k in (
+                't2_convert_ns', 't3a_begin_ns', 't3b_downsampled_ns', 't3c_filtered_ns',
+                't3_pre_ns')]
+            self.assertEqual(steps, sorted(steps), r)
         for r in posed:
             # Since #325 the pose goes out on the state of the frame, before its status
             marks = [int(r[k]) for k in (

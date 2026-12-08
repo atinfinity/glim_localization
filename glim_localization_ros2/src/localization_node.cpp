@@ -77,6 +77,7 @@
 #include "glim_localization_ros2/map_publisher.hpp"
 #include "glim_localization_ros2/missing_cloud_watch.hpp"
 #include "glim_localization_ros2/points_qos_watch.hpp"
+#include "glim_localization_ros2/preprocess_probe.hpp"
 #include "glim_localization_ros2/receive_times.hpp"
 #include "glim_localization_ros2/stage_trace.hpp"
 #include "glim_localization_ros2/relocalize_report.hpp"
@@ -495,6 +496,10 @@ private:
     stage_trace_written_ = false;
     publisher_params_.stage_trace = stage_trace_;
     if (stage_trace_) {
+      // The steps of the preprocessing (#324): GLIM's callback slots are process-wide and not
+      // thread-safe, so they are registered once, here, before the clouds are subscribed below.
+      // Without the trace nothing is registered
+      PreprocessProbe::install();
       RCLCPP_INFO(get_logger(), "stage trace on: %s", stage_trace_->path().c_str());
     }
     {
@@ -895,10 +900,14 @@ private:
       return;
     }
     // Traced: the same calls, with t2 before and t3 after the preprocessing; t3 is taken before the
-    // frame enters the queue, so the odometry thread never sees a frame without its row
+    // frame enters the queue, so the odometry thread never sees a frame without its row. The
+    // probe's slots of this thread are cleared first, so a step that is not reached stays unset
     stage_trace_->begin(frame_stamp, trace_in_ns, StageTrace::now_ns());
+    PreprocessProbe::reset();
     auto frame = preprocessor_->preprocess(raw_points);
     stage_trace_->preprocessed(frame_stamp, frame->scan_end_time);
+    const PreprocessSteps steps = PreprocessProbe::take();
+    stage_trace_->preprocess_steps(frame_stamp, steps.begin, steps.downsampled, steps.filtered);
     async_odometry_->insert_frame(frame);
   }
 

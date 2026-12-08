@@ -18,7 +18,12 @@ evaluation), t6 = t7 - state_time, S5 = state_time, S5a = processing_time, S5b =
 inlier ratio and the state), S6 = t9 - t7; a row needs t1<=t2<=t3<=t6<=t7<=t9 and
 processing_time <= state_time <= finish_time, and a row without t7 is not counted. The status evaluation after the pose
 (finish_time - state_time) is reported beside the stages, like after-pose publishing t11-t9; neither is part of the
-latency. A session whose traced runs mix the three kinds of stages.csv is void. Join: trace stamp to the recorder's
+latency. A session whose traced runs mix the three kinds of stages.csv is void.
+With the t3a_begin_ns, t3b_downsampled_ns and t3c_filtered_ns columns (#324: the steps of GLIM's preprocessing, from
+its PreprocessCallbacks), S3 splits into S3a = t3a-t2 (copy-in of the points), S3b = t3b-t3a (downsampling),
+S3c = t3c-t3b (distance filter, sort by time, sample) and S3d = t3-t3c (copy-out into the frame and the kNN search);
+a row needs t2<=t3a<=t3b<=t3c<=t3 with every step set, or it is not counted. Without the columns S3 is not split, and
+a session whose traced runs mix stages.csv with and without them is void. Join: trace stamp to the recorder's
 stamp within 1 ms.
 Not checked here (they need other files): compare_methods outcome, load, foreign containers, commits or images, GPU evidence.
 """
@@ -38,6 +43,8 @@ BOUND_STAGES = ("S1", "S4b", "S7")  # the stages the trace only bounds
 BOUND_MAX_SHARE = 0.25
 STAGES = ("S1", "S2", "S3", "S4", "S4a", "S4b", "S5", "S6", "S7")
 SPLIT_STAGES = ("S5a", "S5b")  # S5 = S5a + S5b, only with finish_time_s; shown, not added twice
+PRE_STAGES = ("S3a", "S3b", "S3c", "S3d")  # S3 split by the preprocessing steps (#324); shown, not added twice
+PRE_STEPS = ("t3a_begin_ns", "t3b_downsampled_ns", "t3c_filtered_ns")  # the columns of the steps, t2 < . < t3
 BESIDE = ("after_eval", "after")  # the status evaluation after the pose (t7_state_ns only), after-pose publishing
 TRACE_KINDS = ("plain", "finish_time", "state")  # stages.csv without finish_time_s, with it, with t7_state_ns too
 SUM_STAGES = ("S1", "S2", "S3", "S4a", "S4b", "S5", "S6", "S7")  # S4 = S4a + S4b is shown, not added twice
@@ -104,10 +111,19 @@ def read_trace(path):
                 row["t7"] = optional_int(r.get("t7_state_ns"))
                 st = r.get("state_time_s")
                 row["st_ns"] = round(float(st) * 1e9) if st not in (None, "") else None
+                row.update({k: optional_int(r.get(k)) for k in PRE_STEPS})
                 rows[stamp_ns(r["stamp"])] = row
             except (ValueError, KeyError):
                 continue
     return rows
+
+
+def has_preprocess_steps(path):
+    """Whether the stages.csv has the columns of the preprocessing steps (#324), from its header: a run with the
+    columns and no step set is not one without them (its rows are not counted)."""
+    with open(path) as handle:
+        columns = csv.DictReader(handle).fieldnames or ()
+    return all(k in columns for k in PRE_STEPS)
 
 
 def trace_kind(trace):
@@ -117,9 +133,26 @@ def trace_kind(trace):
     return "finish_time" if any(row.get("ft_ns") is not None for row in trace.values()) else "plain"
 
 
-def stages_of(t0, t10, row, kind="plain"):
+def stages_of(t0, t10, row, kind="plain", steps=False):
     """The stage durations in ns of one scan, or None when the row is not complete and monotone (t1<=t2<=t3<=t6<=t8<=t9;
-    with the state: t1<=t2<=t3<=t6<=t7<=t9 and processing_time <= state_time <= finish_time)."""
+    with the state: t1<=t2<=t3<=t6<=t7<=t9 and processing_time <= state_time <= finish_time; with the preprocessing
+    steps: t2<=t3a<=t3b<=t3c<=t3 too)."""
+    st = whole_stages_of(t0, t10, row, kind)
+    return preprocess_steps_of(st, row) if st is not None and steps else st
+
+
+def preprocess_steps_of(st, row):
+    """st with S3 split into S3a..S3d (#324), or None when a step is unset or out of order."""
+    t2, t3 = row["t2_convert_ns"], row["t3_pre_ns"]
+    a, b, c = (row.get(k) for k in PRE_STEPS)
+    if a is None or b is None or c is None or not t2 <= a <= b <= c <= t3:
+        return None
+    st.update(S3a=a - t2, S3b=b - a, S3c=c - b, S3d=t3 - c)
+    return st
+
+
+def whole_stages_of(t0, t10, row, kind="plain"):
+    """stages_of without the preprocessing steps."""
     if row is None or any(row[k] is None for k in REQUIRED) or row["pt_ns"] is None:
         return None
     if kind == "state":
@@ -200,11 +233,12 @@ def analyse_run(run, traced):
     trace = read_trace(path)
     out["trace_kind"] = trace_kind(trace)
     out["finish_time"] = out["trace_kind"] != "plain"
+    out["preprocess_steps"] = has_preprocess_steps(path)
     keys = sorted(trace)
     counted, closure_bad = [], 0
     for s, t0, t10 in scans:
         key = nearest(keys, s, STAMP_TOL_NS)
-        st = stages_of(t0, t10, trace.get(key), out["trace_kind"]) if key is not None else None
+        st = stages_of(t0, t10, trace.get(key), out["trace_kind"], out["preprocess_steps"]) if key is not None else None
         if st is None:
             continue
         if abs(sum(st[k] for k in SUM_STAGES) - (t10 - t0)) > CLOSURE_NS:
@@ -221,7 +255,7 @@ def analyse_run(run, traced):
     out["counted_mean_latency_ms"] = mean_lat / 1e6 if counted else None
     table = {}
     out["scans_without_t5"] = sum(1 for _, st in counted if st["no_t5"])
-    for name in STAGES + SPLIT_STAGES + BESIDE:
+    for name in STAGES + PRE_STAGES + SPLIT_STAGES + BESIDE:
         v = [st[name] for _, st in counted if st.get(name) is not None]
         if v:
             m = mean(v)
@@ -242,7 +276,7 @@ def analyse_run(run, traced):
 def cell(runs):
     """Per stage over the runs with the trace: median of the per-run means and of the per-run shares, with min..max."""
     out = {}
-    for name in STAGES + SPLIT_STAGES + BESIDE:
+    for name in STAGES + PRE_STAGES + SPLIT_STAGES + BESIDE:
         rows = [r["stages"][name] for r in runs if r["trace"] and r.get("stages", {}).get(name)]
         if not rows:
             continue
@@ -272,10 +306,15 @@ def session_verdict(runs):
     v["same_clouds"] = len({r["clouds_sha"] for r in runs}) <= 1
     # With finish_time_s, S4b no longer holds the status evaluation, and with t7_state_ns S5 and S6 end elsewhere: a cell
     # over two kinds of trace means nothing
-    v["same_trace_columns"] = len({r["trace_kind"] for r in traced if "trace_kind" in r}) <= 1
+    same_kind = len({r["trace_kind"] for r in traced if "trace_kind" in r}) <= 1
+    # With the preprocessing steps a row needs them too, so the counted scans differ: S3 of the two kinds is not one cell
+    same_steps = len({r["preprocess_steps"] for r in traced if "preprocess_steps" in r}) <= 1
+    v["same_trace_columns"] = same_kind and same_steps
     v["void"] = ([f"{r['run']}: {x}" for r in runs for x in r["void"]] + ([] if v["same_clouds"] else ["runs have different clouds"])
-                 + ([] if v["same_trace_columns"] else
-                    ["traced runs mix kinds of stages.csv (without finish_time_s, with it, with t7_state_ns)"]))
+                 + ([] if same_kind else
+                    ["traced runs mix kinds of stages.csv (without finish_time_s, with it, with t7_state_ns)"])
+                 + ([] if same_steps else
+                    ["traced runs mix stages.csv with and without the preprocessing steps (t3a_begin_ns)"]))
     v["accounted_for"] = not v["void"] and all(v[k] is True for k in ("coverage", "closure", "undisturbed", "resolved"))
     v["perturbed"] = v["undisturbed"] is False
     v["cell"] = cell(runs)
@@ -305,7 +344,9 @@ def markdown(runs, v):
                   f"scans without t5 (all of S4 in S4b): {r['scans_without_t5']}.", "",
                   "| Stage | Mean [ms] | Share | Median [ms] | p95 [ms] |", "| --- | --- | --- | --- | --- |"]
             state = r.get("trace_kind") == "state"
-            names = {"S1": "S1 delivery in", "S2": "S2 convert", "S3": "S3 preprocess", "S4": "S4 queue wait",
+            names = {"S1": "S1 delivery in", "S2": "S2 convert", "S3": "S3 preprocess",
+                     "S3a": "- S3a copy-in", "S3b": "- S3b downsampling", "S3c": "- S3c filter, sort, sample",
+                     "S3d": "- S3d copy-out and kNN", "S4": "S4 queue wait",
                      "S4a": "- S4a wait for IMU data", "S4b": "- S4b pickup by the odometry thread",
                      "S5": "S5 odometry up to the state" if state else "S5 odometry",
                      "S5a": "- S5a estimate (processing_time)",
