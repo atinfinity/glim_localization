@@ -50,8 +50,10 @@
 # round; glim must be in it, each name once. glim_gpu is not in the list (SIM_BENCH_GPU). Unset or empty, nothing changes.
 # SIM_BENCH_STAGE_TRACE=<1|alternate> makes the glim methods (glim_gpu too) write their stage trace (bench_run.sh,
 # stages.csv, scripts/stage_breakdown.py): 1 in every run, alternate in the even runs only (run 1 without, run 2 with,
-# ...), so one session gives the traced and untraced runs of the rule of issue 272 in turn. Recorded in host.json
-# ("stage_trace"). Not with maps or offsets. Unset, empty or 0, nothing changes.
+# ...), so one session gives the traced and untraced runs of the rule of issue 272 in turn (6 runs: 3 and 3);
+# alternate needs an even number of runs. A run retried at the end for the load keeps its parity, so the order
+# then no longer alternates. Recorded in host.json ("stage_trace"); the session's benchmark.md mixes traced and
+# untraced glim runs. Not with maps or offsets. Unset, empty or 0, nothing changes.
 # COMPOSE_PROJECT_NAME selects the compose project (its volumes); the default is glim_localization_sim.
 set -euo pipefail
 
@@ -84,9 +86,10 @@ if [[ -n "${offsets}" ]]; then
   offsets="$(python3 "${repo_root}/sim/scripts/bench_init.py" check "${offsets}")" || exit "$?"
 fi
 stage_trace="${SIM_BENCH_STAGE_TRACE:-0}"
-[[ "${stage_trace}" =~ ^(|0|1|alternate)$ ]] \
+[[ "${stage_trace}" =~ ^(0|1|alternate)$ ]] \
   || { echo "sim_benchmark: SIM_BENCH_STAGE_TRACE must be 0, 1 or alternate" >&2; exit 2; }
-[[ -n "${stage_trace}" ]] || stage_trace=0
+[[ "${stage_trace}" != alternate || $((runs % 2)) -eq 0 ]] \
+  || { echo "sim_benchmark: SIM_BENCH_STAGE_TRACE=alternate needs an even number of runs (6 for the rule of issue 272)" >&2; exit 2; }
 [[ "${stage_trace}" == 0 || -z "${maps}${offsets}" ]] \
   || { echo "sim_benchmark: SIM_BENCH_STAGE_TRACE is not for maps or offsets" >&2; exit 2; }
 methods=(glim lidarloc lidarloc_noimu)
