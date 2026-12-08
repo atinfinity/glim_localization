@@ -8,8 +8,9 @@
 // glim_rosbag.
 //
 // EstimateBridge adapts glim::EstimationFrame (via OdometryEstimationCallbacks) to FrameEstimate
-// and drives LocalizationPublisher. A frame is published together with its status
-// (LocalizationCallbacks::on_status), so a LOST frame gives no ~/pose. It subscribes to
+// and drives LocalizationPublisher. A frame is published in its state
+// (LocalizationCallbacks::on_frame_state, before its status), so a LOST frame gives no ~/pose.
+// It subscribes to
 // /initialpose and forwards it to the odometry with LocalizationCallbacks::request_reset, and
 // publishes the map that the odometry module loaded on ~/map (latched). With wheel_odom_topic set,
 // it feeds nav_msgs/Odometry twists to the odometry (LocalizationCallbacks::insert_wheel_odom).

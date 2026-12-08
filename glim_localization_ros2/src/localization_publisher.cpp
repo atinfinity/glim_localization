@@ -574,6 +574,46 @@ void LocalizationPublisher::publish_tf(
   }
 }
 
+void LocalizationPublisher::on_frame_state(const glim_localization::LocalizationFrameState & state)
+{
+  if (state.frame_id < 0 || !std::isfinite(state.stamp)) {
+    return;
+  }
+  // The state of the frame reaches the publisher (the estimate and the inlier ratio are done): t7
+  if (params_.stage_trace) {
+    params_.stage_trace->state(state.stamp, state.processing_time, state.state_time);
+  }
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  published_.reset();
+  if (!pending_ || pending_->stamp != state.stamp) {
+    return;
+  }
+  const FrameEstimate frame = *pending_;
+  pending_.reset();
+  if (frame.frame_id >= 0 && frame.frame_id != state.frame_id) {
+    // The state of another frame at the same stamp: it is not this frame's
+    ++unpaired_frames_;
+    return;
+  }
+  publish_frame(frame, to_message_state(state.state));
+  Published published;
+  published.stamp = frame.stamp;
+  published.frame_id = state.frame_id;
+  // The node clock now minus the node clock at the receipt of the frame's cloud: one clock, so the
+  // age does not depend on the header stamps. A sim clock that reads 0 has no time yet, and a
+  // negative age is a clock that stepped back: no age in either case. The receipt is taken for
+  // every paired frame, so that its entry (and the older ones) are erased
+  const std::optional<int64_t> received =
+    params_.receive_time_ns ? params_.receive_time_ns(state.stamp) : std::nullopt;
+  const int64_t now_ns = clock_->now().nanoseconds();
+  // A reading of 0 is a sim clock before the first /clock, at receipt or now: no age
+  if (received && *received != 0 && now_ns != 0 && now_ns >= *received) {
+    published.pose_age = static_cast<double>(now_ns - *received) * 1e-9;
+  }
+  published_ = published;
+}
+
 void LocalizationPublisher::on_status(const glim_localization::LocalizationStatus & status)
 {
   const bool for_frame = status.frame_id >= 0 && std::isfinite(status.stamp);
@@ -614,7 +654,7 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
   msg.frames_without_gyro = static_cast<int32_t>(std::min<size_t>(
       frames_without_gyro_.load(), std::numeric_limits<int32_t>::max()));
 
-  // The odometry has finished this frame (its processing_time ends here): t8
+  // The odometry has finished the status of this frame (its finish_time ends here): t8
   if (params_.stage_trace && for_frame) {
     params_.stage_trace->status(status.stamp, status.processing_time, status.finish_time);
   }
@@ -645,29 +685,16 @@ void LocalizationPublisher::on_status(const glim_localization::LocalizationStatu
     }
   }
 
-  std::optional<double> paired_stamp;  // set when the frame was published, for t11
-  if (for_frame && pending_ && pending_->stamp == status.stamp) {
-    const FrameEstimate frame = *pending_;
-    pending_.reset();
-    if (frame.frame_id < 0 || frame.frame_id == status.frame_id) {
-      publish_frame(frame, msg.state);
-      paired_stamp = frame.stamp;
-      // The node clock now minus the node clock at the receipt of the frame's cloud: one clock, so
-      // the age does not depend on the header stamps. A sim clock that reads 0 has no time yet, and
-      // a negative age is a clock that stepped back: no age in either case. The receipt is taken
-      // for every paired frame, so that its entry (and the older ones) are erased
-      const std::optional<int64_t> received =
-        params_.receive_time_ns ? params_.receive_time_ns(status.stamp) : std::nullopt;
-      const int64_t now_ns = clock_->now().nanoseconds();
-      // A reading of 0 is a sim clock before the first /clock, at receipt or now: no age
-      if (received && *received != 0 && now_ns != 0 && now_ns >= *received) {
-        msg.pose_age = static_cast<double>(now_ns - *received) * 1e-9;
-      }
-    } else {
-      // The status of another frame at the same stamp: the state is not this frame's
-      ++unpaired_frames_;
-    }
+  // The status of the frame that on_frame_state published: its pose age (taken there), and t11.
+  // Taken once: a later LOST status that repeats the stamp and id of the frame has no age
+  std::optional<double> paired_stamp;
+  if (published_ && for_frame && published_->stamp == status.stamp &&
+    published_->frame_id == status.frame_id)
+  {
+    msg.pose_age = published_->pose_age;
+    paired_stamp = published_->stamp;
   }
+  published_.reset();
   status_pub_->publish(msg);
   publish_diagnostics(msg);
   // t11: the last publish of the frame (pose, odometry, aligned points, TF, status, diagnostics)

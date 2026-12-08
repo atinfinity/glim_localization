@@ -154,28 +154,35 @@ public:
     const LocalizationPublisherParams & params = LocalizationPublisherParams());
   ~LocalizationPublisher();
 
-  /// Store a frame. Nothing is published until on_status gets the status of the same frame (same
-  /// stamp and, if the frame has an id, the same frame id), which carries its state. Frames with a
-  /// non-finite stamp, pose, velocity or angular velocity are dropped. A frame whose stamp is not
-  /// newer than the last accepted one is dropped, unless an external reset came since. A stored
-  /// frame is dropped if a newer frame or a reset status (frame_id < 0) comes before its status.
+  /// Store a frame. Nothing is published until on_frame_state gets the state of the same frame
+  /// (same stamp and, if the frame has an id, the same frame id). Frames with a non-finite stamp,
+  /// pose, velocity or angular velocity are dropped. A frame whose stamp is not newer than the last
+  /// accepted one is dropped, unless an external reset came since. A stored frame is dropped if a
+  /// newer frame or a reset status (frame_id < 0) comes before its state.
   /// @return false if the frame was dropped (non-finite values or a stale stamp), true if stored
   bool on_frame(const FrameEstimate & frame);
 
-  /// Publish ~/status and /diagnostics, and the pending frame if the status is for it (frame_id >=
-  /// 0, the same stamp, and the same frame id unless the frame has none). A status of another
-  /// frame at the same stamp drops the pending frame (counted in unpaired_frames()). A status that
-  /// is not for a frame (frame_id < 0, as emitted when a reset is applied, or LOST when the initial
-  /// pose search then rejects the pose) carries stamp = the reset's min_stamp, which may be 0. It
-  /// is stamped with the last accepted frame stamp, or with the current time if there is none, and
+  /// The state of an estimated frame (LocalizationCallbacks::on_frame_state), which the core hands
+  /// out before the status of the frame (#325). Publishes the pending frame in that state if the
+  /// state is for it (frame_id >= 0, the same stamp, and the same frame id unless the frame has
+  /// none): ~/pose, ~/odometry, ~/aligned_points and TF, and the anchor of the IMU-rate output. A
+  /// state of another frame at the same stamp drops the pending frame (counted in
+  /// unpaired_frames()). pose_age (node clock now minus the node clock at the receipt of the
+  /// frame's point cloud, params.receive_time_ns) is taken here, when the frame is handed to
+  /// publish_frame, whatever is sent in that state (in LOST at most odom->base); it is reported in
+  /// the ~/status of the same frame. It is NaN when there is no receipt, the clock reads 0 or the
+  /// age is negative.
+  void on_frame_state(const glim_localization::LocalizationFrameState & state);
+
+  /// Publish ~/status and /diagnostics. The status of a frame that on_frame_state paired and
+  /// published carries its pose_age; every other status has a NaN pose_age. A status that is not
+  /// for a frame (frame_id < 0, as emitted when a reset is applied, or LOST when the initial pose
+  /// search then rejects the pose) carries stamp = the reset's min_stamp, which may be 0. It is
+  /// stamped with the last accepted frame stamp, or with the current time if there is none, and
   /// never used as a pose time. Such a status drops the pending frame, which is from before the
   /// reset. An external reset re-anchors odom->base at the next frame. A status with
   /// first_pose_wait_drops above 0 is not for a frame either, but keeps its own stamp, that of the
-  /// dropped frame. pose_age (node clock now minus the node clock at the receipt of the frame's
-  /// point cloud, params.receive_time_ns) is set only for a status paired with its frame, when the
-  /// frame is handed to publish_frame, whatever is sent in that state (in LOST at most
-  /// odom->base); otherwise it is NaN, and NaN when there is no receipt, the clock reads 0 or the
-  /// age is negative.
+  /// dropped frame. A status of a frame never publishes a pose: on_frame_state has done that.
   void on_status(const glim_localization::LocalizationStatus & status);
 
   /// Count one frame that was not published for lack of a gyro sample (EstimateBridge calls it in
@@ -186,7 +193,8 @@ public:
   /// Frames for which external odom->base was not available, so no map->odom was published (for
   /// tests and logs)
   size_t tf_lookup_failures() const;
-  /// Frames dropped because a newer frame or a reset status came before their status
+  /// Frames dropped because a newer frame or a reset status came before their state, or the state
+  /// of another frame at their stamp
   size_t unpaired_frames() const;
   /// Frames dropped because their stamp was not newer than the last accepted one
   size_t stale_frames() const;
@@ -236,6 +244,14 @@ private:
   mutable std::mutex mutex_;
   // Pairing and stamp order
   std::optional<FrameEstimate> pending_;
+  /// The frame that on_frame_state published last, until its status takes the pose age
+  struct Published
+  {
+    double stamp = 0.0;
+    int frame_id = -1;
+    double pose_age = std::numeric_limits<double>::quiet_NaN();
+  };
+  std::optional<Published> published_;
   std::optional<double> last_stamp_;  ///< Stamp of the last accepted frame
   bool allow_older_stamp_ = false;    ///< An external reset came since the last accepted frame
   size_t unpaired_frames_ = 0;

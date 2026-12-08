@@ -20,8 +20,9 @@ namespace glim_localization_ros2
 enum class StageMark
 {
   PREPROCESSED,  ///< t3: after the preprocessing, before the frame enters GLIM's queue
+  STATE,         ///< t7: the state of the frame reaches the publisher, before its pose (#325)
   STATUS,        ///< t8: the status of the frame reaches the publisher (the odometry has finished)
-  POSE,          ///< t9: ~/pose has been published
+  POSE,          ///< t9: ~/pose has been published (after t7; since #325 before t8)
   LAST           ///< t11: the last publish of the frame (up to ~/status, /diagnostics) returned
 };
 
@@ -41,6 +42,9 @@ struct StageRow
   double processing_time = -1.0;  ///< [s] from the status; negative when not taken
   /// [s] from the status: processing_time plus the status evaluation; negative when not taken
   double finish_time = -1.0;
+  int64_t t7_state = kUnset;  ///< The state of the frame reached the publisher (#325)
+  /// [s] from the state: processing_time plus the inlier ratio, up to t7; negative when not taken
+  double state_time = -1.0;
 };
 
 /// Opt-in per-frame timestamps of the R2 node (env GLIM_LOCALIZATION_STAGE_TRACE=<csv path>), to
@@ -49,7 +53,7 @@ struct StageRow
 ///
 /// Threads: the node's callback threads write the first marks (begin, preprocessed, on_imu: the
 /// IMU and cloud subscriptions may run on different executor threads), and the odometry thread of
-/// GLIM writes the later ones (status, pose, last). One mutex guards the rows, so a row is
+/// GLIM writes the later ones (state, pose, status, last). One mutex guards the rows, so a row is
 /// consistent whichever thread wrote which mark; nothing is allocated or written to disk on that
 /// path (rows are reserved at construction; the file is written by write(), at stop).
 /// Bounded: past the capacity new frames are counted in dropped() and not traced. ROS-free.
@@ -85,6 +89,8 @@ public:
   void status(double stamp, double processing_time, double finish_time, int64_t ns = now_ns());
   /// The signature before finish_time: a call written for it must not bind its ns to finish_time
   void status(double stamp, double processing_time, int64_t ns) = delete;
+  /// t7 with the processing time and the state time [s] of the state of the frame
+  void state(double stamp, double processing_time, double state_time, int64_t ns = now_ns());
   /// t9 or t11 of the frame
   void mark(double stamp, StageMark which, int64_t ns = now_ns());
 

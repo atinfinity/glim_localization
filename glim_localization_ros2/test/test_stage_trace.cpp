@@ -94,8 +94,9 @@ TEST(StageTrace, OneFrameJoinsTheMarksOfBothThreads) {
   StageTrace trace("unused");
   trace.begin(10.0, 100, 150);
   trace.preprocessed(10.0, 10.1, 400);
+  trace.state(10.0, 0.012, 0.013, 850);
+  trace.mark(10.0, StageMark::POSE, 870);
   trace.status(10.0, 0.012, 0.015, 900);
-  trace.mark(10.0, StageMark::POSE, 950);
   trace.mark(10.0, StageMark::LAST, 990);
   const auto rows = trace.rows();
   ASSERT_EQ(rows.size(), 1u);
@@ -104,11 +105,13 @@ TEST(StageTrace, OneFrameJoinsTheMarksOfBothThreads) {
   EXPECT_EQ(rows[0].t1_in, 100);
   EXPECT_EQ(rows[0].t2_convert, 150);
   EXPECT_EQ(rows[0].t3_pre, 400);
+  EXPECT_EQ(rows[0].t7_state, 850);
   EXPECT_EQ(rows[0].t8_status, 900);
-  EXPECT_EQ(rows[0].t9_pose, 950);
+  EXPECT_EQ(rows[0].t9_pose, 870);
   EXPECT_EQ(rows[0].t11_last, 990);
   EXPECT_DOUBLE_EQ(rows[0].processing_time, 0.012);
   EXPECT_DOUBLE_EQ(rows[0].finish_time, 0.015);
+  EXPECT_DOUBLE_EQ(rows[0].state_time, 0.013);
   EXPECT_EQ(rows[0].t5_imu, StageRow::kUnset) << "no IMU sample yet";
 }
 
@@ -188,6 +191,7 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   StageTrace trace(path);
   trace.begin(10.5, 100, 150);
   trace.preprocessed(10.5, 10.6, 400);
+  trace.state(10.5, 0.02, 0.021, 850);
   trace.status(10.5, 0.02, 0.025, 900);
   trace.mark(10.5, StageMark::POSE, 950);  // no t11, no t5
   std::string error;
@@ -198,8 +202,11 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   ASSERT_TRUE(std::getline(in, line));
   EXPECT_EQ(line, StageTrace::header());
   const auto columns = split(line);
-  ASSERT_EQ(columns.size(), 11u);
+  ASSERT_EQ(columns.size(), 13u);
   EXPECT_EQ(columns[10], "finish_time_s");
+  // Appended (#325), so that a reader of the first eleven columns is unchanged
+  EXPECT_EQ(columns[11], "t7_state_ns");
+  EXPECT_EQ(columns[12], "state_time_s");
   ASSERT_TRUE(std::getline(in, line));
   const auto f = split(line);
   ASSERT_EQ(f.size(), columns.size());
@@ -214,7 +221,26 @@ TEST(StageTrace, CsvHasTheHeaderAndEmptyFieldsForUnsetMarks) {
   EXPECT_EQ(f[8], "") << "t11";
   EXPECT_DOUBLE_EQ(std::stod(f[9]), 0.02);
   EXPECT_DOUBLE_EQ(std::stod(f[10]), 0.025);
+  EXPECT_EQ(f[11], "850");
+  EXPECT_DOUBLE_EQ(std::stod(f[12]), 0.021);
   EXPECT_FALSE(std::getline(in, line)) << "one row, one line";
+  std::filesystem::remove(path);
+}
+
+TEST(StageTrace, CsvLeavesTheStateFieldsEmptyWithoutAState) {
+  const std::string path = temp_path("no_state.csv");
+  StageTrace trace(path);
+  trace.begin(1.0, 100, 150);
+  trace.status(1.0, 0.02, 0.025, 900);
+  ASSERT_TRUE(trace.write());
+  std::ifstream in(path);
+  std::string line;
+  ASSERT_TRUE(std::getline(in, line));
+  ASSERT_TRUE(std::getline(in, line));
+  const auto f = split(line);
+  ASSERT_EQ(f.size(), 13u);
+  EXPECT_EQ(f[11], "") << "t7";
+  EXPECT_EQ(f[12], "") << "state_time";
   std::filesystem::remove(path);
 }
 
@@ -241,8 +267,10 @@ TEST(StageTrace, TwoThreadsJoinEveryRow) {
           std::this_thread::yield();
         }
         const double stamp = 1.0 + 0.1 * k;
-        trace.status(stamp, 0.01, 0.011, StageTrace::now_ns());
+        // The order of the odometry thread since #325: state, pose, status, last
+        trace.state(stamp, 0.01, 0.0105);
         trace.mark(stamp, StageMark::POSE);
+        trace.status(stamp, 0.01, 0.011, StageTrace::now_ns());
         trace.mark(stamp, StageMark::LAST);
         done.store(k + 1, std::memory_order_release);
       }
@@ -279,10 +307,12 @@ TEST(StageTrace, TwoThreadsJoinEveryRow) {
     ASSERT_NE(row.t5_imu, StageRow::kUnset) << row.stamp;
     ASSERT_LE(row.t1_in, row.t2_convert) << row.stamp;
     ASSERT_LE(row.t2_convert, row.t3_pre) << row.stamp;
-    ASSERT_LE(row.t3_pre, row.t8_status) << row.stamp;
-    ASSERT_LE(row.t8_status, row.t9_pose) << row.stamp;
-    ASSERT_LE(row.t9_pose, row.t11_last) << row.stamp;
+    ASSERT_LE(row.t3_pre, row.t7_state) << row.stamp;
+    ASSERT_LE(row.t7_state, row.t9_pose) << row.stamp;
+    ASSERT_LE(row.t9_pose, row.t8_status) << row.stamp;
+    ASSERT_LE(row.t8_status, row.t11_last) << row.stamp;
     EXPECT_DOUBLE_EQ(row.processing_time, 0.01);
+    EXPECT_DOUBLE_EQ(row.state_time, 0.0105);
     EXPECT_DOUBLE_EQ(row.finish_time, 0.011);
   }
 }
