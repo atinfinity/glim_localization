@@ -323,7 +323,7 @@ copy the new hash:
    header or generated config header, or a library with different exported symbols, needs a decision
    (and a progress entry) before the pin moves.
 4. Update the build argument the message names in every Dockerfile that declares it (`docker/Dockerfile`,
-   `docker/Dockerfile.cuda` and `docker/Dockerfile.jetson`; `GTSAM_POINTS_CUDA_SHA256_AMD64` is only in the CUDA one; the shared arguments must be equal; `scripts/tests/test_dockerfile_cuda.py` checks it) and the
+   `docker/Dockerfile.cuda` and `docker/Dockerfile.jetson`; `GTSAM_POINTS_CUDA_SHA256_AMD64` is only in the CUDA one; the shared arguments must be equal; `scripts/tests/test_dockerfile_cuda.py` and `scripts/tests/test_dockerfile_jetson.py` check it) and the
    table above, and record the comparison on this page.
 
 **A new package version.** Change `GTSAM_VERSION` or `GTSAM_POINTS_VERSION` (all three Dockerfiles, plus `GTSAM_POINTS_COMMIT` in the Jetson one, and

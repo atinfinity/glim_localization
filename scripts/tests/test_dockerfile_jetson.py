@@ -82,6 +82,9 @@ def test_jetson_dockerfile_builds_with_cuda_for_orin_only():
     assert JETSON.count("-DBUILD_WITH_CUDA=ON") == 3
     assert JETSON.count('"-DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCHITECTURES}"') == 3
     assert args(JETSON)["CUDA_ARCHITECTURES"] == "87"
+    # CPU options of gtsam_points as in the PPA build: OpenMP on (its default), TBB and -march=native off.
+    assert "-DBUILD_WITH_MARCH_NATIVE=OFF -DBUILD_WITH_TBB=OFF" in JETSON
+    assert "BUILD_WITH_TBB=ON" not in JETSON and "BUILD_WITH_OPENMP=OFF" not in JETSON
     assert "native" not in "\n".join(instructions(JETSON)).replace("MARCH_NATIVE", "")
     assert "-DBUILD_WITH_MARCH_NATIVE=OFF" in JETSON
     for name in ("GLIM_LOC_BUILD_WITH_CUDA=ON", "GLIM_LOC_CUDA_VERSION=${CUDA_VERSION}",

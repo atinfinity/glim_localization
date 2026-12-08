@@ -139,8 +139,9 @@ RUN if [ "$(dpkg --print-architecture)" != arm64 ]; then \
     && rm -rf /var/lib/apt/lists/*
 
 # JETSON: gtsam_points from source (CPU options as in the PPA build: OpenMP on, TBB and -march=native off),
-# with CUDA for the Orin GPU, installed under /usr/local where GLIM finds it. Nothing of it is a deb, so
-# check_deps.sh reads the version from the installed config header. Its own layer, so that the GLIM
+# with CUDA for the Orin GPU, installed under /usr/local where GLIM finds it. Nothing of it is a deb;
+# scripts/check_deps.sh learns to check a source build (GLIM_LOC_GTSAM_POINTS_FROM_SOURCE) when the
+# service that runs this image is added, and fails on it until then. Its own layer, so that the GLIM
 # build below does not rebuild it. JOBS=2 if nvcc runs out of memory.
 RUN git clone https://github.com/koide3/gtsam_points.git /opt/gtsam_points_src \
     && cd /opt/gtsam_points_src \
