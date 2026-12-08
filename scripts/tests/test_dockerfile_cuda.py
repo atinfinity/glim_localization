@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CPU = (ROOT / "docker" / "Dockerfile").read_text()
 CUDA = (ROOT / "docker" / "Dockerfile.cuda").read_text()
+JETSON = (ROOT / "docker" / "Dockerfile.jetson").read_text()
 
 # Pins that both images and scripts/check_deps.sh share.
 SHARED_ARGS = (
@@ -38,8 +39,8 @@ def test_shared_pins_are_equal():
 
 def test_both_images_pin_the_same_base_by_digest():
     sim = (ROOT / "docker" / "sim" / "Dockerfile").read_text()
-    bases = [re.findall(r"^FROM (\S+)", text, re.M) for text in (CPU, CUDA, sim)]
-    assert bases[0] == bases[1] == bases[2], bases
+    bases = [re.findall(r"^FROM (\S+)", text, re.M) for text in (CPU, CUDA, JETSON, sim)]
+    assert bases[0] == bases[1] == bases[2] == bases[3], bases
     assert len(bases[0]) == 1 and re.fullmatch(r"ros:jazzy-ros-base@sha256:[0-9a-f]{64}", bases[0][0]), bases
 
 
