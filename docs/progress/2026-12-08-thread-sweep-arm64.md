@@ -26,7 +26,7 @@
 
   | Cell | S [ms] | R(S2) odometry med / p95 | O4 | O8 | P4 | P8 |
   |---|---|---|---|---|---|---|
-  | room CPU quiet | 6.36 (preprocess 3.24) | **0.956** / 0.964 | not resolved (0.640) | not resolved (0.780) | 0.671 **gain** | 0.565 **gain** |
+  | room CPU quiet | 6.36 (preprocess 3.24) | **0.956** / 0.964 | not resolved (0.640) | not resolved (0.780) | 0.670 **gain** | 0.565 **gain** |
   | synthetic CPU quiet | 6.15 | 0.997 / 1.012 | 0.603 gain | 0.832, p95 1.288 **regression** | 0.653 gain | 0.584 gain |
   | room CPU loaded | 37.87 | 1.025 / 1.028 | 1.095 **regression** | 1.624 **regression** | 1.164 **regression** | 1.278 **regression** |
   | synthetic CPU loaded | 40.23 | **1.032** / 0.984 | not resolved (1.126) | not resolved (1.941) | 1.050 regression (p95 n/j) | 1.576 regression (p95 n/j) |
@@ -41,18 +41,18 @@
   - **`odometry_estimation.num_threads`: keep 2 on arm64.**
     - O4 and O8 are not judged in the quiet room CPU cell (noise 0.956), so neither gains there.
     - Both regress in the loaded room CPU cell (1.095 and 1.624), and O8 also regresses at p95 in the quiet synthetic cell.
-  - **`preprocess.num_threads`: keep 2 on arm64.** P4 and P8 gain in the quiet room CPU cell (0.671 and 0.565), but both regress in both loaded cells.
+  - **`preprocess.num_threads`: keep 2 on arm64.** P4 and P8 gain in the quiet room CPU cell (0.670 and 0.565), but both regress in both loaded cells.
   - With the amd64 verdict (keep 2 for both keys), **no default changes**.
 - **Predictions**:
-  - **CPU quiet, room**: O4 and O8 gain, P4 and P8 gain. P4 and P8: confirmed. O4 and O8: not judged (noise), although their R are 0.640 and 0.780.
-  - **"O8 gains less over O4 than on amd64"**: confirmed, and more strongly than predicted. O8 is slower than O4 on both data sets (room 0.780 against 0.640, synthetic 0.832 against 0.603), and its p95 is above S (1.265 and 1.288).
-  - **CPU quiet, synthetic about the same R as the room**: confirmed for O4 (0.603 against 0.640), P4 and P8. Not predicted: the p95 regression of O8.
+  - **CPU quiet, room**: O4 and O8 gain, P4 and P8 gain. P4 and P8: confirmed. O4 and O8: not judged (noise), so open.
+  - **"O8 gains less over O4 than on amd64"**: confirmed on the synthetic cell, the judged one, and more strongly than predicted: O8 is slower than O4 (0.832 against 0.603), and its p95 regresses (1.288). The unjudged room R point the same way (0.780 against 0.640, p95 1.265).
+  - **CPU quiet, synthetic about the same R as the room**: confirmed for P4 and P8 (0.653 and 0.584 against 0.670 and 0.565). For the O arms the room is not judged. Not predicted: the p95 regression of O8.
   - **CPU loaded, every O and P arm regresses on both data sets**: confirmed on the room. On the synthetic data P4 and P8 regress, and O4 and O8 are not judged (noise 1.032), with R of 1.126 and 1.941.
-  - **O8 and P8 regress more than O4 and P4 under load**: confirmed in every loaded comparison.
+  - **O8 and P8 regress more than O4 and P4 under load**: confirmed in every judged loaded comparison (room O and P, synthetic P).
   - **Keep 2 for both keys on arm64**: confirmed.
 - **Observations**:
   - On the M3, 8 odometry threads are slower than 4 even on a quiet host, and the p95 of O8 is above that of 2 threads. The likely cause is the 4 efficiency cores, but this session does not test it.
-  - Under full CPU load the cost of more threads is smaller than on amd64 (room O8 1.62 against 5.75), but it is still a regression for every arm.
+  - Under full CPU load the cost of more threads is smaller than on amd64 (room O8 1.62 against 5.75), but it is still a regression for every judged arm.
   - A host with some idle cores lies between the quiet and the loaded cells, and neither leg measures it.
 - **Out of scope**: the same as the amd64 leg (no node, no dense real data, no load other than CPU-bound loops). Nothing here describes other arm64 hosts, such as the Jetson, or the GPU module on arm64.
 - **Open**: none for item 1. Item 2 was done on 2026-12-07 ([entry](2026-12-07-os1-128-replay-remeasured.md)).
