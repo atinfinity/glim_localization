@@ -256,6 +256,12 @@ and the load before and after it. Run scripts/local_map_measure.sh <subcommand> 
   fi
   local what="${1:-}"
   shift || true
+  # On a native Linux host the container user (root) owns what the run writes, and the host driver could not write
+  # host_check.json next to it: on_exit hands the output root back to the owner of the repository (on the Mac, Docker
+  # Desktop keeps the host owner and the chown changes nothing)
+  if ! ((print_only)) && ((EUID == 0)); then
+    hand_back=1
+  fi
   case "${what}" in
     map) map_build "$1" ;;
     harness) ros_env; harness_run "$1" "$2" "${root}/$3" ;;
@@ -422,7 +428,10 @@ viewer_pid="" bg_pid="" node_pid="" launch_pid=""
 on_exit() {  # a failed run stops what it started, each by pid: the viewer, the node (or the children of the launch), the launch
   [[ -z "${viewer_pid}" ]] || kill -TERM "${viewer_pid}" 2> /dev/null || true
   stop_node || echo "local_map_measure: the node did not end within 30 s after TERM and was killed" >&2
+  # After the processes are stopped, so that nothing they write on TERM stays root's (one EXIT trap only: this one)
+  ((hand_back == 0)) || chown -R "$(stat -c %u:%g "${repo_root}")" "${root}" 2> /dev/null || true
 }
+hand_back=0
 trap on_exit EXIT
 case "${1:-}" in
   --print)
