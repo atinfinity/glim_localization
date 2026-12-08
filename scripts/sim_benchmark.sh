@@ -48,6 +48,12 @@
 # SIM_BENCH_METHODS=<method,method> replaces the methods glim,lidarloc,lidarloc_noimu (in this order) by a comma list of
 # glim, glim_m2, glim_r, glim_k (the scan loss arms of bench_run.sh), lidarloc and lidarloc_noimu, in the order of every
 # round; glim must be in it, each name once. glim_gpu is not in the list (SIM_BENCH_GPU). Unset or empty, nothing changes.
+# SIM_BENCH_STAGE_TRACE=<1|alternate> makes the glim methods (glim_gpu too) write their stage trace (bench_run.sh,
+# stages.csv, scripts/stage_breakdown.py): 1 in every run, alternate in the even runs only (run 1 without, run 2 with,
+# ...), so one session gives the traced and untraced runs of the rule of issue 272 in turn (6 runs: 3 and 3);
+# alternate needs an even number of runs. A run retried at the end for the load keeps its parity, so the order
+# then no longer alternates. Recorded in host.json ("stage_trace"); the session's benchmark.md mixes traced and
+# untraced glim runs. Not with maps or offsets. Unset, empty or 0, nothing changes.
 # COMPOSE_PROJECT_NAME selects the compose project (its volumes); the default is glim_localization_sim.
 set -euo pipefail
 
@@ -79,6 +85,13 @@ if [[ -n "${offsets}" ]]; then
   [[ -z "${maps}" ]] || { echo "sim_benchmark: SIM_BENCH_INIT_OFFSETS is not for changed or prepared maps" >&2; exit 2; }
   offsets="$(python3 "${repo_root}/sim/scripts/bench_init.py" check "${offsets}")" || exit "$?"
 fi
+stage_trace="${SIM_BENCH_STAGE_TRACE:-0}"
+[[ "${stage_trace}" =~ ^(0|1|alternate)$ ]] \
+  || { echo "sim_benchmark: SIM_BENCH_STAGE_TRACE must be 0, 1 or alternate" >&2; exit 2; }
+[[ "${stage_trace}" != alternate || $((runs % 2)) -eq 0 ]] \
+  || { echo "sim_benchmark: SIM_BENCH_STAGE_TRACE=alternate needs an even number of runs (6 for the rule of issue 272)" >&2; exit 2; }
+[[ "${stage_trace}" == 0 || -z "${maps}${offsets}" ]] \
+  || { echo "sim_benchmark: SIM_BENCH_STAGE_TRACE is not for maps or offsets" >&2; exit 2; }
 methods=(glim lidarloc lidarloc_noimu)
 if [[ -n "${SIM_BENCH_METHODS:-}" ]]; then
   [[ "${SIM_BENCH_METHODS}" =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] \
@@ -182,12 +195,12 @@ dirty=false
 python3 - "$(nproc)" "$(LC_ALL=C lscpu | sed -n 's/^Model name: *//p' | head -n 1)" \
   "${dev_image}" "$(image_id "${dev_image}")" "$(packages "${dev_image}")" \
   "${baseline_image}" "$(image_id "${baseline_image}")" "$(packages "${baseline_image}")" \
-  "$(git -C "${repo_root}" rev-parse HEAD)" "${dirty}" "${runs}" "${methods[*]}" "${maps}" "${load_limit}" "${load_wait}" "${expected_containers}" "${offsets}" <<'PY' \
+  "$(git -C "${repo_root}" rev-parse HEAD)" "${dirty}" "${runs}" "${methods[*]}" "${maps}" "${load_limit}" "${load_wait}" "${expected_containers}" "${offsets}" "${stage_trace}" <<'PY' \
   | run sim bash -c 'cat > "$1/bench/host.json"' _ "${out}"
 import json
 import sys
 (nproc, cpu, dev, dev_id, dev_pkgs, base, base_id, base_pkgs, commit, dirty, runs, methods, variants,
- load_limit, load_wait, expected, offsets) = sys.argv[1:]
+ load_limit, load_wait, expected, offsets, stage_trace) = sys.argv[1:]
 def packages(lines):
     return dict(line.split(" ", 1) for line in lines.splitlines() if " " in line)
 host = {"cpu": cpu, "nproc": int(nproc), "images": {dev: dev_id, base: base_id},
@@ -199,6 +212,8 @@ if variants:
     host["variants"] = variants.split(",")
 if offsets:
     host["init_offsets"] = offsets.split(",")
+if stage_trace != "0":
+    host["stage_trace"] = stage_trace
 print(json.dumps(host, indent=2))
 PY
 if [[ "${gpu}" == 1 ]]; then
@@ -251,12 +266,15 @@ run_method() {  # <method> <run> [variant, or the initial offset]
   shift 2
   [[ -z "${offsets}" ]] || set -- --init-offset "${variant}"
   [[ "${prepared}" -eq 0 ]] || set -- "$@" --gt "${out}/bench/maps/${variant}/traj_gt.txt"
+  local trace=()  # bench_run.sh reads it for the glim methods only
+  [[ "${stage_trace}" != 1 && ! ( "${stage_trace}" == alternate && $((k % 2)) -eq 0 ) ]] \
+    || trace=(-e SIM_BENCH_STAGE_TRACE=1)
   if [[ "${method}" == glim_gpu ]]; then
     failure="nothing was run"
     gpu_idle || return 1
-    run "${local_ros[@]}" loc-cuda sim/scripts/bench_run.sh "${out}" glim_gpu "${k}" "$@" || rc=$?
+    run "${local_ros[@]}" "${trace[@]}" loc-cuda sim/scripts/bench_run.sh "${out}" glim_gpu "${k}" "$@" || rc=$?
   elif [[ "${method}" == glim* ]]; then  # glim and the arms of SIM_BENCH_METHODS
-    run "${local_ros[@]}" loc sim/scripts/bench_run.sh "${out}" "${method}" "${k}" "$@" || rc=$?
+    run "${local_ros[@]}" "${trace[@]}" loc sim/scripts/bench_run.sh "${out}" "${method}" "${k}" "$@" || rc=$?
   else
     run baseline sim/scripts/bench_run.sh "${out}" "${method}" "${k}" "$@" || rc=$?
   fi
