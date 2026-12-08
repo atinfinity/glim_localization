@@ -60,22 +60,24 @@ TEST(GpuFrameTrace, WritesHeaderAndOneRowPerFrameAtDestruction) {
     c.uploads = 10;
     c.misses = 4;
     trace->begin_frame(c);
-    {
-      GpuFrameTrace::Scope scope(trace.get(), GpuFrameTrace::Section::CLONE);
-    }
-    trace->add(GpuFrameTrace::Section::ACQUIRE, 2.5);
-    c.uploads = 15;
+    // Every section and counter has its own value, so a swap of two columns changes the row
+    trace->add(GpuFrameTrace::Section::CLONE, 1.25);
+    trace->add(GpuFrameTrace::Section::SELECT, 2.5);
+    trace->add(GpuFrameTrace::Section::ACQUIRE, 3.75);
+    trace->add(GpuFrameTrace::Section::FACTORS, 5.0);
+    trace->add(GpuFrameTrace::Section::QUALITY, 6.25);
+    c.uploads = 17;
     c.misses = 9;
-    c.prefetch_waits = 1;
+    c.prefetch_waits = 3;
     trace->end_frame(7, 12.5, c);
 
     // The second frame's counters are deltas again, and its sections start from zero
     trace->begin_frame(c);
     trace->end_frame(8, 3.0, c);
     ASSERT_EQ(trace->rows().size(), 2u);
-    EXPECT_EQ(trace->rows()[0].counters.uploads, 5u);
+    EXPECT_EQ(trace->rows()[0].counters.uploads, 7u);
     EXPECT_EQ(trace->rows()[0].counters.misses, 5u);
-    EXPECT_EQ(trace->rows()[0].counters.prefetch_waits, 1u);
+    EXPECT_EQ(trace->rows()[0].counters.prefetch_waits, 3u);
     EXPECT_DOUBLE_EQ(trace->rows()[1].acquire_ms, 0.0);
     EXPECT_EQ(trace->rows()[1].counters.uploads, 0u);
   }
@@ -85,14 +87,42 @@ TEST(GpuFrameTrace, WritesHeaderAndOneRowPerFrameAtDestruction) {
   ASSERT_EQ(lines.size(), 3u);
   EXPECT_EQ(lines[0], GpuFrameTrace::header());
   EXPECT_EQ(lines[0], "frame_id,t_total_ms,t_clone_ms,t_select_ms,t_acquire_ms,t_factors_ms,t_quality_ms,uploads,misses,prefetch_waits");
-  EXPECT_EQ(lines[1].rfind("7,12.5000,", 0), 0u) << lines[1];
-  EXPECT_NE(lines[1].find(",2.5000,0.0000,0.0000,5,5,1"), std::string::npos) << lines[1];
-  EXPECT_EQ(lines[2].rfind("8,3.0000,", 0), 0u) << lines[2];
+  EXPECT_EQ(lines[1], "7,12.5000,1.2500,2.5000,3.7500,5.0000,6.2500,7,5,3");
+  EXPECT_EQ(lines[2], "8,3.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0,0,0");
   fs::remove_all(dir);
 }
 
 TEST(GpuFrameTrace, NullTraceScopeDoesNothing) {
   GpuFrameTrace::Scope scope(nullptr, GpuFrameTrace::Section::QUALITY);
+}
+
+TEST(GpuFrameTrace, ScopeAddsItsTimeToItsSection) {
+  GpuFrameTrace trace("unused.csv");
+  trace.begin_frame({});
+  {
+    GpuFrameTrace::Scope scope(&trace, GpuFrameTrace::Section::CLONE);
+  }
+  trace.end_frame(0, 1.0, {});
+  ASSERT_EQ(trace.rows().size(), 1u);
+  EXPECT_GE(trace.rows()[0].clone_ms, 0.0);
+  EXPECT_DOUBLE_EQ(trace.rows()[0].select_ms, 0.0);
+  EXPECT_DOUBLE_EQ(trace.rows()[0].factors_ms, 0.0);
+}
+
+TEST(GpuFrameTrace, RowsStopAtTheLimitAndTheRestIsCounted) {
+  const fs::path dir = temp_dir();
+  {
+    auto trace = GpuFrameTrace::from_value((dir / "limit.csv").c_str());
+    ASSERT_NE(trace, nullptr);
+    for (size_t i = 0; i < GpuFrameTrace::kMaxRows + 2; i++) {
+      trace->begin_frame({});
+      trace->end_frame(static_cast<int64_t>(i), 1.0, {});
+    }
+    EXPECT_EQ(trace->rows().size(), GpuFrameTrace::kMaxRows);
+    EXPECT_EQ(trace->dropped(), 2u);
+    EXPECT_EQ(trace->rows().back().frame_id, static_cast<int64_t>(GpuFrameTrace::kMaxRows) - 1);
+  }
+  fs::remove_all(dir);
 }
 
 TEST(GpuFrameTrace, BadPathWarnsAndGivesNoTraceInsteadOfThrowing) {

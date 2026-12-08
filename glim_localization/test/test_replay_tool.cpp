@@ -140,7 +140,9 @@ TEST_F(ReplayToolTest, RunsAndWritesOutputs) {
   EXPECT_EQ(summary.at("num_poses"), 31);
   EXPECT_TRUE(summary.contains("map_load_seconds"));
   ASSERT_TRUE(summary.contains("odometry_setup_seconds"));
-  EXPECT_GE(summary.at("odometry_setup_seconds").get<double>(), 0.0);
+  const double setup_seconds = summary.at("odometry_setup_seconds").get<double>();
+  EXPECT_TRUE(std::isfinite(setup_seconds));
+  EXPECT_GE(setup_seconds, 0.0);
 
   const auto args = nlohmann::json::parse(std::ifstream(out_ / "replay_args.json"));
   EXPECT_EQ(args.at("effective").at("init_pose_source"), "cli");
