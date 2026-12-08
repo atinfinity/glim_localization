@@ -22,10 +22,14 @@
   //                    ~/map is built once when the map is loaded and costs 12 bytes per published point (and about
   //                    40 bytes per voxel while building), in the node start (R1) or configure (R2). With 0, a map
   //                    above 10 million points gets a warning. A ~/map above 1 GiB (about 89 million points) is
-  //                    not published (a warning says so)
+  //                    not published (a warning says so). Shipped: 3.0, a coarse overview; the detail is on
+  //                    ~/local_map. The overview grows with the map area: at 3.0 it reaches 5 000 000 bytes at about
+  //                    417 000 points, measured on one synthetic map (#310). For the dense ~/map before #310 set 0.5
+  //                    and publish_local_map false. Without this key the node uses 0.5
   // publish_local_map      : publish the tiles around the pose on ~/local_map (reliable, volatile, depth 1), in the map
-  //                          frame. Off by default. Nothing is built while the topic has no subscriber; a subscriber that
-  //                          joins gets the current cloud. Meant for a viewer that cannot hold the whole ~/map
+  //                          frame. On in the shipped config (#310); off without this key. Nothing is built while the
+  //                          topic has no subscriber; a subscriber that joins gets the current cloud. The detail next to
+  //                          the coarse ~/map overview
   // local_map_radius       : [m, > 0] the whole tiles within this distance of the pose (as the tile selection of the
   //                          odometry; no per-point crop)
   // local_map_voxel        : [m, >= 0] one point (the centroid) per voxel; 0 keeps every point
@@ -82,8 +86,8 @@
     "diagnostics_period": 1.0,
     "pose_age_warn": 0.0,
     "publish_map": true,
-    "map_cloud_voxel": 0.5,
-    "publish_local_map": false,
+    "map_cloud_voxel": 3.0,
+    "publish_local_map": true,
     "local_map_radius": 50.0,
     "local_map_voxel": 0.2,
     "local_map_max_tiles": 32,

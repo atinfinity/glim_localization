@@ -23,12 +23,12 @@ from sensor_msgs.msg import PointCloud2
 MAP_TIMEOUT_S = 60.0  # fails the test; not a success path
 MIN_POSE_RATIO = 0.9  # as in the R1 and R2 tests
 # Points of ~/map for the synthetic fixture map of scripts/test_colcon.sh (5 tiles) at the shipped
-# map_cloud_voxel 0.5: 9245 on arm64, 9246 on amd64. The fixture floor (z = 0) and walls
-# (y = +-5 m) lie on 0.5 m voxel planes with 1 cm noise, so a few points sit within float rounding
-# of a voxel boundary, and the FMA contraction GCC does on aarch64 (not on baseline x86-64) moves
-# one of them across. Hence a band: 1% is far below the change from another voxel size (0.4 m gives
-# about 1.5 times the voxels on these surfaces) or from the raw map, and still catches another map.
-EXPECTED_MAP_POINTS = 9245
+# map_cloud_voxel 3.0: 232 on amd64 (#310; at 0.5 it was 9245 on arm64 and 9246 on amd64). The
+# fixture floor (z = 0) lies on a voxel plane with 1 cm noise, so a point within float rounding of
+# the boundary can move to the neighbouring voxel where GCC contracts to FMA (aarch64, not baseline
+# x86-64). Hence a band: 1% (2 points) is far below the change from another voxel size (2.0 m gives
+# 529 points, 4.0 m 144) or from the raw map, and still catches another map.
+EXPECTED_MAP_POINTS = 232
 MAP_POINTS_TOLERANCE = 0.01
 
 
@@ -67,12 +67,12 @@ def wait_for_latched_map(node, topic, timeout=MAP_TIMEOUT_S):
 
 
 def check_map(test, cloud):
-    """Check the latched ~/map of the fixture map at the shipped map_cloud_voxel (0.5 m)."""
+    """Check the latched ~/map of the fixture map at the shipped map_cloud_voxel (3.0 m)."""
     test.assertEqual(cloud.header.frame_id, 'map')
     test.assertAlmostEqual(
         cloud.width * cloud.height, EXPECTED_MAP_POINTS,
         delta=EXPECTED_MAP_POINTS * MAP_POINTS_TOLERANCE,
-        msg='not the fixture map at map_cloud_voxel 0.5')
+        msg='not the fixture map at map_cloud_voxel 3.0')
     test.assertEqual([f.name for f in cloud.fields], ['x', 'y', 'z'])
     test.assertEqual(len(cloud.data), cloud.row_step * cloud.height)
 
@@ -113,19 +113,19 @@ def check_local_map(test, cloud):
     test.assertEqual(len(cloud.data), cloud.row_step * cloud.height)
 
 
-def r2_launch(use_composition, container_executable=None, local_map=False):
+def r2_launch(use_composition, container_executable=None, local_map=True):
     """
     Include the installed R2 launch file.
 
     With the test config (reliable inputs), the fixture map, /clock and autostart.
     `container_executable`, if given, is passed on (the launch file's default otherwise).
-    `local_map`: set localization_ros.publish_local_map (off in the shipped config).
+    `local_map`: False switches localization_ros.publish_local_map off (on in the shipped config).
     """
     r2_helpers.require_env('GLIM_R1_BAG')
     r2_helpers.require_env('GLIM_R1_DATA')
     arguments = {
         'config_path': r2_helpers.make_config_dir(
-            localization_ros_overrides={'publish_local_map': True} if local_map else None),
+            localization_ros_overrides=None if local_map else {'publish_local_map': False}),
         'map_path': r2_helpers.require_env('GLIM_R1_MAP'),
         'use_sim_time': 'true',
         'autostart': 'true',
