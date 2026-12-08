@@ -32,7 +32,7 @@
     - t2 ≤ begin ≤ downsampled ≤ filtered ≤ t3 on 3 frames;
     - another thread's preprocessing leaves this thread's slots unset;
     - the frame is the same as before `install()`.
-  - `test_launch_r2.py` and `test_launch_r2_component.py`: every preprocessed row of the node's trace has t2 ≤ t3a ≤ t3b ≤ t3c ≤ t3.
+  - `test_launch_r2.py`: every preprocessed row of the node's trace has t2 ≤ t3a ≤ t3b ≤ t3c ≤ t3.
   - The linters: cppcheck, cpplint, cpplint_derived, uncrustify, flake8, pep257, copyright and lint_cmake.
 
   `scripts/tests/test_stage_breakdown.py` (pytest, on the host): 40 passed and 1 skipped (the comparison with `compare_methods.py`, which needs numpy). Five tests are new:
