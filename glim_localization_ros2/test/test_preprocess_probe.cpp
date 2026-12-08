@@ -47,14 +47,11 @@ glim::RawPoints::ConstPtr make_scan()
   return raw;
 }
 
-/// GLIM's preprocessor with the R2 config. One thread for the frames that are compared: with
-/// more, the random grid sampling of gtsam_points does not give the same output twice.
-std::unique_ptr<glim::CloudPreprocessor> make_preprocessor(int num_threads = 0)
+/// GLIM's preprocessor with the R2 config (2 threads). Its random grid sampling gives the same
+/// frame at any thread count with third_party/patches/glim/0001 (#349).
+std::unique_ptr<glim::CloudPreprocessor> make_preprocessor()
 {
   glim::CloudPreprocessorParams params;
-  if (num_threads > 0) {
-    params.num_threads = num_threads;
-  }
   return std::make_unique<glim::CloudPreprocessor>(params);
 }
 
@@ -79,7 +76,7 @@ TEST_F(PreprocessProbeTest, NothingIsRegisteredBeforeInstall) {
   EXPECT_FALSE(static_cast<bool>(glim::PreprocessCallbacks::on_downsampling_finished));
   EXPECT_FALSE(static_cast<bool>(glim::PreprocessCallbacks::on_filtering_finished));
   PreprocessProbe::reset();
-  frame_before_install = make_preprocessor(1)->preprocess(make_scan());
+  frame_before_install = make_preprocessor()->preprocess(make_scan());
   const PreprocessSteps steps = PreprocessProbe::take();
   EXPECT_EQ(steps.begin, StageRow::kUnset);
   EXPECT_EQ(steps.downsampled, StageRow::kUnset);
@@ -133,12 +130,12 @@ TEST_F(PreprocessProbeTest, EachThreadHasItsOwnSlots) {
 }
 
 TEST_F(PreprocessProbeTest, ThePreprocessedFrameIsUnchanged) {
-  // The probe only reads the clock: a fresh single-threaded preprocessor (the same seed of its
-  // sampling) gives the frame it gave before install()
+  // The probe only reads the clock: a fresh preprocessor (the same seed of its sampling, the 2
+  // threads of the R2 config) gives the frame it gave before install()
   ASSERT_TRUE(frame_before_install);
   PreprocessProbe::install();
   const auto a = frame_before_install;
-  const auto b = make_preprocessor(1)->preprocess(make_scan());
+  const auto b = make_preprocessor()->preprocess(make_scan());
   ASSERT_EQ(a->size(), b->size());
   for (size_t i = 0; i < a->size(); ++i) {
     ASSERT_EQ(a->points[i], b->points[i]) << i;
