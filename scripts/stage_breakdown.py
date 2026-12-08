@@ -12,8 +12,14 @@ Stages, all in ns on CLOCK_MONOTONIC: S1 = t1-t0 (signed), S2 = t2-t1, S3 = t3-t
 S4a = clamp(t5-t3, 0, S4), S4b = S4-S4a, S5 = processing_time, S6 = t9-t8, S7 = t10-t9.
 With the finish_time_s column (#325), t6 = t8 - finish_time instead and S5 = finish_time, split into S5a = processing_time
 (the estimate) and S5b = finish_time - processing_time (the status evaluation, map quality and covariance, which the
-old t6 put into S4b); a row with finish_time < processing_time is not counted. Without the column nothing changes. After-pose publishing t11-t9 is
-reported beside them and is not part of the latency. Join: trace stamp to the recorder's stamp within 1 ms.
+old t6 put into S4b); a row with finish_time < processing_time is not counted. Without the column nothing changes.
+With the t7_state_ns and state_time_s columns (#325: the pose goes out on the state of the frame, before its status
+evaluation), t6 = t7 - state_time, S5 = state_time, S5a = processing_time, S5b = state_time - processing_time (the
+inlier ratio and the state), S6 = t9 - t7; a row needs t1<=t2<=t3<=t6<=t7<=t9 and
+processing_time <= state_time <= finish_time, and a row without t7 is not counted. The status evaluation after the pose
+(finish_time - state_time) is reported beside the stages, like after-pose publishing t11-t9; neither is part of the
+latency. A session whose traced runs mix the three kinds of stages.csv is void. Join: trace stamp to the recorder's
+stamp within 1 ms.
 Not checked here (they need other files): compare_methods outcome, load, foreign containers, commits or images, GPU evidence.
 """
 import argparse
@@ -32,6 +38,8 @@ BOUND_STAGES = ("S1", "S4b", "S7")  # the stages the trace only bounds
 BOUND_MAX_SHARE = 0.25
 STAGES = ("S1", "S2", "S3", "S4", "S4a", "S4b", "S5", "S6", "S7")
 SPLIT_STAGES = ("S5a", "S5b")  # S5 = S5a + S5b, only with finish_time_s; shown, not added twice
+BESIDE = ("after_eval", "after")  # the status evaluation after the pose (t7_state_ns only), after-pose publishing
+TRACE_KINDS = ("plain", "finish_time", "state")  # stages.csv without finish_time_s, with it, with t7_state_ns too
 SUM_STAGES = ("S1", "S2", "S3", "S4a", "S4b", "S5", "S6", "S7")  # S4 = S4a + S4b is shown, not added twice
 MARKS = ("t1_in_ns", "t2_convert_ns", "t3_pre_ns", "t5_imu_ns", "t8_status_ns", "t9_pose_ns")
 REQUIRED = tuple(m for m in MARKS if m != "t5_imu_ns")  # an empty t5 only puts all of S4 into S4b
@@ -93,16 +101,29 @@ def read_trace(path):
                 row["pt_ns"] = round(float(pt) * 1e9) if pt not in (None, "") else None
                 ft = r.get("finish_time_s")
                 row["ft_ns"] = round(float(ft) * 1e9) if ft not in (None, "") else None
+                row["t7"] = optional_int(r.get("t7_state_ns"))
+                st = r.get("state_time_s")
+                row["st_ns"] = round(float(st) * 1e9) if st not in (None, "") else None
                 rows[stamp_ns(r["stamp"])] = row
             except (ValueError, KeyError):
                 continue
     return rows
 
 
-def stages_of(t0, t10, row):
-    """The stage durations in ns of one scan, or None when the row is not complete and monotone (t1<=t2<=t3<=t6<=t8<=t9)."""
+def trace_kind(trace):
+    """Which stages.csv a run wrote (TRACE_KINDS), from its rows."""
+    if any(row.get("t7") is not None for row in trace.values()):
+        return "state"
+    return "finish_time" if any(row.get("ft_ns") is not None for row in trace.values()) else "plain"
+
+
+def stages_of(t0, t10, row, kind="plain"):
+    """The stage durations in ns of one scan, or None when the row is not complete and monotone (t1<=t2<=t3<=t6<=t8<=t9;
+    with the state: t1<=t2<=t3<=t6<=t7<=t9 and processing_time <= state_time <= finish_time)."""
     if row is None or any(row[k] is None for k in REQUIRED) or row["pt_ns"] is None:
         return None
+    if kind == "state":
+        return state_stages_of(t0, t10, row)
     t1, t2, t3, t5, t8, t9 = (row[k] for k in MARKS)
     ft = row.get("ft_ns")
     if ft is not None and ft < row["pt_ns"]:
@@ -117,6 +138,23 @@ def stages_of(t0, t10, row):
     if ft is not None:
         st["S5a"], st["S5b"] = row["pt_ns"], ft - row["pt_ns"]
     st["no_t5"] = t5 is None
+    st["after"] = row["t11_last_ns"] - t9 if row["t11_last_ns"] is not None else None
+    return st
+
+
+def state_stages_of(t0, t10, row):
+    """stages_of for a trace with the state of the frame (#325): S5 ends at t7, where the pose is published from."""
+    t1, t2, t3, t5, _, t9 = (row[k] for k in MARKS)
+    t7, pt, st_ns, ft = row.get("t7"), row["pt_ns"], row.get("st_ns"), row.get("ft_ns")
+    if t7 is None or st_ns is None or ft is None or not pt <= st_ns <= ft:
+        return None
+    t6 = t7 - st_ns
+    if not t1 <= t2 <= t3 <= t6 <= t7 <= t9:
+        return None
+    s4 = t6 - t3
+    s4a = 0 if t5 is None else min(max(t5 - t3, 0), s4)
+    st = {"S1": t1 - t0, "S2": t2 - t1, "S3": t3 - t2, "S4": s4, "S4a": s4a, "S4b": s4 - s4a, "S5": st_ns, "S5a": pt,
+          "S5b": st_ns - pt, "S6": t9 - t7, "S7": t10 - t9, "after_eval": ft - st_ns, "no_t5": t5 is None}
     st["after"] = row["t11_last_ns"] - t9 if row["t11_last_ns"] is not None else None
     return st
 
@@ -160,12 +198,13 @@ def analyse_run(run, traced):
         out.update(counted=0, coverage=0.0, closure_failures=0, counted_latency_median_ms=None)
         return out
     trace = read_trace(path)
-    out["finish_time"] = any(row.get("ft_ns") is not None for row in trace.values())
+    out["trace_kind"] = trace_kind(trace)
+    out["finish_time"] = out["trace_kind"] != "plain"
     keys = sorted(trace)
     counted, closure_bad = [], 0
     for s, t0, t10 in scans:
         key = nearest(keys, s, STAMP_TOL_NS)
-        st = stages_of(t0, t10, trace.get(key)) if key is not None else None
+        st = stages_of(t0, t10, trace.get(key), out["trace_kind"]) if key is not None else None
         if st is None:
             continue
         if abs(sum(st[k] for k in SUM_STAGES) - (t10 - t0)) > CLOSURE_NS:
@@ -182,12 +221,12 @@ def analyse_run(run, traced):
     out["counted_mean_latency_ms"] = mean_lat / 1e6 if counted else None
     table = {}
     out["scans_without_t5"] = sum(1 for _, st in counted if st["no_t5"])
-    for name in STAGES + SPLIT_STAGES + ("after",):
+    for name in STAGES + SPLIT_STAGES + BESIDE:
         v = [st[name] for _, st in counted if st.get(name) is not None]
         if v:
             m = mean(v)
             table[name] = {"mean_ms": m / 1e6, "median_ms": percentile(v, 0.5) / 1e6, "p95_ms": percentile(v, 0.95) / 1e6,
-                           "share": (m / mean_lat if mean_lat else None) if name != "after" else None, "n": len(v)}
+                           "share": (m / mean_lat if mean_lat else None) if name not in BESIDE else None, "n": len(v)}
     out["stages"] = table
     if counted and mean_lat:
         bound = sum(table[k]["mean_ms"] for k in BOUND_STAGES)
@@ -203,7 +242,7 @@ def analyse_run(run, traced):
 def cell(runs):
     """Per stage over the runs with the trace: median of the per-run means and of the per-run shares, with min..max."""
     out = {}
-    for name in STAGES + SPLIT_STAGES + ("after",):
+    for name in STAGES + SPLIT_STAGES + BESIDE:
         rows = [r["stages"][name] for r in runs if r["trace"] and r.get("stages", {}).get(name)]
         if not rows:
             continue
@@ -231,10 +270,12 @@ def session_verdict(runs):
     else:
         v["undisturbed"] = None  # needs runs with and without the trace
     v["same_clouds"] = len({r["clouds_sha"] for r in runs}) <= 1
-    # With finish_time_s, S4b no longer holds the status evaluation: a cell over both kinds of trace means nothing
-    v["same_trace_columns"] = len({r["finish_time"] for r in traced if "finish_time" in r}) <= 1
+    # With finish_time_s, S4b no longer holds the status evaluation, and with t7_state_ns S5 and S6 end elsewhere: a cell
+    # over two kinds of trace means nothing
+    v["same_trace_columns"] = len({r["trace_kind"] for r in traced if "trace_kind" in r}) <= 1
     v["void"] = ([f"{r['run']}: {x}" for r in runs for x in r["void"]] + ([] if v["same_clouds"] else ["runs have different clouds"])
-                 + ([] if v["same_trace_columns"] else ["traced runs mix stages.csv with and without finish_time_s"]))
+                 + ([] if v["same_trace_columns"] else
+                    ["traced runs mix kinds of stages.csv (without finish_time_s, with it, with t7_state_ns)"]))
     v["accounted_for"] = not v["void"] and all(v[k] is True for k in ("coverage", "closure", "undisturbed", "resolved"))
     v["perturbed"] = v["undisturbed"] is False
     v["cell"] = cell(runs)
@@ -263,14 +304,20 @@ def markdown(runs, v):
             L += [f"Counted: {r['counted']} (coverage {100 * r['coverage']:.1f} %); mean latency {f(r['counted_mean_latency_ms'])} ms; "
                   f"scans without t5 (all of S4 in S4b): {r['scans_without_t5']}.", "",
                   "| Stage | Mean [ms] | Share | Median [ms] | p95 [ms] |", "| --- | --- | --- | --- | --- |"]
+            state = r.get("trace_kind") == "state"
             names = {"S1": "S1 delivery in", "S2": "S2 convert", "S3": "S3 preprocess", "S4": "S4 queue wait",
-                     "S4a": "- S4a wait for IMU data", "S4b": "- S4b pickup by the odometry thread", "S5": "S5 odometry",
-                     "S5a": "- S5a estimate (processing_time)", "S5b": "- S5b status evaluation",
+                     "S4a": "- S4a wait for IMU data", "S4b": "- S4b pickup by the odometry thread",
+                     "S5": "S5 odometry up to the state" if state else "S5 odometry",
+                     "S5a": "- S5a estimate (processing_time)",
+                     "S5b": "- S5b state (inlier ratio)" if state else "- S5b status evaluation",
                      "S6": "S6 publish up to the pose", "S7": "S7 delivery out"}
             for k, name in names.items():
                 s = r["stages"].get(k)
                 if s:
                     L.append(f"| {name} | {s['mean_ms']:.2f} | {100 * s['share']:.1f} % | {s['median_ms']:.2f} | {s['p95_ms']:.2f} |")
+            e = r["stages"].get("after_eval")
+            if e:
+                L.append(f"| status evaluation after the pose (beside, not in the latency) | {e['mean_ms']:.2f} | | {e['median_ms']:.2f} | {e['p95_ms']:.2f} |")
             a = r["stages"].get("after")
             if a:
                 L.append(f"| after-pose publishing (beside, not in the latency) | {a['mean_ms']:.2f} | | {a['median_ms']:.2f} | {a['p95_ms']:.2f} |")

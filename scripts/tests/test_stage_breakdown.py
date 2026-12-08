@@ -329,5 +329,83 @@ def test_a_session_that_mixes_traces_with_and_without_finish_time_is_void(tmp_pa
     new = sb.analyse_run(with_finish_time(write_run(tmp_path / "new")), True)
     assert old["finish_time"] is False and new["finish_time"] is True
     v = sb.session_verdict([old, new])
-    assert "traced runs mix stages.csv with and without finish_time_s" in v["void"] and not v["accounted_for"]
+    assert MIX in v["void"] and not v["accounted_for"]
     assert sb.session_verdict([new, new])["same_trace_columns"]
+
+
+MIX = "traced runs mix kinds of stages.csv (without finish_time_s, with it, with t7_state_ns)"
+
+
+def with_state(run_dir, inlier_ms=0.5, eval_ms=2.0, pose_ms=0.3, change=None):
+    """Rewrite stages.csv as the trace with the state of the frame (#325) writes it, for the same latency: the odometry
+    spends processing_time, then inlier_ms on the state (t7), then eval_ms on the rest of the status (t8). The pose goes
+    out pose_ms after t7, so t9 stays where it was: of the old S5 + S6 (t9 - t6), S5 is processing_time + inlier_ms and
+    S6 is pose_ms. change(k, row) may change the fields of row k (a dict of the columns)."""
+    path = os.path.join(run_dir, "stages.csv")
+    with open(path) as h:
+        header, *lines = h.read().splitlines()
+    names = header.split(",") + ["finish_time_s", "t7_state_ns", "state_time_s"]
+    out = [",".join(names)]
+    for k, line in enumerate(lines):
+        row = dict(zip(names, line.split(",")))
+        t8, t9, old_pt = int(row["t8_status_ns"]), int(row["t9_pose_ns"]), float(row["processing_time_s"])
+        t6 = t8 - round(old_pt * 1e9)
+        t7 = t9 - round(pose_ms * MS)
+        st = (t7 - t6) * 1e-9
+        pt = st - inlier_ms * 1e-3
+        row.update(processing_time_s=f"{pt:.9f}", state_time_s=f"{st:.9f}", finish_time_s=f"{st + eval_ms * 1e-3:.9f}",
+                   t7_state_ns=str(t7), t8_status_ns=str(t7 + round(eval_ms * MS)))
+        if change:
+            change(k, row)
+        out.append(",".join(row[c] for c in names))
+    with open(path, "w") as h:
+        h.write("\n".join(out) + "\n")
+    return run_dir
+
+
+def test_state_trace_ends_s5_at_the_state_and_puts_the_status_evaluation_beside(tmp_path):
+    r = sb.analyse_run(with_state(write_run(tmp_path / "a")), True)
+    st = r["stages"]
+    assert r["trace_kind"] == "state" and r["void"] == [] and r["closure_failures"] == 0 and r["counted"] == 40
+    # S5 + S6 = 21 ms as before: the pose leaves 0.3 ms after the state, so S5 = 20.7 = 20.2 estimate + 0.5 state
+    assert abs(st["S4b"]["mean_ms"] - 1) < 1e-6
+    assert abs(st["S5"]["mean_ms"] - 20.7) < 1e-6 and abs(st["S6"]["mean_ms"] - 0.3) < 1e-6
+    assert abs(st["S5a"]["mean_ms"] - 20.2) < 1e-6 and abs(st["S5b"]["mean_ms"] - 0.5) < 1e-6
+    assert abs(st["after_eval"]["mean_ms"] - 2) < 1e-6 and st["after_eval"]["share"] is None
+    assert abs(sum(st[k]["share"] for k in sb.SUM_STAGES) - 1) < 1e-9
+    v = sb.session_verdict([r])
+    assert v["same_trace_columns"] and abs(v["cell"]["after_eval"]["mean_ms"]["median"] - 2) < 1e-6
+    md = sb.markdown([r], v)
+    assert "| S5 odometry up to the state | 20.70 |" in md and "| - S5b state (inlier ratio) | 0.50 |" in md
+    assert "| status evaluation after the pose (beside, not in the latency) | 2.00 |" in md
+
+
+def test_a_state_row_out_of_order_or_without_t7_is_not_counted(tmp_path):
+    def change(k, row):
+        if k == 25:
+            row["t7_state_ns"] = ""  # no state
+        elif k == 30:
+            row["state_time_s"] = f"{float(row['processing_time_s']) - 1e-6:.9f}"  # state before the estimate
+        elif k == 35:
+            row["finish_time_s"] = f"{float(row['state_time_s']) - 1e-6:.9f}"  # status before the state
+        elif k == 40:
+            row["t9_pose_ns"] = str(int(row["t7_state_ns"]) - 1)  # pose before the state
+    r = sb.analyse_run(with_state(write_run(tmp_path / "a"), change=change), True)
+    assert r["trace_kind"] == "state" and r["counted"] == 36 and any("coverage" in x for x in r["void"])
+
+
+def test_a_session_that_mixes_state_and_older_traces_is_void(tmp_path):
+    state = sb.analyse_run(with_state(write_run(tmp_path / "state")), True)
+    finish = sb.analyse_run(with_finish_time(write_run(tmp_path / "finish")), True)
+    plain = run(tmp_path, "plain")
+    assert (plain["trace_kind"], finish["trace_kind"]) == ("plain", "finish_time")
+    for runs in ([state, finish], [state, plain]):
+        v = sb.session_verdict(runs)
+        assert MIX in v["void"] and not v["accounted_for"]
+    assert sb.session_verdict([state, state])["same_trace_columns"]
+
+
+def test_old_traces_have_no_state_stages(tmp_path):
+    for r in (run(tmp_path, "plain"), sb.analyse_run(with_finish_time(write_run(tmp_path / "finish")), True)):
+        assert "after_eval" not in r["stages"]
+        assert "status evaluation after the pose" not in sb.markdown([r], sb.session_verdict([r]))
