@@ -48,6 +48,34 @@ services:
       - build-cuda:/ws/build  # Separate from the CPU build tree.
       - ../out:/ws/out
 
+  # Jetson variant (arm64, Orin with JetPack/L4T, CUDA 13.2 in the image). Built on the board, not in CI.
+  # Build: docker compose -f docker/compose.yaml --profile jetson build dev-jetson
+  # Run: scripts/docker_run.sh --jetson ...
+  dev-jetson:
+    profiles: [jetson]
+    image: ${GLIM_LOC_JETSON_IMAGE:-glim_localization:dev-jetson}
+    platform: linux/arm64
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.jetson
+      args:
+        JOBS: ${JOBS:-4}
+    # The nvidia runtime, not CDI: it needs no generated spec (a stale one fails with a missing
+    # /dev/dri/card0). It injects the driver side only when NVIDIA_VISIBLE_DEVICES is set; the
+    # toolkit (cudart, nvcc) is in the image.
+    runtime: nvidia
+    working_dir: /ws/src/glim_localization
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - CTEST_JOBS
+      - GLIM_LOC_REQUIRE_GPU  # 1: the GPU tests fail instead of skipping when no GPU is visible.
+    volumes:
+      - ..:/ws/src/glim_localization
+      - build-jetson:/ws/build  # Separate from the CPU build tree.
+      - ../out:/ws/out
+
 volumes:
   build:
   build-cuda:
+  build-jetson:

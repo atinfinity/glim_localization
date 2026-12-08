@@ -1,8 +1,10 @@
 #!/bin/bash
 # Run a command in the headless development container.
-# Usage: scripts/docker_run.sh [--cuda] [command...]
+# Usage: scripts/docker_run.sh [--cuda|--jetson] [command...]
 #   --cuda  the CUDA image (service dev-cuda: glim_localization:dev-cuda or GLIM_LOC_CUDA_IMAGE, its
 #           own build volume, all GPUs). Needs amd64, an NVIDIA driver and the NVIDIA Container Toolkit.
+#   --jetson  the Jetson image (service dev-jetson: glim_localization:dev-jetson or GLIM_LOC_JETSON_IMAGE,
+#           its own build volume, the nvidia runtime). Needs a Jetson (arm64, JetPack/L4T with CUDA 13.2).
 set -euo pipefail
 
 service=dev
@@ -13,6 +15,11 @@ if [[ "${1:-}" == --cuda ]]; then
   service=dev-cuda
   image="${GLIM_LOC_CUDA_IMAGE:-}"
   image_var=GLIM_LOC_CUDA_IMAGE
+elif [[ "${1:-}" == --jetson ]]; then
+  shift
+  service=dev-jetson
+  image="${GLIM_LOC_JETSON_IMAGE:-}"
+  image_var=GLIM_LOC_JETSON_IMAGE
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,7 +30,7 @@ if [[ ! -t 0 ]]; then
   tty_args=(-T)
 fi
 
-# With GLIM_LOC_IMAGE (or GLIM_LOC_CUDA_IMAGE for --cuda) set, as scripts/ci_local.sh does, the image
+# With GLIM_LOC_IMAGE (GLIM_LOC_CUDA_IMAGE for --cuda, GLIM_LOC_JETSON_IMAGE for --jetson) set, as scripts/ci_local.sh does, the image
 # must already exist: compose would build a missing tag from the current tree (`run` has no --no-build,
 # and `--pull never` still builds).
 if [[ -n "${image}" ]] && ! docker image inspect "${image}" >/dev/null 2>&1; then

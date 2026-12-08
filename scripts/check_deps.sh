@@ -25,18 +25,31 @@ actual="$(dpkg-query -W -f='${Version}' libgtsam-notbb-dev)"
 echo "libgtsam-notbb-dev ${actual}"
 # The CUDA image (GLIM_LOC_BUILD_WITH_CUDA=ON, docker/Dockerfile.cuda) installs the PPA's CUDA 13.1 build
 # of gtsam_points instead of libgtsam-points-dev; both install the same files, so exactly one may be present.
+# The Jetson image (GLIM_LOC_GTSAM_POINTS_FROM_SOURCE=1, docker/Dockerfile.jetson) builds gtsam_points from
+# source into /usr/local: no deb may be installed, and the libraries must be there.
 with_cuda="${GLIM_LOC_BUILD_WITH_CUDA:-OFF}"
-gtsam_points_package=libgtsam-points-dev
-other_package=libgtsam-points-cuda13.1-dev
-if [[ "${with_cuda}" == ON ]]; then
-  gtsam_points_package=libgtsam-points-cuda13.1-dev
-  other_package=libgtsam-points-dev
-fi
-actual="$(dpkg-query -W -f='${Version}' "${gtsam_points_package}")"
-[[ "${actual}" == "${GTSAM_POINTS_VERSION}" ]] || fail "${gtsam_points_package} is ${actual}, expected ${GTSAM_POINTS_VERSION}"
-echo "${gtsam_points_package} ${actual}"
-if dpkg-query -W -f='${db:Status-Abbrev}' "${other_package}" 2>/dev/null | grep -q '^ii'; then
-  fail "${other_package} is installed next to ${gtsam_points_package}"
+from_source="${GLIM_LOC_GTSAM_POINTS_FROM_SOURCE:-0}"
+package_installed() { dpkg-query -W -f='${db:Status-Abbrev}' "$1" 2>/dev/null | grep -q '^ii'; }
+if [[ "${from_source}" == 1 ]]; then
+  [[ "${with_cuda}" == ON ]] || fail "GLIM_LOC_GTSAM_POINTS_FROM_SOURCE=1 needs GLIM_LOC_BUILD_WITH_CUDA=ON"
+  for package in libgtsam-points-dev libgtsam-points-cuda13.1-dev; do
+    ! package_installed "${package}" || fail "${package} is installed next to the source build of gtsam_points"
+  done
+  for lib in libgtsam_points.so libgtsam_points_cuda.so; do
+    [[ -e "/usr/local/lib/${lib}" ]] || fail "/usr/local/lib/${lib} is missing (gtsam_points source build)"
+  done
+  echo "gtsam_points from source (/usr/local/lib/libgtsam_points.so, libgtsam_points_cuda.so)"
+else
+  gtsam_points_package=libgtsam-points-dev
+  other_package=libgtsam-points-cuda13.1-dev
+  if [[ "${with_cuda}" == ON ]]; then
+    gtsam_points_package=libgtsam-points-cuda13.1-dev
+    other_package=libgtsam-points-dev
+  fi
+  actual="$(dpkg-query -W -f='${Version}' "${gtsam_points_package}")"
+  [[ "${actual}" == "${GTSAM_POINTS_VERSION}" ]] || fail "${gtsam_points_package} is ${actual}, expected ${GTSAM_POINTS_VERSION}"
+  echo "${gtsam_points_package} ${actual}"
+  ! package_installed "${other_package}" || fail "${other_package} is installed next to ${gtsam_points_package}"
 fi
 # The version strings of the installed headers, as exact lines.
 check_define() {
@@ -48,7 +61,7 @@ check_define() {
 check_define /usr/local/include/gtsam/config.h "#define GTSAM_VERSION_STRING \"${GTSAM_VERSION_STRING}\""
 check_define /usr/local/include/gtsam_points/config.hpp "#define GTSAM_POINTS_VERSION_STRING \"${GTSAM_POINTS_VERSION_STRING}\""
 if [[ "${with_cuda}" == ON ]]; then
-  CUDA_VERSION=13.1
+  CUDA_VERSION="${GLIM_LOC_CUDA_VERSION:-13.1}"
   grep -Eq '^#define GTSAM_POINTS_USE_CUDA$|^#define GTSAM_POINTS_USE_CUDA 1$' /usr/local/include/gtsam_points/config.hpp \
     || fail "gtsam_points is not built with CUDA"
   actual="$(nvcc --version | sed -n 's/.*release \([0-9.]*\),.*/\1/p')"

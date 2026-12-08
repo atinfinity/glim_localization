@@ -3,10 +3,22 @@
 The image is built on the board, not in CI, so these tests (and `docker build --check`) are what keeps
 its pins honest.
 """
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def script_env(**extra):
+    """The environment for a check script: the image's own GLIM_LOC_* settings (CUDA, a gtsam_points source build,
+    the Dockerfile name) are dropped, so a test sees only what it sets, in any image. GLIM_LOC_PYTHON stays."""
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GLIM_LOC_") or k == "GLIM_LOC_PYTHON"}
+    return {**base, **extra}
 CPU = (ROOT / "docker" / "Dockerfile").read_text()
 CUDA = (ROOT / "docker" / "Dockerfile.cuda").read_text()
 JETSON = (ROOT / "docker" / "Dockerfile.jetson").read_text()
@@ -153,3 +165,174 @@ def test_jetson_image_inputs_match_the_dockerfile_copies():
     expected = ["docker/Dockerfile.jetson" if path == "docker/Dockerfile.cuda" else path for path in listed]
     assert sorted(src for src, _ in copies) == sorted(expected)
     assert all((ROOT / src).exists() for src, _ in copies)
+
+
+# --- Running the Jetson image: compose service, docker_run.sh, check_deps.sh, check_cuda_image_inputs.sh ---
+
+SCRIPTS = ROOT / "scripts"
+
+
+def jetson_service():
+    compose = (ROOT / "docker" / "compose.yaml").read_text()
+    return re.search(r"^  dev-jetson:\n(.*?)(?=^\S|^  \S)", compose, re.M | re.S).group(1)
+
+
+def test_compose_service_uses_the_nvidia_runtime_not_cdi():
+    service = jetson_service()
+    assert "profiles: [jetson]" in service
+    assert "image: ${GLIM_LOC_JETSON_IMAGE:-glim_localization:dev-jetson}" in service
+    assert "platform: linux/arm64" in service
+    assert "\n      - GLIM_LOC_REQUIRE_GPU  #" in service  # passed through, as in dev-cuda
+    assert "dockerfile: docker/Dockerfile.jetson" in service
+    assert re.search(r"^    runtime: nvidia$", service, re.M)
+    assert "- NVIDIA_VISIBLE_DEVICES=all" in service
+    assert "- NVIDIA_DRIVER_CAPABILITIES=compute,utility" in service
+    assert "- build-jetson:/ws/build" in service
+    assert "nvidia.com/gpu" not in service and "devices:" not in service.replace("NVIDIA_VISIBLE_DEVICES", "")
+    assert re.search(r"^  build-jetson:$", (ROOT / "docker" / "compose.yaml").read_text(), re.M)
+
+
+def test_compose_cpu_and_cuda_services_do_not_use_the_jetson_settings():
+    compose = (ROOT / "docker" / "compose.yaml").read_text()
+    others = compose.replace(jetson_service(), "")
+    assert "runtime: nvidia" not in others and "NVIDIA_VISIBLE_DEVICES" not in others
+
+
+def fake_docker(tmp_path, existing_images=()):
+    """A docker stub: `image inspect` succeeds for existing_images, `compose ...` prints its arguments."""
+    stub = tmp_path / "bin" / "docker"
+    stub.parent.mkdir()
+    stub.write_text(
+        '#!/bin/bash\n'
+        'if [[ "$1" == image ]]; then\n'
+        f'  case "$3" in {"|".join(existing_images) or "NONE"}) exit 0;; *) exit 1;; esac\n'
+        'fi\n'
+        'echo "docker $*"\n')
+    stub.chmod(0o755)
+    return {**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}"}
+
+
+def run_docker_run(tmp_path, *argv, existing_images=(), **env):
+    full = fake_docker(tmp_path, existing_images)
+    for name in ("GLIM_LOC_IMAGE", "GLIM_LOC_CUDA_IMAGE", "GLIM_LOC_JETSON_IMAGE"):
+        full.pop(name, None)
+    full.update(env)
+    return subprocess.run([str(SCRIPTS / "docker_run.sh"), *argv], capture_output=True, text=True, env=full)
+
+
+def test_docker_run_jetson_selects_the_service(tmp_path):
+    result = run_docker_run(tmp_path, "--jetson", "scripts/check_deps.sh")
+    assert result.returncode == 0, result.stderr
+    assert re.search(r"run --rm .*dev-jetson scripts/check_deps\.sh$", result.stdout.strip())
+    assert "-f" in result.stdout and "--profile" not in result.stdout  # `run` needs no --profile for a named service
+
+
+def test_docker_run_jetson_refuses_to_build_a_missing_image(tmp_path):
+    result = run_docker_run(tmp_path, "--jetson", "true", GLIM_LOC_JETSON_IMAGE="loc-jetson")
+    assert result.returncode == 1
+    assert "loc-jetson (GLIM_LOC_JETSON_IMAGE) does not exist" in result.stderr
+    (tmp_path / "ok").mkdir()
+    ok = run_docker_run(tmp_path / "ok", "--jetson", "true", existing_images=["loc-jetson"], GLIM_LOC_JETSON_IMAGE="loc-jetson")
+    assert ok.returncode == 0 and "dev-jetson" in ok.stdout
+
+
+def test_docker_run_jetson_ignores_the_other_image_variables(tmp_path):
+    result = run_docker_run(tmp_path, "--jetson", "true", GLIM_LOC_IMAGE="cpu", GLIM_LOC_CUDA_IMAGE="cuda")
+    assert result.returncode == 0, result.stderr
+
+
+def run_check_deps(tmp_path, installed, **env):
+    """check_deps.sh with a dpkg-query stub that reports `installed` (package -> version) as installed."""
+    stub = tmp_path / "bin" / "dpkg-query"
+    stub.parent.mkdir()
+    cases = "".join(f'  {name}) if [[ "$2" == *Version* ]]; then printf %s {version}; else printf "ii "; fi;;\n'
+                    for name, version in installed.items())
+    stub.write_text('#!/bin/bash\nname="${@: -1}"\ncase "$name" in\n' + cases + '  *) exit 1;;\nesac\n')
+    stub.chmod(0o755)
+    return subprocess.run(
+        [str(SCRIPTS / "check_deps.sh")], capture_output=True, text=True,
+        env=script_env(PATH=f"{stub.parent}:{os.environ['PATH']}", **env))
+
+
+def test_check_deps_source_build_rejects_a_gtsam_points_deb(tmp_path):
+    env = {"GLIM_LOC_BUILD_WITH_CUDA": "ON", "GLIM_LOC_GTSAM_POINTS_FROM_SOURCE": "1"}
+    for package in ("libgtsam-points-dev", "libgtsam-points-cuda13.1-dev"):
+        (tmp_path / package).mkdir()
+        result = run_check_deps(tmp_path / package, {"libgtsam-notbb-dev": "4.3.0", package: "1.2.2"}, **env)
+        assert result.returncode == 1
+        assert f"{package} is installed next to the source build" in result.stderr
+
+
+def test_check_deps_source_build_needs_cuda_mode(tmp_path):
+    result = run_check_deps(tmp_path, {"libgtsam-notbb-dev": "4.3.0"}, GLIM_LOC_BUILD_WITH_CUDA="OFF",
+                            GLIM_LOC_GTSAM_POINTS_FROM_SOURCE="1")
+    assert result.returncode == 1 and "needs GLIM_LOC_BUILD_WITH_CUDA=ON" in result.stderr
+
+
+def test_check_deps_source_build_needs_the_libraries(tmp_path):
+    if (Path("/usr/local/lib/libgtsam_points.so")).exists():
+        pytest.skip("a host with gtsam_points installed cannot show the failure")
+    result = run_check_deps(tmp_path, {"libgtsam-notbb-dev": "4.3.0"}, GLIM_LOC_BUILD_WITH_CUDA="ON",
+                            GLIM_LOC_GTSAM_POINTS_FROM_SOURCE="1")
+    assert result.returncode == 1 and "/usr/local/lib/libgtsam_points.so is missing" in result.stderr
+
+
+def test_check_deps_default_still_requires_the_ppa_package(tmp_path):
+    # Without the source marker the deb is checked as before: CPU checks the version of libgtsam-points-dev ...
+    result = run_check_deps(tmp_path, {"libgtsam-notbb-dev": "4.3.0", "libgtsam-points-dev": "0.0"})
+    assert result.returncode == 1 and "libgtsam-points-dev is 0.0, expected 1.2.2" in result.stderr
+    # ... and the CUDA image has the 13.1 build next to no CPU one.
+    cuda = tmp_path / "cuda"
+    cuda.mkdir()
+    result = run_check_deps(cuda, {"libgtsam-notbb-dev": "4.3.0", "libgtsam-points-cuda13.1-dev": "1.2.2",
+                                   "libgtsam-points-dev": "1.2.2"}, GLIM_LOC_BUILD_WITH_CUDA="ON")
+    assert result.returncode == 1
+    assert "libgtsam-points-dev is installed next to libgtsam-points-cuda13.1-dev" in result.stderr
+
+
+def test_check_deps_cuda_version_comes_from_the_environment():
+    script = (SCRIPTS / "check_deps.sh").read_text()
+    assert 'CUDA_VERSION="${GLIM_LOC_CUDA_VERSION:-13.1}"' in script
+    assert re.search(r"^ENV .*GLIM_LOC_CUDA_VERSION=\$\{CUDA_VERSION\}", JETSON.replace("\\\n", ""), re.M | re.S) \
+        or "GLIM_LOC_CUDA_VERSION=${CUDA_VERSION}" in JETSON
+    assert re.search(r"^ARG CUDA_VERSION=13\.2$", JETSON, re.M)
+
+
+def populate_inputs(root, dockerfile):
+    listed = re.search(r"^cuda_image_inputs=\((.*?)^\)", (SCRIPTS / "check_cuda_image_inputs.sh").read_text(),
+                       re.M | re.S).group(1).split()
+    for path in [dockerfile if p == "docker/Dockerfile.cuda" else p for p in listed]:
+        source = ROOT / path
+        if source.is_dir():
+            shutil.copytree(source, root / path)
+        else:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, root / path)
+
+
+def run_inputs_check(inputs_dir, **env):
+    return subprocess.run([str(SCRIPTS / "check_cuda_image_inputs.sh")], capture_output=True, text=True,
+                          env=script_env(GLIM_LOC_IMAGE_INPUTS_DIR=str(inputs_dir), **env))
+
+
+def test_check_inputs_uses_the_dockerfile_from_the_environment(tmp_path):
+    image = tmp_path / "jetson"
+    populate_inputs(image, "docker/Dockerfile.jetson")
+    jetson = {"GLIM_LOC_IMAGE_DOCKERFILE": "docker/Dockerfile.jetson"}
+    assert run_inputs_check(image, **jetson).returncode == 0
+    # Without the variable the script expects the CUDA Dockerfile, which this copy lacks.
+    assert run_inputs_check(image).returncode == 1
+    (image / "docker" / "Dockerfile.jetson").write_text("stale\n")
+    stale = run_inputs_check(image, **jetson)
+    assert stale.returncode == 1 and "./docker/Dockerfile.jetson" in stale.stderr
+    assert "--profile jetson build dev-jetson" in stale.stderr and "build dev-cuda" not in stale.stderr
+
+
+def test_check_inputs_default_hint_still_names_dev_cuda(tmp_path):
+    image = tmp_path / "cuda"
+    populate_inputs(image, "docker/Dockerfile.cuda")
+    assert run_inputs_check(image).returncode == 0
+    (image / "docker" / "Dockerfile.cuda").write_text("stale\n")
+    stale = run_inputs_check(image)
+    assert stale.returncode == 1
+    assert "build dev-cuda" in stale.stderr and "dev-jetson" not in stale.stderr

@@ -1,0 +1,24 @@
+# Running the Jetson CUDA image ([#319](https://github.com/atinfinity/glim_localization/issues/319))
+
+- **Change**: the compose service `dev-jetson` and `scripts/docker_run.sh --jetson` run the image of `docker/Dockerfile.jetson` ([#323](https://github.com/atinfinity/glim_localization/pull/323)) with the GPU. `scripts/check_deps.sh` checks its source build of gtsam_points and CUDA 13.2, and `scripts/check_cuda_image_inputs.sh` compares the inputs of the Dockerfile named by the image.
+- **Decisions**:
+  - The GPU comes in through `runtime: nvidia` with `NVIDIA_VISIBLE_DEVICES=all` and `NVIDIA_DRIVER_CAPABILITIES=compute,utility`, not through CDI. CDI is enabled on the board, but its spec is older than the current device nodes: `--device nvidia.com/gpu=all` fails with `failed to stat CDI host device "/dev/dri/card0"`, and regenerating the spec needs root.
+  - The runtime mounts only the driver side (`libcuda.so.1` and the device nodes). The CUDA runtime and the toolkit come from the image, so no host CUDA library shadows them.
+  - `dev-jetson` passes `GLIM_LOC_REQUIRE_GPU` through, like `dev-cuda`. On the board `nvidia-smi` lists the GPU, so `scripts/ci.sh` sets it to 1 and the GPU tests fail instead of skipping.
+  - The tests of the two check scripts now drop the inherited `GLIM_LOC_*` settings (all but `GLIM_LOC_PYTHON`). Inside the Jetson image, `GLIM_LOC_GTSAM_POINTS_FROM_SOURCE` and `GLIM_LOC_IMAGE_DOCKERFILE` otherwise reach the scripts, and two tests checked the source build instead of what they set up. The CI images do not set these variables, so only the board showed it.
+- **Verification** (Orin NX 16 GB, L4T R39.2, kernel 6.8.12-1021-tegra, Docker 29.8.0 with the `nvidia` runtime; not a measurement, no clock or power settings needed):
+  - Image `sha256:79db5aa82721…`, 5.64 GB; `nvcc` 13.2.86; `nvidia-smi -L` in the container lists `GPU 0: Orin (nvgpu)`.
+  - The first three builds of the image failed before [#323](https://github.com/atinfinity/glim_localization/pull/323) merged, and each was fixed there:
+    - The key check of the Jetson repo stopped. The key file holds one primary key and two subkeys, and the Dockerfile pinned all three as primary keys. It now pins the primary key only.
+    - gtsam_points did not compile: `curand.h` and `cusparse.h` were missing. The `libcurand-dev`, `libcusolver-dev` and `libcusparse-dev` packages of CUDA 13.2 were added for their headers.
+    - `github.com` did not resolve for a moment. A plain rebuild passed.
+  - `scripts/docker_run.sh --jetson scripts/ci.sh --part P` for every part:
+    - `core-1/2` (with the dependency check) and `core-2/2`: 306 of 306 ctest tests passed in each. The only skip is `LocalizationBackendTest.GpuNeedsACudaBuild`, which skips in a CUDA build by design.
+    - `rest`: colcon build, 51 of 51 colcon tests, interfaces.
+    - `tools`: 2247 Python tests passed, 2 skipped. In the replay e2e, the GPU odometry gave the same trajectory as the CPU one over 121 poses: at most 1.8e-6 m and 3.8e-5 deg apart. The mean odometry time was 21.4 ms on the CPU and 6.8 ms on the GPU. The GPU tile streaming with small tiles also matched the CPU.
+  - The first `tools` run failed on the two tests named above, then passed after the fix.
+  - `tegrastats` ran during the `tools` part, one sample a second. GR3D (the GPU load) was above 0 % in 4 of 1313 samples, all between 13:40:19 and 13:40:25 near the end of the part, where the replay e2e runs the GPU. The highest was 39 %.
+  - A standalone `scripts/test_replay_e2e.sh` without `GLIM_LOC_REQUIRE_GPU=1` skips the GPU replay (`SKIPPED: GPU replay`). `ci.sh` sets that variable when `nvidia-smi` lists a GPU, so the `tools` part is the run to use.
+- **Open**:
+  - The comment above the gtsam_points layer of `docker/Dockerfile.jetson` still says that `check_deps.sh` fails on the source build "until then". That is out of date now. The Dockerfile is an image input, so the comment is fixed with the next change that rebuilds the image anyway, not on its own.
+  - The GPU rows of the Jetson benchmark (J1 and J2) follow under [#319](https://github.com/atinfinity/glim_localization/issues/319). Its measurement prerequisite is [#328](https://github.com/atinfinity/glim_localization/pull/328).

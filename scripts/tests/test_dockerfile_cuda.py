@@ -6,6 +6,13 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def script_env(**extra):
+    """The environment for a check script: the image's own GLIM_LOC_* settings (CUDA, a gtsam_points source build,
+    the Dockerfile name) are dropped, so a test sees only what it sets, in any image. GLIM_LOC_PYTHON stays."""
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GLIM_LOC_") or k == "GLIM_LOC_PYTHON"}
+    return {**base, **extra}
 CPU = (ROOT / "docker" / "Dockerfile").read_text()
 CUDA = (ROOT / "docker" / "Dockerfile.cuda").read_text()
 JETSON = (ROOT / "docker" / "Dockerfile.jetson").read_text()
@@ -126,7 +133,7 @@ def test_cuda_image_inputs_match_the_dockerfile_copies():
 def run_check(inputs_dir, **env):
     return subprocess.run(
         [str(CHECK_INPUTS)], capture_output=True, text=True,
-        env={**os.environ, "GLIM_LOC_IMAGE_INPUTS_DIR": str(inputs_dir), **env})
+        env=script_env(GLIM_LOC_IMAGE_INPUTS_DIR=str(inputs_dir), **env))
 
 
 def test_check_cuda_image_inputs_detects_a_stale_image(tmp_path):
@@ -172,7 +179,7 @@ def test_check_cuda_image_inputs_handles_names_with_spaces(tmp_path):
                 shutil.copy(source, root / path)
         (root / "third_party" / "patches" / "glim" / "a name with spaces.patch").write_text("same\n")
     check = [str(tree / "scripts" / CHECK_INPUTS.name)]
-    env = {**os.environ, "GLIM_LOC_IMAGE_INPUTS_DIR": str(image)}
+    env = script_env(GLIM_LOC_IMAGE_INPUTS_DIR=str(image))
     ok = subprocess.run(check, capture_output=True, text=True, env=env)
     assert ok.returncode == 0, ok.stderr
 
