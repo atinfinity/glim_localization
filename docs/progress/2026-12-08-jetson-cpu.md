@@ -33,26 +33,29 @@
   - Tracked share: 1.000.
   - Scans not received: 2, 1 and 1 of 601.
   - ATE: 2.5 mm.
-- **T**: J2 run 20 times back to back (27 min), fan at max.
+- **T**: J2 run 20 times back to back (10:54:10 to 11:19:42, 25.5 min; the rule's 27 min was an estimate), fan at max.
   - Outcomes: all 20 `pass`.
   - Latency: median 24.3 to 26.9 ms, p95 26.5 to 29.5 ms.
   - Peak RSS: 800 to 818 MiB.
   - Scans not received: 1 to 5.
-  - Temperature: the hottest zone reached 56.4 C (`cpu-thermal`, `tj-thermal`), up from 53.3 C at the session start.
+  - Temperature: the hottest zone in T was 53.3 C (`cpu-thermal`), the same as at the session start. The session peak, 56.4 C (`tj-thermal`), was in J1 run 1, which also built the maps.
+  - Run time: 73 to 75 s for 18 runs; runs 3 and 6 took 104 and 99 s. Their latency was not out of line (medians 26.9 ms), and this session does not say where the time went.
+  - Load: the runs of T follow each other without the load wait, as "back to back" in the rule; only run 1 waits. Runs 2, 15 and 17 started at a 1 minute load of 1.11 to 1.16, the tail of the run before. The void rule on the load applies to a wait of 300 s and was not applied inside T. This reading was in the runner before the session.
+  - The 1 Hz log has 27 gaps of 2 s and one of 7 s (sampling jitter of the logger). None of the samples it has shows a clock below 1984 MHz or a pwm other than 255.
 - **Predictions** (fixed in the rule): 3 of 4 hit.
   - Hit P1: J1 3 of 3 `RESULT: PASS`, ATE 0.0247 m.
   - Hit P2: J1 mean 110.8 to 113.2 ms and ratio 1.242 to 1.267, within the predicted ranges. C1 is not `keeps up`.
   - Miss P3: the node was faster than predicted. Latency median 24.9 to 25.8 ms (predicted 37 to 82), CPU per scan 47.6 to 48.7 ms (70 to 160), and 1 to 2 scans not received (5 to 60). Pass, ATE, peak RSS and C2 were as predicted.
-  - Hit P4: not throttled, hottest zone 56.4 C (below 75 C), time not changed.
+  - Hit P4: not throttled, hottest zone 53.3 C in T and 56.4 C over the session (below 75 C), time not changed.
 - **Against the Mac arm64 references** (not judged):
-  - The replay was about 3.4 times slower: mean 113 against 32 to 33 ms ([OS1-128 entry](2026-12-07-os1-128-replay-remeasured.md)).
+  - The replay was about 3.4 times slower: mean 110.8 to 113.2 against 32.2 to 33.1 ms ([OS1-128 entry](2026-12-07-os1-128-replay-remeasured.md)).
   - The node was about 1.4 times slower: latency median 25.5 against about 18.4 ms ([stage entry](2026-12-07-node-stage-breakdown-cpu-arm64.md)).
   - The two factors differ a lot. The data, the sensor and the work per frame differ, and this session does not explain the gap. The predictions had assumed one factor of 3 for both.
 - **What this cannot show**:
   - The default fan profile. It would be a separate `fan-default` arm with its own note, and is not run.
   - The GPU odometry: the CUDA image targets desktop GPUs.
   - The Gazebo yard and the NDT baselines.
-  - A drift slower than the 27 min of T.
+  - A drift slower than the 25.5 min of T.
   - Any board-specific tuning.
   - Coverage: one board, one session and 3 runs per cell.
 - **Open**:
