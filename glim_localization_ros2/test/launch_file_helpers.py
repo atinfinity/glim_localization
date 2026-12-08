@@ -23,11 +23,12 @@ from sensor_msgs.msg import PointCloud2
 MAP_TIMEOUT_S = 60.0  # fails the test; not a success path
 MIN_POSE_RATIO = 0.9  # as in the R1 and R2 tests
 # Points of ~/map for the synthetic fixture map of scripts/test_colcon.sh (5 tiles) at the shipped
-# map_cloud_voxel 3.0: 232 on amd64 (#310; at 0.5 it was 9245 on arm64 and 9246 on amd64). The
-# fixture floor (z = 0) lies on a voxel plane with 1 cm noise, so a point within float rounding of
-# the boundary can move to the neighbouring voxel where GCC contracts to FMA (aarch64, not baseline
-# x86-64). Hence a band: 1% (2 points) is far below the change from another voxel size (2.0 m gives
-# 529 points, 4.0 m 144) or from the raw map, and still catches another map.
+# map_cloud_voxel 3.0: 232 with the measurement harness on amd64 (#310; at 0.5 it was 9245 on arm64
+# and 9246 on amd64). The fixture floor (z = 0) lies on a voxel plane with 1 cm noise, so a point
+# within float rounding of the boundary can move to the neighbouring voxel where GCC contracts to
+# FMA (aarch64, not baseline x86-64). Hence a band: 1% (2 points) is far below the change from
+# another voxel size (2.0 m gives 529 points, 4.0 m 144) or from the raw map, and still catches
+# another map.
 EXPECTED_MAP_POINTS = 232
 MAP_POINTS_TOLERANCE = 0.01
 

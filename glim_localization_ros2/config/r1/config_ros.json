@@ -36,9 +36,9 @@
   //                    40 bytes per voxel while building), in the node start (R1) or configure (R2). With 0, a map
   //                    above 10 million points gets a warning. A ~/map above 1 GiB (about 89 million points) is
   //                    not published (a warning says so). Shipped: 3.0, a coarse overview; the detail is on
-  //                    ~/local_map. The overview grows with the map area: at 3.0 it reaches 5 000 000 bytes at about
-  //                    417 000 points, measured on one synthetic map (#310). For the dense ~/map before #310 set 0.5
-  //                    and publish_local_map false. Without this key the node uses 0.5
+  //                    ~/local_map. The overview grows with the map area: at 12 bytes per point it reaches 5 MB
+  //                    (the pass line of #310, not a ROS limit) at about 417 000 points. For the dense ~/map
+  //                    before #310 set 0.5 and publish_local_map false. Without this key the node uses 0.5
   // publish_local_map      : publish the tiles around the pose on ~/local_map (reliable, volatile, depth 1), in the map
   //                          frame. On in the shipped config (#310); off without this key. Nothing is built while the
   //                          topic has no subscriber; a subscriber that joins gets the current cloud. The detail next to

@@ -14,8 +14,9 @@ declares a double, which fails its start) is a difference. Dropping itself is co
 test_r2_input_queue.py.
 
 The map clouds of config/r1 and config/r2 config_ros.json: the shipped values of #310 (a 3 m ~/map
-overview and ~/local_map on), read as the launch files read them. Without the keys the node keeps
-0.5 m and no ~/local_map, so a config that loses them changes what a viewer gets.
+overview and ~/local_map on), read with the comment-stripping JSON reader of launch_utils.py.
+Without the keys the node keeps 0.5 m and no ~/local_map, so a config that loses them changes what
+a viewer gets.
 """
 import importlib.util
 import os
@@ -69,7 +70,7 @@ def test_queue_bounds():
 
 
 def load_config_ros(front_end):
-    """Read config/<front_end>/config_ros.json with launch/launch_utils.py, as launch files do."""
+    """Read config/<front_end>/config_ros.json with the JSON reader of launch/launch_utils.py."""
     path = os.path.join(CONFIG_DIR, '..', 'launch', 'launch_utils.py')
     spec = importlib.util.spec_from_file_location('glim_localization_launch_utils', path)
     utils = importlib.util.module_from_spec(spec)
