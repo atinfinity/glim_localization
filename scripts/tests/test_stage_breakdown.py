@@ -409,3 +409,82 @@ def test_old_traces_have_no_state_stages(tmp_path):
     for r in (run(tmp_path, "plain"), sb.analyse_run(with_finish_time(write_run(tmp_path / "finish")), True)):
         assert "after_eval" not in r["stages"]
         assert "status evaluation after the pose" not in sb.markdown([r], sb.session_verdict([r]))
+
+
+def with_steps(run_dir, steps_ms=(0.2, 1.5, 0.8), change=None):
+    """Append the columns of the preprocessing steps (#324) to stages.csv: t3a, t3b, t3c at steps_ms after t2, one after
+    the other, so of the default S3 (3 ms) S3d is the rest. change(k, row) may change the fields of row k."""
+    path = os.path.join(run_dir, "stages.csv")
+    with open(path) as h:
+        header, *lines = h.read().splitlines()
+    names = header.split(",") + list(sb.PRE_STEPS)
+    out = [",".join(names)]
+    for k, line in enumerate(lines):
+        row = dict(zip(names, line.split(",")))
+        t = int(row["t2_convert_ns"])
+        for name, ms in zip(sb.PRE_STEPS, steps_ms):
+            t += round(ms * MS)
+            row[name] = str(t)
+        if change:
+            change(k, row)
+        out.append(",".join(row[c] for c in names))
+    with open(path, "w") as h:
+        h.write("\n".join(out) + "\n")
+    return run_dir
+
+
+def test_preprocess_steps_split_s3_and_keep_the_closure(tmp_path):
+    for traced in (with_steps(write_run(tmp_path / "plain")), with_steps(with_state(write_run(tmp_path / "state")))):
+        r = sb.analyse_run(traced, True)
+        st = r["stages"]
+        assert r["preprocess_steps"] and r["void"] == [] and r["counted"] == 40 and r["closure_failures"] == 0
+        for name, ms in zip(sb.PRE_STAGES, (0.2, 1.5, 0.8, 0.5)):
+            assert abs(st[name]["mean_ms"] - ms) < 1e-6, name
+            assert abs(st[name]["share"] - ms / 34) < 1e-9, name
+        assert abs(sum(st[k]["mean_ms"] for k in sb.PRE_STAGES) - st["S3"]["mean_ms"]) < 1e-9
+        assert abs(sum(st[k]["share"] for k in sb.SUM_STAGES) - 1) < 1e-9  # the split is not added twice
+        v = sb.session_verdict([r])
+        assert v["same_trace_columns"] and abs(v["cell"]["S3b"]["mean_ms"]["median"] - 1.5) < 1e-6
+        md = sb.markdown([r], v)
+        assert "| S3 preprocess | 3.00 |" in md and "| - S3b downsampling | 1.50 |" in md
+        assert "| - S3d copy-out and kNN | 0.50 |" in md
+        assert md.index("| - S3a copy-in |") < md.index("| S4 queue wait |")
+
+
+def test_a_row_with_steps_out_of_order_or_unset_is_not_counted(tmp_path):
+    def change(k, row):
+        t2, t3 = int(row["t2_convert_ns"]), int(row["t3_pre_ns"])
+        if k == 22:
+            row["t3a_begin_ns"] = str(t2 - 1)  # before t2
+        elif k == 25:
+            row["t3b_downsampled_ns"] = str(int(row["t3c_filtered_ns"]) + 1)  # after t3c
+        elif k == 30:
+            row["t3c_filtered_ns"] = str(t3 + 1)  # after t3
+        elif k == 35:
+            row["t3b_downsampled_ns"] = ""  # a callback that did not fire
+    r = sb.analyse_run(with_steps(write_run(tmp_path / "a"), change=change), True)
+    assert r["preprocess_steps"] and r["counted"] == 36 and any("coverage" in x for x in r["void"])
+
+
+def test_columns_of_the_steps_without_any_step_are_not_an_old_trace(tmp_path):
+    r = sb.analyse_run(with_steps(write_run(tmp_path / "a"), change=lambda k, row: row.update(
+        {c: "" for c in sb.PRE_STEPS})), True)
+    assert r["preprocess_steps"] and r["counted"] == 0 and "S3a" not in r.get("stages", {})
+
+
+def test_a_session_that_mixes_traces_with_and_without_the_steps_is_void(tmp_path):
+    steps = sb.analyse_run(with_steps(with_state(write_run(tmp_path / "steps"))), True)
+    state = sb.analyse_run(with_state(write_run(tmp_path / "state")), True)
+    assert steps["trace_kind"] == state["trace_kind"] == "state" and not state["preprocess_steps"]
+    v = sb.session_verdict([steps, state])
+    assert "traced runs mix stages.csv with and without the preprocessing steps (t3a_begin_ns)" in v["void"]
+    assert not v["same_trace_columns"] and not v["accounted_for"]
+    assert MIX not in v["void"]
+    assert sb.session_verdict([steps, steps])["same_trace_columns"]
+
+
+def test_old_traces_are_not_split(tmp_path):
+    for r in (run(tmp_path, "plain"), sb.analyse_run(with_state(write_run(tmp_path / "state")), True)):
+        assert r["preprocess_steps"] is False and r["counted"] == 40 and r["void"] == []
+        assert not any(k in r["stages"] for k in sb.PRE_STAGES)
+        assert "S3a" not in sb.markdown([r], sb.session_verdict([r]))
